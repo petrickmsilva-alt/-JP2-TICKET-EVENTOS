@@ -1,0 +1,31 @@
+{
+  "name": "jp2-ticket-eventos",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.14.0",
+    "pnpm": ">=12.0.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --parallel",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:integration": "corepack pnpm --filter @jp2/database test:integration && corepack pnpm --filter @jp2/api test:e2e",
+    "db:migrate": "corepack pnpm --filter @jp2/database migrate:deploy",
+    "db:seed": "corepack pnpm --filter @jp2/database seed",
+    "permissions:generate": "node scripts/generate-permissions.mjs",
+    "permissions:check": "node scripts/generate-permissions.mjs --check",
+    "docs:validate": "node scripts/validate-docs.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "turbo": "2.11.17",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "yaml": "2.9.1"
+  }
+}

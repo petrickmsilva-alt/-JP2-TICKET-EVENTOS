@@ -1,0 +1,40 @@
+export interface PublicEventView {
+  id: string;
+  title: string;
+  slug: string;
+  description: string | null;
+  startsAt: string;
+  endsAt: string | null;
+  timezone: string;
+  isFictitious: boolean;
+  category: { code: string; name: string };
+  venue: { name: string; city: string; state: string; countryCode: string };
+}
+
+export function PublicEventCard({ event }: { event: PublicEventView }) {
+  return (
+    <article className="card event-card" data-testid="public-event">
+      <div className="badges">
+        <span className="badge">{event.category.name}</span>
+        {event.isFictitious && <span className="badge warning">Registro fictício</span>}
+      </div>
+      <h3>{event.title}</h3>
+      <p>{event.description ?? 'Sem descrição.'}</p>
+      <dl>
+        <div><dt>Início</dt><dd>{new Date(event.startsAt).toLocaleString('pt-BR')}</dd></div>
+        <div><dt>Local</dt><dd>{event.venue.name} — {event.venue.city}/{event.venue.state}</dd></div>
+        <div><dt>Fuso</dt><dd>{event.timezone}</dd></div>
+      </dl>
+      <p className="muted">Consulta pública somente. Checkout e venda não fazem parte desta fase.</p>
+    </article>
+  );
+}
+
+export function PermissionBadges({ permissions }: { permissions: string[] }) {
+  return (
+    <div className="badges" aria-label="Permissões efetivas">
+      {permissions.length ? permissions.map((permission) => <span className="badge" key={permission}>{permission}</span>)
+        : <span className="muted">Nenhuma permissão administrativa.</span>}
+    </div>
+  );
+}
