@@ -23,6 +23,7 @@ jobs:
           node-version: 22.14.0
       - name: Enable pnpm and install frozen dependencies
         run: |
+          npm install --global corepack@0.34.6
           corepack enable
           corepack pnpm install --frozen-lockfile
       - name: Check generated permissions

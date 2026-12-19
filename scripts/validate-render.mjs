@@ -15,8 +15,9 @@ for (const [name, service] of Object.entries(services)) {
   assert(service.branch === 'arena/1f183844-jp2-ticket-eventos', `${name} must deploy the session branch`);
   assert(service.repo === 'https://github.com/petrickmsilva-alt/-JP2-TICKET-EVENTOS', `${name} repository mismatch`);
   assert(service.autoDeployTrigger === 'off', `${name} must not deploy automatically before manual preflight`);
+  assert(service.buildCommand.includes('npm install --global corepack@0.34.6 && corepack enable'), `${name} must pin a Corepack version compatible with pnpm 12`);
   assert(service.buildCommand.includes('install --frozen-lockfile --config.production=false'), `${name} must install locked devDependencies for build`);
-  assert(service.buildCommand.includes(`corepack pnpm --filter @jp2/${name === 'jp2-demo-api' ? 'api' : 'web'}... run build`), `${name} must build only its dependency graph without a pnpm shim`);
+  assert(service.buildCommand.includes(`corepack pnpm --filter @jp2/${name === 'jp2-demo-api' ? 'api' : 'web'}... run build`), `${name} must build only its dependency graph without Turbo`);
   assert(!service.buildCommand.includes('scripts/render/bootstrap.mjs'), `${name} build must not presume private database connectivity`);
   assert(!service.preDeployCommand, `${name} must not use the paid pre-deploy feature`);
   assert(!service.disk && !service.scaling, `${name} must not request paid disk or scaling`);

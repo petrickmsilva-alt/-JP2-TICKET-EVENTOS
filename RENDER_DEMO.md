@@ -64,7 +64,7 @@ Sessões, MFA, rate limit e dados fictícios estão no PostgreSQL, não no files
 
 ## 5. Pré-requisitos e seleção do projeto
 
-1. Node 22.14.0, Corepack, `psql` compatível com PostgreSQL 17 e acesso administrativo ao Render/GitHub.
+1. Node 22.14.0, Corepack 0.34.6, `psql` compatível com PostgreSQL 17 e acesso administrativo ao Render/GitHub. O Corepack 0.31.0 incluído no Node 22.14.0 não carrega o formato atual do pnpm 12.30.1; a CI e os builds do Blueprint fixam 0.34.6.
 2. Revisar e publicar somente a branch `arena/1f183844-jp2-ticket-eventos` após a revisão de segurança. O Blueprint aponta para essa branch e está com `autoDeployTrigger: "off"`.
 3. Confirmar no Dashboard que o projeto de destino é `prj-dcio7e2vcj2c73c15hmg` e escolher o ambiente correto. O YAML raiz não seleciona projeto por ID.
 4. Verificar que a workspace não já possui outro PostgreSQL free ativo. Não excluir nem reutilizar um banco compartilhado para liberar cota.
@@ -232,6 +232,8 @@ Como o banco free não tem backups, a recuperação significa recriar a instânc
 export NODE_ENV=production NPM_CONFIG_PRODUCTION=false
 export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/postgres'
 export PRISMA_OFFLINE_STRICT=1 NEXT_TELEMETRY_DISABLED=1
+npm install --global corepack@0.34.6
+corepack enable
 corepack pnpm install --frozen-lockfile --config.production=false
 corepack pnpm permissions:check
 corepack pnpm --filter @jp2/database validate

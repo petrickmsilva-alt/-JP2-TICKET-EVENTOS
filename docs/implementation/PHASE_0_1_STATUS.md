@@ -25,7 +25,7 @@ Este documento registra apenas resultados observados no workspace. Não represen
 
 ## 2. Verificações executadas
 
-A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, pnpm 12.30.1, `PRISMA_OFFLINE_STRICT=1` e `DATABASE_URL` fictícia para geração offline. Para o Turbo localizar o package manager neste sandbox, foi usado um shim Corepack temporário em `.data/corepack-bin`, ignorado pelo Git; sem esse shim e sem o placeholder de `DATABASE_URL`, o lint para antes da análise. Os resultados abaixo são da árvore de trabalho, não de um deploy remoto.
+A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, Corepack 0.34.6, pnpm 12.30.1, `PRISMA_OFFLINE_STRICT=1` e `DATABASE_URL` fictícia para geração offline. Para o Turbo localizar o package manager neste sandbox, foi usado um shim Corepack temporário em `.data/corepack-bin`, ignorado pelo Git; sem esse shim e sem o placeholder de `DATABASE_URL`, o lint para antes da análise. Os resultados abaixo são da árvore de trabalho, não de um deploy remoto.
 
 | Comando | Resultado observado |
 |---|---|
@@ -43,7 +43,11 @@ A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, pnpm 12.30.1, `PR
 
 Os logs de E2E contêm erros 4xx esperados e assertados (401, 403, 404, 409, 413 e 422); o exit code da suíte é zero. No harness, `require` criptografa sem autenticar o certificado autoassinado (`certificateVerified:false`, esperado no endpoint interno); plaintext e `verify-full` com esse certificado são recusados. O owner de teste não tem `CREATEROLE`, e os papéis são pré-criados pelo harness: isso não comprova provisionamento limpo nem privilégios do owner Render.
 
-Na repetição final em 2026-12-19, uma cópia limpa sem `.git`, dependencies ou builds anteriores concluiu o install congelado com **352 pacotes reutilizados e `downloaded 0`**, além de permissions, Prisma, Blueprint/docs e builds API/Web com exit 0. Isso comprova somente a cópia local: a reutilização do store não comprova download, rede ou compute no Render. **Nenhum smoke público, preflight externo ou provisionamento remoto foi executado.**
+Na repetição final em 2026-12-19, uma cópia limpa sem `.git`, dependencies ou builds anteriores concluiu o install congelado com **352 pacotes reutilizados e `downloaded 0`**, além de permissions, Prisma, Blueprint/docs e builds API/Web com exit 0. Isso comprova somente a cópia local: a reutilização do store não comprova download, rede ou compute no Render.
+
+A primeira execução da CI do PR parou no install, mas os logs remotos não puderam ser baixados neste sandbox (`EOF`). A reprodução local com o Corepack 0.31.0 incluído no Node 22.14.0 falhou ao procurar `pnpm/12.30.1/bin/pnpm.cjs`, ausente no formato atual do pnpm. CI e Blueprint passaram a fixar Corepack 0.34.6. Uma segunda cópia limpa, explicitamente com **Node 22.14.0 + Corepack 0.34.6 + pnpm 12.30.1**, executou install e toda a sequência da CI com exit 0 em 171,212 s, incluindo as suites e o harness Render.
+
+**Nenhum smoke público, preflight externo ou provisionamento remoto foi executado.**
 
 ## 3. Cenários demonstrados por HTTP/banco
 

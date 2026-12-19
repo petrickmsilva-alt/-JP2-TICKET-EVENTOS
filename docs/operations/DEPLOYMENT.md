@@ -15,6 +15,7 @@ Para a demonstração privada no Render free, incluindo `jp2_runtime`, TLS, segr
 | Componente | Versão |
 |---|---|
 | Node.js | >= 22.14.0; CI usa 22.14.0 |
+| Corepack | 0.34.6, fixado por compatibilidade com o formato atual do pnpm |
 | pnpm | 12.30.1 via Corepack |
 | TypeScript | 5.9.3 |
 | NestJS / Express | 12.6.3 / 5.3.0 |
@@ -29,11 +30,12 @@ Manter `patches/@prisma__adapter-pg@6.19.3.patch`: ele corrige a desserializaç�
 ## 3. Preparo único
 
 ```bash
+npm install --global corepack@0.34.6
 corepack enable
 corepack pnpm install --frozen-lockfile
 ```
 
-`corepack enable` é necessário porque o Turborepo procura o binário `pnpm` no `PATH`. Em CI, o workflow executa o mesmo preparo antes de `install --frozen-lockfile`.
+`corepack enable` é necessário porque o Turborepo procura o binário `pnpm` no `PATH`. O Node 22.14.0 inclui Corepack 0.31.0, que procura um `bin/pnpm.cjs` ausente no pnpm 12.30.1; por isso a versão 0.34.6 é fixada. Em CI e nos builds Render, o workflow/Blueprint executa o mesmo preparo antes de `install --frozen-lockfile`.
 
 ## 4. Ambiente descartável com um comando
 

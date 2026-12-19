@@ -6,9 +6,10 @@ Repositório da **ticketera independente JP2 TICKET-EVENTOS**. A direção de ne
 
 ## Executar o demonstrável descartável
 
-Requisitos: Node.js >= 22.14.0 e Corepack.
+Requisitos: Node.js >= 22.14.0 e Corepack 0.34.6. O Corepack 0.31.0 incluído no Node 22.14.0 não é compatível com o formato atual do pnpm 12.30.1.
 
 ```bash
+npm install --global corepack@0.34.6
 corepack enable
 corepack pnpm install --frozen-lockfile
 node scripts/with-embedded-postgres.mjs bash -c 'set -e; corepack pnpm build && corepack pnpm db:migrate && corepack pnpm db:seed && corepack pnpm dev'
