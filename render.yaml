@@ -83,7 +83,7 @@ databases:
     postgresMajorVersion: "17"
     databaseName: jp2_demo
     user: jp2_admin
-    diskSizeGB: 1
+    # Free Postgres has fixed 1 GB storage; diskSizeGB must be omitted.
     connectionPool: none
     # Private-network Postgres only after the one-time external role provisioning
     # and preflight. Use a new, dedicated database; see RENDER_DEMO.md.

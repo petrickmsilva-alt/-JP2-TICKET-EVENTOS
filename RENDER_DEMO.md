@@ -220,6 +220,7 @@ Exige procedimento administrativo PostgreSQL autorizado para alterar o papel e a
 | `503 REAL_WORKFLOW_LOCKED` | Lock esperado para negócio/download; não é falha do banco. |
 | `503 DATABASE_UNAVAILABLE` no health | Investigar banco/rede/TLS; não contornar os guards. |
 | `P2021`/tabelas ausentes | O bootstrap não concluiu no mesmo banco; inspecionar logs e não executar seed em outro banco. |
+| `databases[0].diskSizeGB: plan Free cannot change disk size` | Remover `diskSizeGB` do banco free no `render.yaml`; o storage de 1 GB é fixo e não deve ser declarado. Publicar a correção e selecionar `arena/1f183844-jp2-ticket-eventos` no formulário do Blueprint, não `main`. |
 | Página de loading | Aguardar o wake do serviço free e revisar logs de start/preflight. |
 
 ### Recuperação e descarte

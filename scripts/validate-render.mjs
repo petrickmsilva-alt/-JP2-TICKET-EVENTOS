@@ -74,6 +74,6 @@ const database = databases['jp2-demo-db'];
 assert(database.plan === 'free' && database.region === 'ohio', 'database plan/region mismatch');
 assert(database.postgresMajorVersion === '17' && database.connectionPool === 'none', 'database version/direct connection mismatch');
 assert(Array.isArray(database.ipAllowList) && database.ipAllowList.length === 0, 'Postgres must be private-network only after preflight');
-assert(database.diskSizeGB === 1, 'free Postgres storage must remain 1 GB');
+assert(database.diskSizeGB === undefined, 'free Postgres storage is fixed at 1 GB; diskSizeGB must be omitted');
 
 console.log('render.yaml structural checks passed: manual free deploy, build without DB network, locked dedication/marker before seeds, production guards, TLS require, private Postgres and no hardcoded secrets.');
