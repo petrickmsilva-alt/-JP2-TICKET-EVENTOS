@@ -1,0 +1,36 @@
+{
+  "name": "@jp2/database",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "node ../../scripts/prisma-offline.mjs generate && tsc -p tsconfig.json",
+    "generate": "node ../../scripts/prisma-offline.mjs generate",
+    "validate": "node ../../scripts/prisma-offline.mjs validate",
+    "migrate:deploy": "node ../../scripts/prisma-offline.mjs migrate deploy",
+    "seed": "tsx src/seed.ts",
+    "seed:demo": "tsx src/demo-seed.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "corepack pnpm generate && vitest run --project unit",
+    "test:integration": "corepack pnpm generate && vitest run --project integration"
+  },
+  "dependencies": {
+    "@jp2/permissions": "workspace:*",
+    "argon2": "0.44.0",
+    "@prisma/adapter-pg": "6.19.3",
+    "@prisma/client": "6.19.3",
+    "dotenv": "17.2.3",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/pg": "8.15.6",
+    "embedded-postgres": "17.12.0-beta.19",
+    "prisma": "6.19.3",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

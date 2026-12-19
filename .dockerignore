@@ -1,0 +1,12 @@
+.git
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+.data
+coverage
+.env
+.env.*
+!.env.example

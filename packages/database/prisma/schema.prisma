@@ -1,0 +1,551 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+  engineType   = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  emailNormalized   String    @unique @map("email_normalized")
+  email             String
+  fullName          String    @map("full_name")
+  passwordHash      String?   @map("password_hash")
+  status            String    @default("PENDING_VERIFICATION")
+  mfaEnabled        Boolean   @default(false) @map("mfa_enabled")
+  lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  sessions          Session[]
+  mfaEnrollments    MfaEnrollment[]
+  userRoles         UserRole[]
+  contactOrganizers Organizer[] @relation("OrganizerContact")
+  createdOrganizers Organizer[] @relation("OrganizerCreatedBy")
+  validatedOrganizers Organizer[] @relation("OrganizerValidatedBy")
+  approvedOrganizers Organizer[] @relation("OrganizerApprovedBy")
+  createdContracts  OrganizerContract[] @relation("ContractCreatedBy")
+  createdVenues     Venue[] @relation("VenueCreatedBy")
+  createdEvents     Event[] @relation("EventCreatedBy")
+  modifiedEvents    Event[] @relation("EventModifiedBy")
+  submittedEvents   Event[] @relation("EventSubmittedBy")
+  approvedEvents    Event[] @relation("EventApprovedBy")
+  publishedEvents   Event[] @relation("EventPublishedBy")
+  createdRevisions  EventRevision[] @relation("RevisionCreatedBy")
+  auditEntries      AuditLog[] @relation("AuditActor")
+  uploadedOrganizerDocuments OrganizerDocument[] @relation("OrganizerDocumentUploader")
+  reviewedOrganizerDocuments OrganizerDocument[] @relation("OrganizerDocumentReviewer")
+  uploadedEventDocuments EventDocument[] @relation("EventDocumentUploader")
+  reviewedEventDocuments EventDocument[] @relation("EventDocumentReviewer")
+  evaluatedDocumentChecks EventDocumentCheck[] @relation("EventDocumentCheckEvaluator")
+  idempotencyKeys   IdempotencyKey[] @relation("IdempotencyPrincipal")
+
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String           @unique
+  name        String
+  profileType String           @map("profile_type")
+  scope       String
+  isSystem    Boolean          @default(true) @map("is_system")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  permissions RolePermission[]
+  userRoles   UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String           @unique
+  description String
+  isSystem    Boolean          @default(true) @map("is_system")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  roleId       String    @map("role_id") @db.Uuid
+  organizerId  String?   @map("organizer_id") @db.Uuid
+  grantedBy    String?   @map("granted_by") @db.Uuid
+  grantedAt    DateTime  @default(now()) @map("granted_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedBy    String?   @map("revoked_by") @db.Uuid
+  user         User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role         Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  organizer    Organizer? @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt])
+  @@index([organizerId, revokedAt])
+  @@map("user_roles")
+}
+
+model Session {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  refreshTokenHash String   @unique @map("refresh_token_hash")
+  csrfTokenHash   String    @unique @map("csrf_token_hash")
+  mfaVerifiedAt   DateTime? @map("mfa_verified_at") @db.Timestamptz(6)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastSeenAt      DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  userAgent       String?   @map("user_agent")
+  ipAddress       String?   @map("ip_address")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user            User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt])
+  @@map("sessions")
+}
+
+model MfaEnrollment {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  method          String    @default("TOTP")
+  secretEncrypted String    @map("secret_encrypted")
+  status          String    @default("PENDING")
+  lastTotpStep    BigInt?   @map("last_totp_step") @db.BigInt
+  verifiedAt      DateTime? @map("verified_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user            User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status])
+  @@map("mfa_enrollments")
+}
+
+model Organizer {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  legalName            String    @map("legal_name")
+  tradeName            String?   @map("trade_name")
+  taxIdEncrypted       String    @map("tax_id_encrypted")
+  taxIdHash            String    @unique @map("tax_id_hash")
+  status               String    @default("DRAFT")
+  primaryContactUserId String?   @map("primary_contact_user_id") @db.Uuid
+  validationNotes      String?   @map("validation_notes")
+  validatedBy          String?   @map("validated_by") @db.Uuid
+  validatedAt          DateTime? @map("validated_at") @db.Timestamptz(6)
+  approvedBy           String?   @map("approved_by") @db.Uuid
+  approvedAt           DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdBy            String    @map("created_by") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version              Int       @default(1)
+  isFictitious         Boolean   @default(true) @map("is_fictitious")
+  primaryContact       User?     @relation("OrganizerContact", fields: [primaryContactUserId], references: [id], onDelete: Restrict)
+  creator              User      @relation("OrganizerCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  validator            User?     @relation("OrganizerValidatedBy", fields: [validatedBy], references: [id], onDelete: Restrict)
+  approver             User?     @relation("OrganizerApprovedBy", fields: [approvedBy], references: [id], onDelete: Restrict)
+  contracts            OrganizerContract[]
+  userRoles            UserRole[]
+  venues               Venue[]
+  events               Event[]   @relation("EventOrganizer")
+  auditEntries         AuditLog[] @relation("AuditOrganizer")
+  documents            OrganizerDocument[]
+  idempotencyKeys      IdempotencyKey[] @relation("IdempotencyOrganizer")
+
+  @@map("organizers")
+}
+
+model OrganizerContract {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId        String    @map("organizer_id") @db.Uuid
+  contractNumber     String    @map("contract_number")
+  version            Int
+  status             String    @default("DRAFT")
+  commercialModel    String?   @map("commercial_model")
+  termsSnapshot      Json      @map("terms_snapshot")
+  contractDocumentKey String   @map("contract_document_key")
+  validFrom          DateTime  @map("valid_from") @db.Timestamptz(6)
+  validUntil         DateTime? @map("valid_until") @db.Timestamptz(6)
+  signedAt           DateTime? @map("signed_at") @db.Timestamptz(6)
+  createdBy          String    @map("created_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  isFictitious       Boolean   @default(true) @map("is_fictitious")
+  organizer          Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  creator            User      @relation("ContractCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@unique([organizerId, contractNumber, version])
+  @@unique([id, organizerId])
+  @@map("organizer_contracts")
+}
+
+model EventCategory {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String    @unique
+  name      String
+  parentId  String?   @map("parent_id") @db.Uuid
+  moduleCode String?  @map("module_code")
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  parent    EventCategory? @relation("CategoryParent", fields: [parentId], references: [id], onDelete: Restrict)
+  children  EventCategory[] @relation("CategoryParent")
+  events    Event[]
+  documentRequirements DocumentRequirement[] @relation("RequirementCategory")
+
+  @@map("event_categories")
+}
+
+model Venue {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId     String   @map("organizer_id") @db.Uuid
+  name            String
+  addressSnapshot Json     @map("address_snapshot")
+  city            String
+  state           String
+  countryCode     String   @map("country_code") @db.Char(2)
+  capacityTotal   Int?     @map("capacity_total")
+  timezone        String
+  active          Boolean  @default(true)
+  createdBy       String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version         Int      @default(1)
+  organizer       Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  creator         User     @relation("VenueCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  events          Event[]  @relation("EventVenue")
+
+  @@unique([id, organizerId])
+  @@map("venues")
+}
+
+model Event {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId      String    @map("organizer_id") @db.Uuid
+  categoryId       String    @map("category_id") @db.Uuid
+  venueId          String    @map("venue_id") @db.Uuid
+  currencyCode     String    @map("currency_code") @db.Char(3)
+  title            String
+  slug             String    @unique
+  description      String?   @db.Text
+  ageRating        String?   @map("age_rating")
+  startsAt         DateTime  @map("starts_at") @db.Timestamptz(6)
+  endsAt           DateTime? @map("ends_at") @db.Timestamptz(6)
+  salesStartsAt    DateTime  @map("sales_starts_at") @db.Timestamptz(6)
+  salesEndsAt      DateTime? @map("sales_ends_at") @db.Timestamptz(6)
+  timezone         String
+  status           String    @default("DRAFT")
+  revision         Int       @default(1)
+  approvedRevision Int?      @map("approved_revision")
+  createdBy        String    @map("created_by") @db.Uuid
+  lastModifiedBy   String    @map("last_modified_by") @db.Uuid
+  submittedBy      String?   @map("submitted_by") @db.Uuid
+  approvedBy       String?   @map("approved_by") @db.Uuid
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(6)
+  publishedBy      String?   @map("published_by") @db.Uuid
+  publishedAt      DateTime? @map("published_at") @db.Timestamptz(6)
+  rejectionReason  String?   @map("rejection_reason") @db.Text
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int       @default(1)
+  isFictitious     Boolean   @default(true) @map("is_fictitious")
+  organizer        Organizer @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+  category         EventCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  venue            Venue     @relation("EventVenue", fields: [venueId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  creator          User      @relation("EventCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  lastModifier     User      @relation("EventModifiedBy", fields: [lastModifiedBy], references: [id], onDelete: Restrict)
+  submitter        User?     @relation("EventSubmittedBy", fields: [submittedBy], references: [id], onDelete: Restrict)
+  approver         User?     @relation("EventApprovedBy", fields: [approvedBy], references: [id], onDelete: Restrict)
+  publisher        User?     @relation("EventPublishedBy", fields: [publishedBy], references: [id], onDelete: Restrict)
+  sectors          Sector[]
+  revisions        EventRevision[]
+  documents        EventDocument[]
+  documentChecks   EventDocumentCheck[]
+
+  @@unique([id, organizerId])
+  @@index([organizerId, status])
+  @@map("events")
+}
+
+model EventRevision {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId     String   @map("event_id") @db.Uuid
+  organizerId String   @map("organizer_id") @db.Uuid
+  revision    Int
+  snapshot    Json
+  createdBy   String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  event       Event    @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  creator     User     @relation("RevisionCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@unique([eventId, revision])
+  @@map("event_revisions")
+}
+
+model Sector {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId     String   @map("event_id") @db.Uuid
+  organizerId String   @map("organizer_id") @db.Uuid
+  name        String
+  description String?  @db.Text
+  sortOrder   Int      @default(0) @map("sort_order")
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version     Int      @default(1)
+  event       Event    @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  ticketTypes TicketType[]
+  inventory   SectorInventory?
+
+  @@unique([eventId, name])
+  @@unique([id, eventId, organizerId])
+  @@map("sectors")
+}
+
+model SectorInventory {
+  sectorId         String   @id @map("sector_id") @db.Uuid
+  eventId          String   @map("event_id") @db.Uuid
+  organizerId      String   @map("organizer_id") @db.Uuid
+  capacity         Int
+  reservedQuantity Int      @default(0) @map("reserved_quantity")
+  soldQuantity     Int      @default(0) @map("sold_quantity")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int      @default(1)
+  sector           Sector   @relation(fields: [sectorId, eventId, organizerId], references: [id, eventId, organizerId], onDelete: Restrict)
+
+  @@unique([sectorId, eventId, organizerId])
+  @@map("sector_inventories")
+}
+
+model TicketType {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId            String   @map("event_id") @db.Uuid
+  organizerId        String   @map("organizer_id") @db.Uuid
+  sectorId           String   @map("sector_id") @db.Uuid
+  name               String
+  description        String?  @db.Text
+  basePriceAmount    BigInt   @map("base_price_amount") @db.BigInt
+  status             String   @default("DRAFT")
+  minQuantityPerOrder Int     @default(1) @map("min_quantity_per_order")
+  maxQuantityPerOrder Int?    @map("max_quantity_per_order")
+  transferable       Boolean  @default(false)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version            Int      @default(1)
+  sector             Sector   @relation(fields: [sectorId, eventId, organizerId], references: [id, eventId, organizerId], onDelete: Restrict)
+  batches            TicketBatch[]
+
+  @@unique([id, eventId, organizerId, sectorId])
+  @@map("ticket_types")
+}
+
+model TicketBatch {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketTypeId  String   @map("ticket_type_id") @db.Uuid
+  eventId       String   @map("event_id") @db.Uuid
+  organizerId   String   @map("organizer_id") @db.Uuid
+  sectorId      String   @map("sector_id") @db.Uuid
+  name          String
+  priceAmount   BigInt   @map("price_amount") @db.BigInt
+  currencyCode  String   @map("currency_code") @db.Char(3)
+  salesStartsAt DateTime @map("sales_starts_at") @db.Timestamptz(6)
+  salesEndsAt   DateTime? @map("sales_ends_at") @db.Timestamptz(6)
+  status        String   @default("DRAFT")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version       Int      @default(1)
+  ticketType    TicketType @relation(fields: [ticketTypeId, eventId, organizerId, sectorId], references: [id, eventId, organizerId, sectorId], onDelete: Restrict)
+  inventory     TicketInventory?
+
+  @@unique([ticketTypeId, name])
+  @@unique([id, eventId, organizerId, sectorId])
+  @@map("ticket_batches")
+}
+
+model TicketInventory {
+  ticketBatchId    String   @id @map("ticket_batch_id") @db.Uuid
+  eventId          String   @map("event_id") @db.Uuid
+  organizerId      String   @map("organizer_id") @db.Uuid
+  sectorId         String   @map("sector_id") @db.Uuid
+  totalQuantity    Int      @map("total_quantity")
+  reservedQuantity Int      @default(0) @map("reserved_quantity")
+  soldQuantity     Int      @default(0) @map("sold_quantity")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int      @default(1)
+  ticketBatch      TicketBatch @relation(fields: [ticketBatchId, eventId, organizerId, sectorId], references: [id, eventId, organizerId, sectorId], onDelete: Restrict)
+
+  @@unique([ticketBatchId, eventId, organizerId, sectorId])
+  @@map("ticket_inventories")
+}
+
+model DocumentRequirement {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope            String
+  categoryId       String?   @map("category_id") @db.Uuid
+  documentType     String    @map("document_type")
+  conditionJson    Json      @default("{}") @map("condition_json")
+  conditionVersion Int       @default(1) @map("condition_version")
+  mandatory        Boolean   @default(true)
+  active           Boolean   @default(true)
+  validFrom        DateTime  @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validUntil       DateTime? @map("valid_until") @db.Timestamptz(6)
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  category         EventCategory? @relation("RequirementCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  organizerDocuments OrganizerDocument[]
+  eventDocuments   EventDocument[]
+  eventChecks      EventDocumentCheck[]
+
+  @@index([scope, categoryId, documentType])
+  @@map("document_requirements")
+}
+
+model OrganizerDocument {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId      String    @map("organizer_id") @db.Uuid
+  requirementId    String?   @map("requirement_id") @db.Uuid
+  documentType     String    @map("document_type")
+  status           String    @default("PENDING")
+  storageObjectKey String    @unique @map("storage_object_key")
+  originalFileName String    @map("original_file_name")
+  mimeType         String    @map("mime_type")
+  sizeBytes        Int       @map("size_bytes")
+  sha256           String    @db.Char(64)
+  uploadedBy       String    @map("uploaded_by") @db.Uuid
+  reviewedBy       String?   @map("reviewed_by") @db.Uuid
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  rejectionReason  String?   @map("rejection_reason") @db.Text
+  validUntil       DateTime? @map("valid_until") @db.Timestamptz(6)
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organizer        Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  requirement      DocumentRequirement? @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  uploader         User      @relation("OrganizerDocumentUploader", fields: [uploadedBy], references: [id], onDelete: Restrict)
+  reviewer         User?     @relation("OrganizerDocumentReviewer", fields: [reviewedBy], references: [id], onDelete: Restrict)
+
+  @@unique([id, organizerId])
+  @@index([organizerId, requirementId, status])
+  @@map("organizer_documents")
+}
+
+model EventDocument {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId          String    @map("event_id") @db.Uuid
+  organizerId      String    @map("organizer_id") @db.Uuid
+  requirementId    String?   @map("requirement_id") @db.Uuid
+  documentType     String    @map("document_type")
+  status           String    @default("PENDING")
+  storageObjectKey String    @unique @map("storage_object_key")
+  originalFileName String    @map("original_file_name")
+  mimeType         String    @map("mime_type")
+  sizeBytes        Int       @map("size_bytes")
+  sha256           String    @db.Char(64)
+  uploadedBy       String    @map("uploaded_by") @db.Uuid
+  reviewedBy       String?   @map("reviewed_by") @db.Uuid
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  rejectionReason  String?   @map("rejection_reason") @db.Text
+  validUntil       DateTime? @map("valid_until") @db.Timestamptz(6)
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  event            Event     @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  requirement      DocumentRequirement? @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  uploader         User      @relation("EventDocumentUploader", fields: [uploadedBy], references: [id], onDelete: Restrict)
+  reviewer         User?     @relation("EventDocumentReviewer", fields: [reviewedBy], references: [id], onDelete: Restrict)
+  checks           EventDocumentCheck[]
+
+  @@unique([id, eventId, organizerId])
+  @@index([eventId, requirementId, status])
+  @@map("event_documents")
+}
+
+model EventDocumentCheck {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId        String   @map("event_id") @db.Uuid
+  organizerId    String   @map("organizer_id") @db.Uuid
+  requirementId  String   @map("requirement_id") @db.Uuid
+  documentId     String?  @map("document_id") @db.Uuid
+  status         String
+  evaluatedAt    DateTime @default(now()) @map("evaluated_at") @db.Timestamptz(6)
+  evaluatedBy    String?  @map("evaluated_by") @db.Uuid
+  event          Event    @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  requirement    DocumentRequirement @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  document       EventDocument? @relation(fields: [documentId, eventId, organizerId], references: [id, eventId, organizerId], onDelete: Restrict)
+  evaluator      User?    @relation("EventDocumentCheckEvaluator", fields: [evaluatedBy], references: [id], onDelete: Restrict)
+
+  @@unique([eventId, requirementId, evaluatedAt])
+  @@index([eventId, requirementId, evaluatedAt])
+  @@map("event_document_checks")
+}
+
+model IdempotencyKey {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  principalId    String    @map("principal_id") @db.Uuid
+  organizerId    String?   @map("organizer_id") @db.Uuid
+  endpoint       String
+  key            String
+  requestHash    String    @map("request_hash") @db.Char(64)
+  responseStatus Int?      @map("response_status")
+  responseBody   Json?     @map("response_body")
+  status         String    @default("IN_PROGRESS")
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  principal      User      @relation("IdempotencyPrincipal", fields: [principalId], references: [id], onDelete: Restrict)
+  organizer      Organizer? @relation("IdempotencyOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+
+  @@index([principalId, organizerId, endpoint, key])
+  @@map("idempotency_keys")
+}
+
+model RateLimitBucket {
+  bucketKey       String   @id @map("bucket_key")
+  counter         Int
+  windowStartedAt DateTime @map("window_started_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("auth_rate_limit_buckets")
+}
+
+model DemoRuntimeState {
+  id             Int      @id @default(1)
+  keyFingerprint String   @map("key_fingerprint") @db.Char(64)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("demo_runtime_state")
+}
+
+model AuditLog {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUserId   String    @map("actor_user_id") @db.Uuid
+  organizerId   String?   @map("organizer_id") @db.Uuid
+  action        String
+  entityType    String    @map("entity_type")
+  entityId      String?   @map("entity_id") @db.Uuid
+  before        Json?
+  after         Json?
+  correlationId String    @map("correlation_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor         User      @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  organizer     Organizer? @relation("AuditOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([organizerId, createdAt])
+  @@map("audit_logs")
+}

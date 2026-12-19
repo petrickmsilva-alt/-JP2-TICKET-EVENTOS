@@ -1,0 +1,89 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { loginSchema, mfaCodeSchema, refreshSchema, type LoginInput, type MfaCodeInput } from '@jp2/contracts';
+import { ZodPipe } from '../common/zod.pipe';
+import { requireContext, type ContextRequest } from '../common/request-context';
+import { AuthService, type AuthResult } from './auth.service';
+import { Public } from './public.decorator';
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Public()
+  @Post('login')
+  @HttpCode(HttpStatus.OK)
+  async login(
+    @Body(new ZodPipe(loginSchema)) input: LoginInput,
+    @Req() request: ContextRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.auth.login(input, {
+      correlationId: request.correlationId,
+      ip: request.ip ?? 'unknown',
+      userAgent: request.get('user-agent') ?? null,
+    });
+    this.setCookies(response, result);
+    return result.session;
+  }
+
+  @Get('session')
+  session(@Req() request: ContextRequest) {
+    return this.auth.session(requireContext(request).principal);
+  }
+
+  @Post('session/refresh')
+  async refresh(
+    @Body(new ZodPipe(refreshSchema)) _input: unknown,
+    @Req() request: ContextRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const context = requireContext(request);
+    const result = await this.auth.refresh(context.principal, context);
+    this.setCookies(response, result);
+    return result.session;
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(@Req() request: ContextRequest, @Res({ passthrough: true }) response: Response): Promise<void> {
+    const context = requireContext(request);
+    await this.auth.logout(context.principal, context.correlationId);
+    this.clearCookies(response);
+  }
+
+  @Post('mfa/enroll')
+  enroll(@Req() request: ContextRequest) {
+    const context = requireContext(request);
+    return this.auth.enroll(context.principal, context.correlationId);
+  }
+
+  @Post('mfa/confirm')
+  confirm(@Req() request: ContextRequest, @Body(new ZodPipe(mfaCodeSchema)) input: MfaCodeInput) {
+    const context = requireContext(request);
+    return this.auth.confirmMfa(context.principal, input.code, context.correlationId);
+  }
+
+  @Post('mfa/verify')
+  verify(@Req() request: ContextRequest, @Body(new ZodPipe(mfaCodeSchema)) input: MfaCodeInput) {
+    const context = requireContext(request);
+    return this.auth.verifyMfa(context.principal, input.code, context.correlationId);
+  }
+
+  private setCookies(response: Response, result: AuthResult): void {
+    const secure = process.env.NODE_ENV === 'production';
+    const maxAge = Math.max(0, new Date(result.session.expiresAt).getTime() - Date.now());
+    response.cookie('jp2_session', result.token, {
+      httpOnly: true, secure, sameSite: 'strict', path: '/', maxAge,
+    });
+    response.cookie('jp2_csrf', result.csrfToken, {
+      httpOnly: false, secure, sameSite: 'strict', path: '/', maxAge,
+    });
+  }
+
+  private clearCookies(response: Response): void {
+    const secure = process.env.NODE_ENV === 'production';
+    response.clearCookie('jp2_session', { httpOnly: true, secure, sameSite: 'strict', path: '/' });
+    response.clearCookie('jp2_csrf', { httpOnly: false, secure, sameSite: 'strict', path: '/' });
+  }
+}

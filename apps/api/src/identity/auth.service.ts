@@ -1,0 +1,358 @@
+import { randomUUID } from 'node:crypto';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { argon2id, hash, verify } from 'argon2';
+import type { LoginInput, SessionResponse } from '@jp2/contracts';
+import { demoEmail, FieldCrypto, Prisma } from '@jp2/database';
+import { profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
+import { AuditService } from '../audit/audit.service';
+import { ApiException } from '../common/api-exception';
+import { DatabaseService } from '../database/database.service';
+import { RateLimitService } from '../rate-limit/rate-limit.service';
+import { createCsrfToken, createOpaqueToken, hashToken, parseOpaqueToken, safeEqual } from './token';
+import { matchTotp, generateTotpSecret, provisioningUri } from './totp';
+import { toSessionResponse, type Principal, type PrincipalRole } from './principal';
+
+interface SessionRecord {
+  id: string;
+  refreshTokenHash: string;
+  csrfTokenHash: string;
+  mfaVerifiedAt: Date | null;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  lastSeenAt: Date | null;
+  user: {
+    id: string;
+    email: string;
+    fullName: string;
+    status: string;
+    mfaEnabled: boolean;
+    userRoles: Array<{
+      organizerId: string | null;
+      role: {
+        code: string;
+        profileType: string;
+        scope: string;
+        permissions: Array<{ permission: { code: string } }>;
+      };
+    }>;
+  };
+}
+
+interface CreatedSession {
+  token: string;
+  csrfToken: string;
+  sessionId: string;
+}
+
+export interface AuthResult {
+  session: SessionResponse;
+  token: string;
+  csrfToken: string;
+}
+
+interface RequestMetadata {
+  correlationId: string;
+  ip: string;
+  userAgent: string | null;
+}
+
+const sessionInclude = {
+  user: {
+    include: {
+      userRoles: {
+        where: { revokedAt: null },
+        include: { role: { include: { permissions: { include: { permission: true } } } } },
+      },
+    },
+  },
+} satisfies Prisma.SessionInclude;
+
+let dummyHashPromise: Promise<string> | undefined;
+function dummyHash(): Promise<string> {
+  dummyHashPromise ??= hash('JP2 dummy password not a credential', {
+    type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+  });
+  return dummyHashPromise;
+}
+
+@Injectable()
+export class AuthService {
+  private readonly logger = new Logger('AuthService');
+  private readonly crypto: FieldCrypto;
+
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly rateLimit: RateLimitService,
+    private readonly audit: AuditService,
+  ) {
+    const key = process.env.AUTH_ENCRYPTION_KEY;
+    if (!key) throw new Error('AUTH_ENCRYPTION_KEY is required');
+    this.crypto = new FieldCrypto(key);
+  }
+
+  async resolvePrincipal(token: string): Promise<Principal> {
+    const parsed = parseOpaqueToken(token);
+    if (!parsed) this.unauthorized();
+    const record = await this.database.withAnonymous((tx) => tx.session.findUnique({
+      where: { id: parsed.id }, include: sessionInclude,
+    })) as SessionRecord | null;
+    if (!record || record.revokedAt || record.expiresAt <= new Date()
+      || record.user.status !== 'ACTIVE'
+      || !safeEqual(record.refreshTokenHash, hashToken(parsed.secret))) {
+      this.unauthorized();
+    }
+    if (!record.lastSeenAt || Date.now() - record.lastSeenAt.getTime() > 60_000) {
+      await this.database.withAnonymous((tx) => tx.session.update({
+        where: { id: record.id }, data: { lastSeenAt: new Date() },
+      }));
+    }
+    return this.buildPrincipal(record);
+  }
+
+  async login(input: LoginInput, metadata: RequestMetadata): Promise<AuthResult> {
+    await this.rateLimit.consume(`login:ip:${metadata.ip}`, 30, 15 * 60);
+    await this.rateLimit.consume(`login:account:${input.email}`, 5, 15 * 60);
+    if (process.env.DEMO_MODE === 'true' && input.email !== demoEmail) {
+      this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
+    }
+    const created = await this.database.withAnonymous(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { emailNormalized: input.email },
+        include: { mfaEnrollments: { where: { status: 'ACTIVE', revokedAt: null }, take: 1 } },
+      });
+      const passwordDigest = user?.passwordHash ?? await dummyHash();
+      const passwordValid = await verify(passwordDigest, input.password).catch(() => false);
+      if (!user || !passwordValid || user.status !== 'ACTIVE') {
+        this.logger.warn(JSON.stringify({ event: 'auth.login_failed', correlationId: metadata.correlationId }));
+        this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
+      }
+
+      const activeMfa = user.mfaEnrollments[0];
+      if (user.mfaEnabled !== Boolean(activeMfa)) {
+        throw new ApiException(HttpStatus.CONFLICT, 'MFA_ENROLLMENT_INVALID', 'MFA enrollment is inconsistent; contact an administrator');
+      }
+      let mfaVerifiedAt: Date | null = null;
+      if (input.mfaCode) {
+        if (!activeMfa) this.unauthorized('MFA_INVALID', 'MFA code is invalid');
+        const secret = this.crypto.decrypt(activeMfa.secretEncrypted);
+        const step = matchTotp(secret, input.mfaCode);
+        if (step === null || !await this.consumeTotpStep(tx, activeMfa.id, 'ACTIVE', step)) {
+          this.unauthorized('MFA_INVALID', 'MFA code is invalid or was already used');
+        }
+        mfaVerifiedAt = new Date();
+      }
+
+      const session = await this.createSession(tx, user.id, mfaVerifiedAt, metadata);
+      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+      await tx.$queryRaw`SELECT set_config('app.user_id', ${user.id}, true)`;
+      await tx.$executeRaw`
+        INSERT INTO "audit_logs" (
+          "id", "actor_user_id", "organizer_id", "action", "entity_type", "entity_id", "correlation_id"
+        ) VALUES (
+          gen_random_uuid(), ${user.id}, NULL,
+          ${mfaVerifiedAt ? 'identity.login.succeeded' : 'identity.login.password_verified'},
+          'session', ${session.sessionId}, ${metadata.correlationId}
+        )`;
+      return session;
+    });
+    const principal = await this.resolvePrincipal(created.token);
+    return { session: toSessionResponse(principal), token: created.token, csrfToken: created.csrfToken };
+  }
+
+  session(principal: Principal): SessionResponse {
+    return toSessionResponse(principal);
+  }
+
+  async refresh(principal: Principal, metadata: RequestMetadata): Promise<AuthResult> {
+    const created = await this.database.withPrincipal(principal, async (tx) => {
+      await tx.session.update({ where: { id: principal.sessionId }, data: { revokedAt: new Date() } });
+      const session = await this.createSession(tx, principal.id, principal.mfaVerifiedAt, metadata);
+      await this.audit.record(tx, principal, {
+        action: 'identity.session.rotated', entityType: 'session', entityId: session.sessionId,
+        before: { sessionId: principal.sessionId }, after: { sessionId: session.sessionId },
+        correlationId: metadata.correlationId,
+      });
+      return session;
+    });
+    const nextPrincipal = await this.resolvePrincipal(created.token);
+    return { session: toSessionResponse(nextPrincipal), token: created.token, csrfToken: created.csrfToken };
+  }
+
+  async logout(principal: Principal, correlationId: string): Promise<void> {
+    await this.database.withPrincipal(principal, async (tx) => {
+      await tx.session.update({ where: { id: principal.sessionId }, data: { revokedAt: new Date() } });
+      await this.audit.record(tx, principal, {
+        action: 'identity.session.revoked', entityType: 'session', entityId: principal.sessionId,
+        correlationId,
+      });
+    });
+  }
+
+  async enroll(principal: Principal, correlationId: string): Promise<{ provisioningUri: string }> {
+    if (principal.mfaEnabled && !principal.mfaVerifiedAt) {
+      throw new ApiException(HttpStatus.FORBIDDEN, 'MFA_REQUIRED', 'Verify the current MFA before replacing it');
+    }
+    const secret = generateTotpSecret();
+    await this.database.withPrincipal(principal, async (tx) => {
+      await tx.mfaEnrollment.updateMany({
+        where: { userId: principal.id, status: 'PENDING', revokedAt: null },
+        data: { status: 'REVOKED', revokedAt: new Date() },
+      });
+      await tx.mfaEnrollment.create({ data: {
+        userId: principal.id, method: 'TOTP', secretEncrypted: this.crypto.encrypt(secret), status: 'PENDING',
+      } });
+      await this.audit.record(tx, principal, {
+        action: 'identity.mfa.enrollment_started', entityType: 'user', entityId: principal.id, correlationId,
+      });
+    });
+    return { provisioningUri: provisioningUri(principal.email, secret) };
+  }
+
+  async confirmMfa(principal: Principal, code: string, correlationId: string): Promise<SessionResponse> {
+    await this.rateLimit.consume(`mfa:${principal.id}`, 5, 10 * 60);
+    try {
+      return await this.database.withPrincipal(principal, async (tx) => {
+        const enrollment = await tx.mfaEnrollment.findFirst({
+          where: { userId: principal.id, status: 'PENDING', revokedAt: null }, orderBy: { createdAt: 'desc' },
+        });
+        if (!enrollment) {
+          throw new ApiException(HttpStatus.CONFLICT, 'MFA_ENROLLMENT_REQUIRED', 'Start MFA enrollment first');
+        }
+        const step = matchTotp(this.crypto.decrypt(enrollment.secretEncrypted), code);
+        if (step === null || !await this.consumeTotpStep(tx, enrollment.id, 'PENDING', step)) {
+          this.unauthorized('MFA_INVALID', 'MFA code is invalid or was already used');
+        }
+        const now = new Date();
+        await tx.user.update({ where: { id: principal.id }, data: { mfaEnabled: true } });
+        await tx.session.update({ where: { id: principal.sessionId }, data: { mfaVerifiedAt: now } });
+        await this.audit.record(tx, principal, {
+          action: 'identity.mfa.enabled', entityType: 'user', entityId: principal.id, correlationId,
+        });
+        return toSessionResponse({ ...principal, mfaEnabled: true, mfaVerifiedAt: now });
+      });
+    } catch (error) {
+      await this.audit.recordDenial(principal, {
+        action: 'identity.mfa.confirm', entityType: 'user', entityId: principal.id, correlationId,
+      });
+      throw error;
+    }
+  }
+
+  async verifyMfa(principal: Principal, code: string, correlationId: string): Promise<SessionResponse> {
+    await this.rateLimit.consume(`mfa:${principal.id}`, 5, 10 * 60);
+    try {
+      return await this.database.withPrincipal(principal, async (tx) => {
+        const enrollment = await tx.mfaEnrollment.findFirst({
+          where: { userId: principal.id, status: 'ACTIVE', revokedAt: null }, orderBy: { createdAt: 'desc' },
+        });
+        if (!enrollment) {
+          throw new ApiException(HttpStatus.CONFLICT, 'MFA_ENROLLMENT_REQUIRED', 'Enroll MFA first');
+        }
+        const step = matchTotp(this.crypto.decrypt(enrollment.secretEncrypted), code);
+        if (step === null || !await this.consumeTotpStep(tx, enrollment.id, 'ACTIVE', step)) {
+          this.unauthorized('MFA_INVALID', 'MFA code is invalid or was already used');
+        }
+        const now = new Date();
+        await tx.session.update({ where: { id: principal.sessionId }, data: { mfaVerifiedAt: now } });
+        await this.audit.record(tx, principal, {
+          action: 'identity.mfa.verified', entityType: 'session', entityId: principal.sessionId, correlationId,
+        });
+        return toSessionResponse({ ...principal, mfaVerifiedAt: now });
+      });
+    } catch (error) {
+      await this.audit.recordDenial(principal, {
+        action: 'identity.mfa.verify', entityType: 'user', entityId: principal.id, correlationId,
+      });
+      throw error;
+    }
+  }
+
+  private async consumeTotpStep(
+    tx: Prisma.TransactionClient,
+    enrollmentId: string,
+    expectedStatus: 'PENDING' | 'ACTIVE',
+    step: bigint,
+  ): Promise<boolean> {
+    const result = await tx.mfaEnrollment.updateMany({
+      where: {
+        id: enrollmentId, status: expectedStatus, revokedAt: null,
+        OR: [{ lastTotpStep: null }, { lastTotpStep: { lt: step } }],
+      },
+      data: {
+        lastTotpStep: step,
+        ...(expectedStatus === 'PENDING' ? { status: 'ACTIVE', verifiedAt: new Date() } : {}),
+      },
+    });
+    return result.count === 1;
+  }
+
+  private async createSession(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    mfaVerifiedAt: Date | null,
+    metadata: RequestMetadata,
+  ): Promise<CreatedSession> {
+    const sessionId = randomUUID();
+    const opaque = createOpaqueToken(sessionId);
+    const csrf = createCsrfToken();
+    const ttlSeconds = this.sessionTtlSeconds();
+    await tx.session.create({ data: {
+      id: sessionId, userId, refreshTokenHash: opaque.hash, csrfTokenHash: csrf.hash,
+      mfaVerifiedAt, expiresAt: new Date(Date.now() + ttlSeconds * 1000),
+      ipAddress: metadata.ip, userAgent: metadata.userAgent,
+    } });
+    return { token: opaque.token, csrfToken: csrf.token, sessionId };
+  }
+
+  private sessionTtlSeconds(): number {
+    const configured = Number(process.env.SESSION_TTL_SECONDS ?? 28_800);
+    return Number.isFinite(configured) ? Math.min(604_800, Math.max(300, configured)) : 28_800;
+  }
+
+  private buildPrincipal(record: SessionRecord): Principal {
+    const roles: PrincipalRole[] = record.user.userRoles.map((userRole) => {
+      const profileType = userRole.role.profileType as ProfileType;
+      const scope = userRole.role.scope as RoleScope;
+      if (!(profileTypes as readonly string[]).includes(profileType) || !['GLOBAL', 'ORGANIZER'].includes(scope)) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'ROLE_CONFIGURATION_INVALID', 'Role configuration is invalid');
+      }
+      return {
+        code: userRole.role.code, profileType, scope, organizerId: userRole.organizerId,
+      };
+    });
+    const permissions = new Map<string, Array<{ roleCode: string; profileType: ProfileType; organizerId: string | null }>>();
+    for (const userRole of record.user.userRoles) {
+      const profileType = userRole.role.profileType as ProfileType;
+      for (const rolePermission of userRole.role.permissions) {
+        const code = rolePermission.permission.code;
+        const grants = permissions.get(code) ?? [];
+        grants.push({ roleCode: userRole.role.code, profileType, organizerId: userRole.organizerId });
+        permissions.set(code, grants);
+      }
+    }
+    const profileTypesForUser = [...new Set(roles.map((role) => role.profileType))];
+    const organizerIds = [...new Set(roles.map((role) => role.organizerId).filter((id): id is string => id !== null))];
+    return {
+      id: record.user.id,
+      email: record.user.email,
+      fullName: record.user.fullName,
+      status: record.user.status,
+      mfaEnabled: record.user.mfaEnabled,
+      sessionId: record.id,
+      sessionExpiresAt: record.expiresAt,
+      mfaVerifiedAt: record.mfaVerifiedAt,
+      csrfTokenHash: record.csrfTokenHash,
+      sessionTokenHash: record.refreshTokenHash,
+      roles,
+      profileTypes: profileTypesForUser,
+      organizerIds,
+      isInternal: roles.some((role) => role.organizerId === null
+        && (role.profileType === 'MASTER_ADMIN' || role.profileType === 'INTERNAL_OPERATOR')),
+      permissions,
+    };
+  }
+
+  private unauthorized(code = 'SESSION_INVALID', detail = 'Session is invalid, expired or revoked'): never {
+    throw new ApiException(HttpStatus.UNAUTHORIZED, code, detail);
+  }
+}

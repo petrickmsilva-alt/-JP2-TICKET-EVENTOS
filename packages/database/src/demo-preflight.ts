@@ -1,0 +1,371 @@
+import { createHmac } from 'node:crypto';
+import { Client } from 'pg';
+import { initialPermissionCodes, permissionCatalog } from '@jp2/permissions';
+import {
+  demoEmail, demoEventSlug, demoEventTitle, demoExpectedUsers, demoOrganizerName,
+} from './demo-config';
+import { withDatabaseSsl } from './connection';
+import { roleDefinitions, seedCategories } from './seed-catalog';
+
+// Keep in sync with @@map in prisma/schema.prisma and Prisma's migration table.
+const foundationTables = [
+  '_prisma_migrations', 'users', 'roles', 'permissions', 'role_permissions', 'user_roles',
+  'sessions', 'mfa_enrollments', 'organizers', 'organizer_contracts', 'event_categories',
+  'venues', 'events', 'event_revisions', 'sectors', 'sector_inventories', 'ticket_types',
+  'ticket_batches', 'ticket_inventories', 'document_requirements', 'organizer_documents',
+  'event_documents', 'event_document_checks', 'idempotency_keys', 'auth_rate_limit_buckets',
+  'audit_logs', 'demo_runtime_state',
+] as const;
+// Update with schema migrations. Identity arguments also reject unexpected overloads.
+const foundationRoutines = new Map([
+  ['jp2_validate_user_role', ''],
+  ['jp2_guard_organizer_transition', ''],
+  ['jp2_guard_event_transition', ''],
+  ['jp2_set_updated_at', ''],
+  ['jp2_prevent_modification', ''],
+  ['jp2_current_user_id', ''],
+  ['jp2_is_internal', ''],
+  ['jp2_current_organizer_ids', ''],
+]);
+const businessTablesThatMustBeEmpty = [
+  'sectors', 'sector_inventories', 'ticket_types', 'ticket_batches', 'ticket_inventories',
+  'document_requirements', 'organizer_documents', 'event_documents', 'event_document_checks',
+  'idempotency_keys',
+] as const;
+const expectedUsers = new Map<string, string>(demoExpectedUsers.map((user) => [user.email, user.fullName]));
+const expectedRoles = new Set(roleDefinitions.map((role) => role.code));
+const expectedPermissions = new Set(permissionCatalog.map((permission) => permission.code));
+const expectedCategories = new Set(seedCategories.map(([code]) => code));
+const expectedRolePermissions = new Set(roleDefinitions.flatMap((role) => {
+  const codes = role.permissionCodes ?? initialPermissionCodes(role.profileType);
+  return codes.map((permission) => `${role.code}\n${permission}`);
+}));
+
+interface SchemaObject { name: string; kind: string; identity?: string }
+interface CountRow { table_name: string; count: number }
+interface MarkerRow { fingerprint: string }
+
+function dedicatedDatabaseError(detail: string): Error {
+  return new Error(
+    `Demo bootstrap requires a new, dedicated database; ${detail} `
+    + 'No migration, seed or identity was changed. Use a new Render PostgreSQL instance, not a shared/development database.',
+  );
+}
+
+/** A keyed, non-reversible marker; knowledge of the fingerprint does not reveal the key. */
+export function demoDatabaseFingerprint(encryptionKey: string): string {
+  const key = Buffer.from(encryptionKey, 'base64');
+  if (key.length !== 32) throw new Error('AUTH_ENCRYPTION_KEY must decode to exactly 32 bytes');
+  return createHmac('sha256', key).update('jp2-demo-database-v1').digest('hex');
+}
+
+async function withDemoClients<T>(
+  adminConnectionString: string,
+  runtimeConnectionString: string,
+  callback: (admin: Client, runtime: Client) => Promise<T>,
+): Promise<T> {
+  const admin = new Client({ connectionString: withDatabaseSsl(adminConnectionString) });
+  const runtime = new Client({ connectionString: withDatabaseSsl(runtimeConnectionString) });
+  try {
+    await admin.connect();
+    await runtime.connect();
+    // SELECT policies for tenant/audit tables expose all rows only in this
+    // explicit internal context. A zero count without it would be ambiguous.
+    await runtime.query("SELECT set_config('app.is_internal', 'true', false)");
+    await runtime.query("SELECT set_config('app.user_id', '', false)");
+    await runtime.query("SELECT set_config('app.organizer_ids', '', false)");
+    return await callback(admin, runtime);
+  } finally {
+    await Promise.all([runtime.end().catch(() => {}), admin.end().catch(() => {})]);
+  }
+}
+
+async function readSchema(client: Client): Promise<SchemaObject[]> {
+  const schemas = await client.query<{ schema_name: string }>(
+    `SELECT schema_name FROM information_schema.schemata
+     WHERE schema_name !~ '^pg_' AND schema_name <> 'information_schema'`,
+  );
+  const unexpectedSchemas = schemas.rows.map((row) => row.schema_name)
+    .filter((schema) => schema !== 'public');
+  if (unexpectedSchemas.length > 0) {
+    throw dedicatedDatabaseError(`found unexpected schema(s): ${unexpectedSchemas.join(', ')}`);
+  }
+  const objects = await client.query<SchemaObject>(
+    `SELECT c.relname AS name,
+            CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned table'
+              WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
+              WHEN 'f' THEN 'foreign table' WHEN 'S' THEN 'sequence'
+              ELSE c.relkind::text END AS kind
+     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')`,
+  );
+  const routines = await client.query<{ name: string; identity: string; kind: 'f' | 'p' }>(
+    `SELECT p.proname AS name,
+            pg_get_function_identity_arguments(p.oid) AS identity,
+            p.prokind AS kind
+     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')`,
+  );
+  const types = await client.query<{ name: string }>(
+    `SELECT t.typname AS name
+     FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+     WHERE n.nspname = 'public' AND NOT EXISTS (
+       SELECT 1 FROM pg_type element
+       WHERE element.oid = t.typelem AND element.typarray = t.oid
+     ) AND (
+       t.typtype IN ('e', 'd')
+       OR (t.typtype = 'c' AND EXISTS (
+         SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'
+       ))
+     )`,
+  );
+  return [
+    ...objects.rows,
+    ...routines.rows.map((row) => ({ ...row, kind: row.kind === 'p' ? 'procedure' : 'routine' })),
+    ...types.rows.map((row) => ({ ...row, kind: 'type' })),
+  ];
+}
+
+function assertCompleteSchema(objects: SchemaObject[]): void {
+  const tableNames = new Set(objects.filter((object) => object.kind === 'table').map((object) => object.name));
+  const unexpected = objects.filter((object) => (
+    object.kind === 'routine'
+      ? foundationRoutines.get(object.name) !== object.identity
+      : object.kind !== 'table' || !(foundationTables as readonly string[]).includes(object.name)
+  ));
+  if (unexpected.length > 0) {
+    throw dedicatedDatabaseError(
+      `found unexpected object(s): ${unexpected.map((object) => (
+        `${object.name}${object.identity ? `(${object.identity})` : ''} (${object.kind})`
+      )).join(', ')}`,
+    );
+  }
+  const routineNames = new Set(objects.filter((object) => object.kind === 'routine').map((object) => object.name));
+  if (routineNames.size !== foundationRoutines.size
+    || [...foundationRoutines.keys()].some((name) => !routineNames.has(name))) {
+    throw dedicatedDatabaseError('found a partial or unknown application routine schema');
+  }
+  const expected = new Set(foundationTables);
+  if (tableNames.size !== expected.size || [...expected].some((table) => !tableNames.has(table))) {
+    throw dedicatedDatabaseError('found a partial or unknown application schema');
+  }
+}
+
+async function assertNoRows(client: Client, tables: readonly string[], detail: string): Promise<void> {
+  if (tables.length === 0) return;
+  const sql = tables.map((table) => (
+    `SELECT '${table}' AS table_name, count(*)::int AS count FROM public."${table}"`
+  )).join('\nUNION ALL\n');
+  const result = await client.query<CountRow>(sql);
+  const nonEmpty = result.rows.filter((row) => row.count !== 0).map((row) => row.table_name);
+  if (nonEmpty.length > 0) throw dedicatedDatabaseError(`${detail}: ${nonEmpty.join(', ')}`);
+}
+
+async function assertNoApplicationRows(
+  client: Client,
+  tables: readonly string[],
+  detail: string,
+): Promise<void> {
+  await assertNoRows(client, tables.filter((table) => table !== 'idempotency_keys'), detail);
+  if (!tables.includes('idempotency_keys')) return;
+  // This table's SELECT policy is own-principal only even for internal context.
+  // Users are restricted to the four demo identities and FK prevents other principals.
+  const users = await client.query<{ id: string }>('SELECT id FROM public.users');
+  try {
+    for (const user of users.rows) {
+      await client.query("SELECT set_config('app.user_id', $1, false)", [user.id]);
+      const result = await client.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM public.idempotency_keys',
+      );
+      if (result.rows[0]?.count !== 0) {
+        throw dedicatedDatabaseError(`${detail}: idempotency_keys`);
+      }
+    }
+  } finally {
+    await client.query("SELECT set_config('app.user_id', '', false)").catch(() => {});
+  }
+}
+
+async function assertKnownCodes(
+  client: Client,
+  table: 'roles' | 'permissions' | 'event_categories',
+  expected: ReadonlySet<string>,
+): Promise<void> {
+  const result = await client.query<{ code: string }>(`SELECT code FROM public."${table}"`);
+  if (result.rows.some((row) => !expected.has(row.code))) {
+    throw dedicatedDatabaseError(`found unexpected catalog entries in ${table}`);
+  }
+}
+
+function assertMarker(rows: MarkerRow[], fingerprint: string): void {
+  if (rows.length !== 1 || rows[0]?.fingerprint !== fingerprint) {
+    throw dedicatedDatabaseError('found a missing, duplicate or mismatched demo database marker');
+  }
+}
+
+async function readMarker(client: Client): Promise<MarkerRow[]> {
+  const result = await client.query<MarkerRow>(
+    'SELECT key_fingerprint AS fingerprint FROM public.demo_runtime_state',
+  );
+  return result.rows;
+}
+
+/** Validates residual data without requiring a partially seeded known catalog to be complete. */
+async function assertDemoData(client: Client): Promise<void> {
+  const users = await client.query<{ email: string; name: string }>(
+    'SELECT email_normalized AS email, full_name AS name FROM public.users',
+  );
+  if (users.rows.some((user) => expectedUsers.get(user.email) !== user.name)) {
+    throw dedicatedDatabaseError('found unexpected user identities or profile collisions');
+  }
+
+  await assertKnownCodes(client, 'roles', expectedRoles);
+  await assertKnownCodes(client, 'permissions', expectedPermissions);
+  await assertKnownCodes(client, 'event_categories', expectedCategories);
+  const grants = await client.query<{ role_code: string; permission_code: string }>(
+    `SELECT role.code AS role_code, permission.code AS permission_code
+     FROM public.role_permissions rp
+     JOIN public.roles role ON role.id = rp.role_id
+     JOIN public.permissions permission ON permission.id = rp.permission_id`,
+  );
+  if (grants.rows.some((row) => !expectedRolePermissions.has(`${row.role_code}\n${row.permission_code}`))) {
+    throw dedicatedDatabaseError('found unexpected role/permission grants');
+  }
+
+  const userRoles = await client.query<{
+    email: string; role_code: string; organizer_id: string | null; revoked_at: Date | null;
+  }>(
+    `SELECT u.email_normalized AS email, role.code AS role_code,
+            ur.organizer_id, ur.revoked_at
+     FROM public.user_roles ur
+     JOIN public.users u ON u.id = ur.user_id
+     JOIN public.roles role ON role.id = ur.role_id`,
+  );
+  const activeMasterGrants = userRoles.rows.filter((row) => !row.revoked_at && row.email === demoEmail);
+  if (activeMasterGrants.length > 1 || activeMasterGrants.some((row) => (
+    row.role_code !== 'master_global' || row.organizer_id !== null
+  ))) {
+    throw dedicatedDatabaseError('found unexpected active master role grants');
+  }
+  if (userRoles.rows.some((row) => !row.revoked_at && row.email !== demoEmail && row.organizer_id !== null)) {
+    throw dedicatedDatabaseError('found unexpected active synthetic-user role grants');
+  }
+
+  const organizers = await client.query<{ id: string; name: string; fictitious: boolean }>(
+    'SELECT id, legal_name AS name, is_fictitious AS fictitious FROM public.organizers',
+  );
+  if (organizers.rows.length > 1 || organizers.rows.some((row) => (
+    row.name !== demoOrganizerName || !row.fictitious
+  ))) {
+    throw dedicatedDatabaseError('found an organizer collision');
+  }
+  const organizerId = organizers.rows[0]?.id ?? null;
+
+  const contracts = await client.query<{
+    organizer_id: string; number: string; version: number; fictitious: boolean; synthetic: boolean;
+  }>(
+    `SELECT organizer_id, contract_number AS number, version, is_fictitious AS fictitious,
+            terms_snapshot @> '{"synthetic":true}'::jsonb AS synthetic
+     FROM public.organizer_contracts`,
+  );
+  if (contracts.rows.length > 1 || contracts.rows.some((row) => (
+    row.organizer_id !== organizerId || row.number !== 'FICT-DEMO-001' || row.version !== 1
+    || !row.fictitious || !row.synthetic
+  ))) {
+    throw dedicatedDatabaseError('found residual or conflicting organizer contracts');
+  }
+
+  const venues = await client.query<{ organizer_id: string; name: string; synthetic: boolean }>(
+    `SELECT organizer_id, name, address_snapshot @> '{"synthetic":true}'::jsonb AS synthetic
+     FROM public.venues`,
+  );
+  if (venues.rows.length > 1 || venues.rows.some((row) => (
+    row.organizer_id !== organizerId || row.name !== 'Espaço Fictício JP2' || !row.synthetic
+  ))) {
+    throw dedicatedDatabaseError('found residual or conflicting venues');
+  }
+
+  const events = await client.query<{
+    id: string; organizer_id: string; slug: string; title: string; fictitious: boolean;
+  }>(
+    `SELECT id, organizer_id, slug, title, is_fictitious AS fictitious FROM public.events`,
+  );
+  if (events.rows.length > 1 || events.rows.some((row) => (
+    row.organizer_id !== organizerId || row.slug !== demoEventSlug
+    || row.title !== demoEventTitle || !row.fictitious
+  ))) {
+    throw dedicatedDatabaseError('found an event collision');
+  }
+  const eventId = events.rows[0]?.id ?? null;
+
+  const revisions = await client.query<{
+    event_id: string; organizer_id: string; revision: number; synthetic: boolean;
+  }>(
+    `SELECT event_id, organizer_id, revision,
+            snapshot @> '{"synthetic":true}'::jsonb AS synthetic
+     FROM public.event_revisions`,
+  );
+  if (revisions.rows.length > 1 || revisions.rows.some((row) => (
+    row.event_id !== eventId || row.organizer_id !== organizerId || row.revision !== 1 || !row.synthetic
+  ))) {
+    throw dedicatedDatabaseError('found residual or conflicting event revisions');
+  }
+
+  await assertNoApplicationRows(client, businessTablesThatMustBeEmpty, 'found residual business/configuration data in');
+  const audits = await client.query<{ action: string; organizer_id: string | null }>(
+    'SELECT action, organizer_id FROM public.audit_logs',
+  );
+  if (audits.rows.some((row) => !row.action.startsWith('identity.') || row.organizer_id !== null)) {
+    throw dedicatedDatabaseError('found residual non-identity audit entries');
+  }
+}
+
+/**
+ * Runs before migrations/seeds. Empty databases are accepted; every nonempty
+ * database must have the complete schema, the keyed marker and only known demo
+ * residues. This prevents the base seed from writing to a shared database.
+ */
+export async function assertDedicatedDemoDatabase(
+  adminConnectionString: string,
+  runtimeConnectionString: string,
+  encryptionKey: string,
+): Promise<'empty' | 'ready'> {
+  const fingerprint = demoDatabaseFingerprint(encryptionKey);
+  return withDemoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
+    const objects = await readSchema(admin);
+    if (objects.length === 0) return 'empty';
+    assertCompleteSchema(objects);
+    assertMarker(await readMarker(admin), fingerprint);
+    await assertDemoData(runtime);
+    return 'ready';
+  });
+}
+
+/** Runs after migrations and before the base seed. Returns true only on first marking. */
+export async function initializeDemoDatabaseMarker(
+  adminConnectionString: string,
+  runtimeConnectionString: string,
+  encryptionKey: string,
+): Promise<boolean> {
+  const fingerprint = demoDatabaseFingerprint(encryptionKey);
+  return withDemoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
+    const objects = await readSchema(admin);
+    if (objects.length === 0) throw dedicatedDatabaseError('migrations did not create the application schema');
+    assertCompleteSchema(objects);
+    const marker = await readMarker(admin);
+    if (marker.length > 0) {
+      assertMarker(marker, fingerprint);
+      await assertDemoData(runtime);
+      return false;
+    }
+    const dataTables = foundationTables.filter((table) => (
+      table !== '_prisma_migrations' && table !== 'demo_runtime_state'
+    ));
+    await assertNoApplicationRows(runtime, dataTables, 'found application data before marker initialization in');
+    await admin.query(
+      'INSERT INTO public.demo_runtime_state (id, key_fingerprint) VALUES (1, $1)',
+      [fingerprint],
+    );
+    return true;
+  });
+}

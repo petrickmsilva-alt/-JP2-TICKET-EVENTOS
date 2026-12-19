@@ -1,0 +1,1162 @@
+openapi: 3.0.3
+info:
+  title: JP2 TICKET-EVENTOS — Foundation API
+  version: 0.1.0
+  description: |
+    API da foundation executável com dados exclusivamente fictícios. Não contém checkout,
+    pagamentos, vendas, repasses, reembolsos ou aprovações jurídicas reais.
+
+    Autenticação usa cookie opaco HttpOnly `jp2_session`. Toda mutação autenticada exige
+    `X-CSRF-Token` igual ao cookie legível `jp2_csrf` e Origin permitido. Mutações de negócio
+    exigem `Idempotency-Key`. A autorização por ação, escopo de organizador, MFA e SoD é
+    aplicada no backend; ocultar botões na web não é controle de acesso.
+
+    Com `DEMO_MODE=true`, somente `master@jp2.local` pode autenticar e toda leitura de dados
+    exige MFA verificada, inclusive `/public/events/{slug}`. Mutações de negócio e downloads
+    documentais retornam 503 `REAL_WORKFLOW_LOCKED` antes dos serviços e não criam auditoria
+    ou idempotência de negócio. Login, rotação/logout de sessão, enrollment/verificação MFA,
+    rate limit e auditoria necessária à autenticação permanecem distintos e disponíveis.
+
+    Erros usam RFC 7807 (`application/problem+json`). Convenções: 401 sessão ausente/inválida;
+    403 permissão/MFA/SoD negada; 404 recurso inexistente ou fora do tenant; 409 estado,
+    versão ou idempotência em conflito; 422 regra de negócio/documental; 413 upload acima de
+    5 MiB; 429 rate limit. No demo, operações de negócio bloqueadas usam 503
+    `REAL_WORKFLOW_LOCKED`; quando o health não consegue consultar o banco, usa 503
+    `DATABASE_UNAVAILABLE`. Toda resposta de erro possui `code` e `correlationId`.
+  contact:
+    name: Engenharia JP2
+servers:
+  - url: /api/v1
+    description: Origem same-origin; o Next.js encaminha ao NestJS no servidor.
+tags:
+  - name: Sistema
+  - name: Identidade
+  - name: Organizadores
+  - name: Documentos
+  - name: Eventos
+  - name: Auditoria
+security:
+  - cookieSession: []
+paths:
+  /health:
+    get:
+      tags: [Sistema]
+      summary: Saúde da API e do PostgreSQL
+      security: []
+      responses:
+        '200':
+          description: API e banco disponíveis
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: Banco indisponível (`DATABASE_UNAVAILABLE`), sem contorno dos guards
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /health/live:
+    get:
+      tags: [Sistema]
+      summary: Liveness sem consultar o banco
+      security: []
+      responses:
+        '200':
+          description: Processo ativo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: {status: {type: string, example: ok}}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/login:
+    post:
+      tags: [Identidade]
+      summary: Autenticar com Argon2id e criar sessão opaca
+      description: No modo demo, aceita somente a conta fictícia `master@jp2.local`; outras identidades recebem 401 `INVALID_CREDENTIALS`.
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/Login'}
+      responses:
+        '200':
+          description: Sessão criada; cookies `jp2_session` e `jp2_csrf` definidos
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/session:
+    get:
+      tags: [Identidade]
+      summary: Ler sessão e permissões efetivas
+      responses:
+        '200':
+          description: Sessão válida
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/session/refresh:
+    post:
+      tags: [Identidade]
+      summary: Rotacionar token opaco e revogar a sessão anterior
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '201':
+          description: Sessão rotacionada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/logout:
+    post:
+      tags: [Identidade]
+      summary: Revogar sessão e limpar cookies
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '204': {description: Sessão revogada}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/mfa/enroll:
+    post:
+      tags: [Identidade]
+      summary: Iniciar inscrição TOTP
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '201':
+          description: URI de provisionamento exibida uma única vez ao usuário
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MfaEnrollment'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/mfa/confirm:
+    post:
+      tags: [Identidade]
+      summary: Confirmar inscrição TOTP e ativar MFA
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody: {$ref: '#/components/requestBodies/MfaCode'}
+      responses:
+        '201':
+          description: MFA ativo e sessão verificada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/mfa/verify:
+    post:
+      tags: [Identidade]
+      summary: Verificar TOTP na sessão, com proteção contra replay do mesmo step
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody: {$ref: '#/components/requestBodies/MfaCode'}
+      responses:
+        '201':
+          description: Sessão verificada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers:
+    get:
+      tags: [Organizadores]
+      summary: Listar organizadores no escopo efetivo
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/OrganizerStatus'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Página de organizadores
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizerList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Organizadores]
+      summary: Cadastrar organizador fictício em DRAFT
+      description: Requer permissão `organizers.create`, acesso interno e MFA aplicável. O identificador fiscal é criptografado; somente hash e dados minimizados são expostos.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OrganizerCreate'}
+      responses:
+        '201':
+          description: Organizador criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}:
+    get:
+      tags: [Organizadores]
+      summary: Ler organizador no escopo
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Organizador encontrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/submit:
+    post:
+      tags: [Organizadores]
+      summary: Submeter cadastro para validação
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OrganizerVersion'}
+      responses:
+        '200':
+          description: Cadastro em PENDING_VALIDATION
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/validate:
+    post:
+      tags: [Organizadores]
+      summary: Validar documentos e cadastro por pessoa diferente do criador
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OrganizerDecision'}
+      responses:
+        '200':
+          description: Cadastro validado; 403 em autovalidação e 422 se faltar documento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/approve:
+    post:
+      tags: [Organizadores]
+      summary: Aprovar organizador fictício após validação e documentos vigentes
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OrganizerDecision'}
+      responses:
+        '200':
+          description: Organizador aprovado; criador não pode autoaprovar
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/contracts:
+    get:
+      tags: [Organizadores]
+      summary: Listar versões de contratos fictícios
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Contratos no escopo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContractList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Organizadores]
+      summary: Criar nova versão de contrato fictício sem efeito jurídico
+      description: A versão anterior ativa é suspensa. `fictitiousConfirmation` deve ser literalmente true.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/ContractCreate'}
+      responses:
+        '201':
+          description: Contrato fictício criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Contract'}
+        default: {$ref: '#/components/responses/Problem'}
+  /document-requirements:
+    get:
+      tags: [Documentos]
+      summary: Listar requisitos documentais internos
+      responses:
+        '200':
+          description: Requisitos cadastrados
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequirementList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Documentos]
+      summary: Cadastrar requisito documental versionado
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/DocumentRequirement'}
+      responses:
+        '201':
+          description: Requisito criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocumentRequirement'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/documents:
+    get:
+      tags: [Documentos]
+      summary: Listar metadados de documentos do organizador
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: Metadados; a chave de storage nunca é exposta
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocumentList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Documentos]
+      summary: Enviar documento privado do organizador
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/DocumentUpload'}
+      responses:
+        '201':
+          description: Documento PENDING; hash SHA-256 calculado no servidor
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/documents:
+    get:
+      tags: [Documentos]
+      summary: Listar metadados de documentos do evento
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: Metadados no escopo do organizador
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocumentList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Documentos]
+      summary: Enviar documento privado do evento
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/DocumentUpload'}
+      responses:
+        '201':
+          description: Documento PENDING
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizer-documents/{id}/review:
+    post:
+      tags: [Documentos]
+      summary: Aprovar ou rejeitar documento de organizador
+      description: Requer revisor interno independente do uploader, MFA e versão atual.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/DocumentReview'}
+      responses:
+        '200':
+          description: Documento revisado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        default: {$ref: '#/components/responses/Problem'}
+  /event-documents/{id}/review:
+    post:
+      tags: [Documentos]
+      summary: Aprovar ou rejeitar documento de evento
+      description: Requer revisor interno independente do uploader, MFA e versão atual.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/DocumentReview'}
+      responses:
+        '200':
+          description: Documento revisado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizer-documents/{id}/download:
+    get:
+      tags: [Documentos]
+      summary: Baixar documento privado após autorização e auditoria
+      description: Fora do demo, registra `documents.downloaded` na mesma transação. No demo, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '503':
+          description: Download bloqueado no modo demo somente leitura
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '200':
+          description: Bytes privados com Cache-Control private, no-store
+          headers:
+            Cache-Control: {schema: {type: string}, description: private, no-store}
+          content:
+            application/pdf: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+        default: {$ref: '#/components/responses/Problem'}
+  /event-documents/{id}/download:
+    get:
+      tags: [Documentos]
+      summary: Baixar documento privado do evento após autorização e auditoria
+      description: Fora do demo, registra `documents.downloaded` na mesma transação. No demo, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '503':
+          description: Download bloqueado no modo demo somente leitura
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '200':
+          description: Bytes privados com Cache-Control private, no-store
+          content:
+            application/pdf: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+        default: {$ref: '#/components/responses/Problem'}
+  /events:
+    get:
+      tags: [Eventos]
+      summary: Listar eventos internos no escopo
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/EventStatus'}
+      responses:
+        '200':
+          description: Página de eventos
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Eventos]
+      summary: Criar evento fictício, local, setores, tipos, lotes e inventários
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventCreate'}
+      responses:
+        '201':
+          description: Evento DRAFT revisão 1 e snapshot de revisão persistido
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}:
+    get:
+      tags: [Eventos]
+      summary: Ler evento interno no escopo
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Evento com configuração e atores
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [Eventos]
+      summary: Editar configuração em DRAFT ou SUSPENDED
+      description: Incrementa revision/version, preserva snapshot e invalida a aprovação. Evento publicado precisa ser suspenso antes.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventUpdate'}
+      responses:
+        '200':
+          description: Nova revisão não aprovada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/submit:
+    post:
+      tags: [Eventos]
+      summary: Submeter revisão para aprovação
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventDecision'}
+      responses:
+        '200':
+          description: Evento PENDING_APPROVAL; 422 para configuração/documentos inválidos
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/approve:
+    post:
+      tags: [Eventos]
+      summary: Aprovar revisão por pessoa independente do criador e último editor
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventDecision'}
+      responses:
+        '200':
+          description: Evento APPROVED; 403 SELF_APPROVAL_DENIED ou MFA_REQUIRED quando aplicável
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/reject:
+    post:
+      tags: [Eventos]
+      summary: Rejeitar revisão pendente com motivo
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventDecision'}
+      responses:
+        '200':
+          description: Evento retorna a DRAFT com motivo interno
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/publish:
+    post:
+      tags: [Eventos]
+      summary: Publicar revisão aprovada com contrato e documentos vigentes
+      description: Exige approvedRevision igual à revision atual, organizador aprovado, contrato fictício ativo e documentos obrigatórios satisfeitos.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventDecision'}
+      responses:
+        '200':
+          description: Evento PUBLISHED e legível anonimamente pela projeção pública
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/suspend:
+    post:
+      tags: [Eventos]
+      summary: Suspender evento aprovado ou publicado
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/EventSuspend'}
+      responses:
+        '200':
+          description: Evento SUSPENDED e deixa de ser público
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/events/{slug}:
+    get:
+      tags: [Eventos]
+      summary: Ler projeção pública de evento PUBLISHED
+      description: Não requer sessão fora do modo demo. Com DEMO_MODE=true, exige sessão com MFA verificada. RLS só permite evento publicado e local relacionado; a query seleciona somente categoria/local e campos públicos, sem atores, documentos, estoque ou setores.
+      security: []
+      parameters: [{$ref: '#/components/parameters/Slug'}]
+      responses:
+        '200':
+          description: Evento público fictício
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicEvent'}
+        default: {$ref: '#/components/responses/Problem'}
+  /audit:
+    get:
+      tags: [Auditoria]
+      summary: Consultar trilha append-only
+      description: Master pode listar sem filtro. Leitor operacional exige entityType e entityId e não recebe before/after.
+      parameters:
+        - name: entityType
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 80}
+        - name: entityId
+          in: query
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Entradas mais recentes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuditList'}
+        default: {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    cookieSession:
+      type: apiKey
+      in: cookie
+      name: jp2_session
+      description: Token opaco HttpOnly; nunca usar localStorage ou expor o token ao JavaScript.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 120}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string, format: uuid}
+    OrganizerIdQuery:
+      name: organizerId
+      in: query
+      schema: {type: string, format: uuid}
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Deve corresponder ao cookie `jp2_csrf` e ao hash da sessão; Origin também é validado.
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Escopo por principal, organizador quando aplicável e endpoint; replay com payload diferente retorna 409.
+      schema: {type: string, pattern: '^[A-Za-z0-9._~-]{8,128}$'}
+  requestBodies:
+    Login:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/LoginInput'}
+    MfaCode:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MfaCodeInput'}
+    OrganizerCreate:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OrganizerInput'}
+    OrganizerVersion:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [version]
+            properties: {version: {type: integer, minimum: 1}}
+    OrganizerDecision:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OrganizerDecision'}
+    ContractCreate:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ContractInput'}
+    DocumentRequirement:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DocumentRequirementInput'}
+    DocumentUpload:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [documentType, file]
+            properties:
+              requirementId: {type: string, format: uuid}
+              documentType: {type: string, minLength: 2, maxLength: 80}
+              validUntil: {type: string, format: date-time}
+              file:
+                type: string
+                format: binary
+                description: PDF, PNG ou JPEG de 1 byte a 5 MiB; assinatura binária deve corresponder ao MIME declarado.
+    DocumentReview:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DocumentReviewInput'}
+    EventCreate:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/EventInput'}
+    EventUpdate:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/EventUpdateInput'}
+    EventDecision:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/EventDecisionInput'}
+    EventSuspend:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/EventSuspendInput'}
+  responses:
+    Problem:
+      description: Erro RFC 7807; o status e o code concreto dependem da operação e do estado do recurso.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ApiProblem'}
+  schemas:
+    ApiProblem:
+      type: object
+      required: [type, title, status, detail, code, correlationId]
+      properties:
+        type: {type: string, format: uri}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code: {type: string, example: SELF_APPROVAL_DENIED, description: 'Exemplos: SESSION_REQUIRED, MFA_REQUIRED, REAL_WORKFLOW_LOCKED, SELF_APPROVAL_DENIED, DOCUMENT_REQUIRED e VERSION_CONFLICT.'}
+        correlationId: {type: string, format: uuid}
+        issues:
+          type: array
+          items:
+            type: object
+            required: [path, message]
+            properties:
+              path: {type: string}
+              message: {type: string}
+    Health:
+      type: object
+      required: [status, database, mode, demoMode, version]
+      properties:
+        status: {type: string, example: ok}
+        database: {type: string, example: up}
+        mode: {type: string, enum: [fictitious-only], description: Aprovações reais permanecem bloqueadas nos gates G2/G3.}
+        demoMode: {type: boolean, description: Quando true, rotas de dados exigem sessão com MFA verificada, inclusive a projeção antes pública.}
+        version: {type: string, example: 0.1.0}
+    LoginInput:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 12, maxLength: 128, format: password}
+        mfaCode: {type: string, pattern: '^[0-9]{6}$'}
+    MfaCodeInput:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties: {code: {type: string, pattern: '^[0-9]{6}$'}}
+    MfaEnrollment:
+      type: object
+      required: [provisioningUri]
+      properties: {provisioningUri: {type: string, format: uri}}
+    SessionResponse:
+      type: object
+      required: [user, permissions, roles, mfaRequired, mfaEnrollmentRequired, expiresAt]
+      properties:
+        user: {$ref: '#/components/schemas/SessionUser'}
+        permissions: {type: array, items: {type: string}}
+        roles:
+          type: array
+          items:
+            type: object
+            required: [code, profileType, scope, organizerId]
+            properties:
+              code: {type: string}
+              profileType: {type: string, enum: [MASTER_ADMIN, INTERNAL_OPERATOR, ORGANIZER, BUYER]}
+              scope: {type: string, enum: [GLOBAL, ORGANIZER]}
+              organizerId: {type: string, format: uuid, nullable: true}
+        mfaRequired: {type: boolean}
+        mfaEnrollmentRequired: {type: boolean}
+        expiresAt: {type: string, format: date-time}
+    SessionUser:
+      type: object
+      required: [id, email, fullName, profileTypes, organizerIds, mfaEnabled, mfaVerified]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        fullName: {type: string}
+        profileTypes: {type: array, items: {type: string}}
+        organizerIds: {type: array, items: {type: string, format: uuid}}
+        mfaEnabled: {type: boolean}
+        mfaVerified: {type: boolean}
+    OrganizerStatus:
+      type: string
+      enum: [DRAFT, PENDING_VALIDATION, APPROVED, REJECTED, SUSPENDED]
+    OrganizerInput:
+      type: object
+      additionalProperties: false
+      required: [legalName, taxId]
+      properties:
+        legalName: {type: string, minLength: 2, maxLength: 160}
+        tradeName: {type: string, minLength: 2, maxLength: 160}
+        taxId: {type: string, minLength: 5, maxLength: 32}
+        primaryContactUserId: {type: string, format: uuid}
+    OrganizerDecision:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+        note: {type: string, minLength: 3, maxLength: 2000}
+    Organizer:
+      type: object
+      required: [id, legalName, status, version, isFictitious]
+      properties:
+        id: {type: string, format: uuid}
+        legalName: {type: string}
+        tradeName: {type: string, nullable: true}
+        status: {$ref: '#/components/schemas/OrganizerStatus'}
+        primaryContactUserId: {type: string, format: uuid, nullable: true}
+        createdBy: {type: string, format: uuid}
+        validatedBy: {type: string, format: uuid, nullable: true}
+        validatedAt: {type: string, format: date-time, nullable: true}
+        approvedBy: {type: string, format: uuid, nullable: true}
+        approvedAt: {type: string, format: date-time, nullable: true}
+        validationNotes: {type: string, nullable: true, description: Somente leitura interna}
+        version: {type: integer, minimum: 1}
+        isFictitious: {type: boolean, enum: [true]}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    OrganizerList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Organizer'}}
+    ContractInput:
+      type: object
+      additionalProperties: false
+      required: [contractNumber, commercialModel, termsSnapshot, validFrom, fictitiousConfirmation]
+      properties:
+        contractNumber: {type: string, minLength: 2, maxLength: 80}
+        commercialModel: {type: string, enum: [INTERMEDIATION, TICKET_SALE]}
+        termsSnapshot: {type: object, additionalProperties: true}
+        validFrom: {type: string, format: date-time}
+        validUntil: {type: string, format: date-time}
+        fictitiousConfirmation: {type: boolean, enum: [true]}
+    Contract:
+      type: object
+      required: [id, organizerId, contractNumber, version, status, isFictitious]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        contractNumber: {type: string}
+        version: {type: integer, minimum: 1}
+        status: {type: string}
+        commercialModel: {type: string, nullable: true}
+        termsSnapshot: {type: object, additionalProperties: true}
+        validFrom: {type: string, format: date-time}
+        validUntil: {type: string, format: date-time, nullable: true}
+        signedAt: {type: string, format: date-time, nullable: true}
+        createdBy: {type: string, format: uuid}
+        isFictitious: {type: boolean, enum: [true]}
+    ContractList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Contract'}}
+    DocumentRequirementInput:
+      type: object
+      additionalProperties: false
+      required: [scope, documentType]
+      properties:
+        scope: {type: string, enum: [ORGANIZER, EVENT]}
+        categoryCode: {type: string, minLength: 2, maxLength: 80}
+        documentType: {type: string, minLength: 2, maxLength: 80}
+        conditionJson: {type: object, additionalProperties: true, default: {}}
+        conditionVersion: {type: integer, minimum: 1, default: 1}
+        mandatory: {type: boolean, default: true}
+        validFrom: {type: string, format: date-time}
+        validUntil: {type: string, format: date-time}
+    DocumentRequirement:
+      type: object
+      required: [id, scope, documentType, active, version]
+      properties:
+        id: {type: string, format: uuid}
+        scope: {type: string, enum: [ORGANIZER, EVENT]}
+        categoryId: {type: string, format: uuid, nullable: true}
+        documentType: {type: string}
+        conditionJson: {type: object, additionalProperties: true}
+        conditionVersion: {type: integer, minimum: 1}
+        mandatory: {type: boolean}
+        active: {type: boolean}
+        validFrom: {type: string, format: date-time}
+        validUntil: {type: string, format: date-time, nullable: true}
+        version: {type: integer, minimum: 1}
+    DocumentReviewInput:
+      type: object
+      additionalProperties: false
+      required: [decision, version]
+      description: REJECTED exige note; APPROVED e REJECTED são os valores aceitos.
+      properties:
+        decision: {type: string, enum: [APPROVED, REJECTED]}
+        note: {type: string, minLength: 3, maxLength: 2000}
+        version: {type: integer, minimum: 1}
+    Document:
+      type: object
+      required: [id, organizerId, documentType, status, sha256, uploadedBy, version]
+      properties:
+        id: {type: string, format: uuid}
+        eventId: {type: string, format: uuid, nullable: true}
+        organizerId: {type: string, format: uuid}
+        requirementId: {type: string, format: uuid, nullable: true}
+        documentType: {type: string}
+        status: {type: string, enum: [PENDING, APPROVED, REJECTED, EXPIRED]}
+        originalFileName: {type: string}
+        mimeType: {type: string, enum: [application/pdf, image/png, image/jpeg]}
+        sizeBytes: {type: integer, minimum: 1, maximum: 5242880}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        uploadedBy: {type: string, format: uuid}
+        reviewedBy: {type: string, format: uuid, nullable: true}
+        reviewedAt: {type: string, format: date-time, nullable: true}
+        rejectionReason: {type: string, nullable: true}
+        validUntil: {type: string, format: date-time, nullable: true}
+        version: {type: integer, minimum: 1}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    DocumentList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Document'}}
+        nextCursor: {type: string, format: uuid, nullable: true}
+    RequirementList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/DocumentRequirement'}}
+    EventStatus:
+      type: string
+      enum: [DRAFT, PENDING_APPROVAL, APPROVED, PUBLISHED, SUSPENDED, CANCELLED, FINISHED]
+    Money:
+      type: integer
+      minimum: 0
+      maximum: 9007199254740991
+      description: Valor em centavos, inteiro seguro; nunca ponto flutuante.
+    BatchInput:
+      type: object
+      additionalProperties: false
+      required: [name, priceCents, totalQuantity, salesStartsAt]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        priceCents: {$ref: '#/components/schemas/Money'}
+        totalQuantity: {type: integer, minimum: 1, maximum: 10000000}
+        salesStartsAt: {type: string, format: date-time}
+        salesEndsAt: {type: string, format: date-time}
+    TicketTypeInput:
+      type: object
+      additionalProperties: false
+      required: [name, basePriceCents, batches]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, maxLength: 2000}
+        basePriceCents: {$ref: '#/components/schemas/Money'}
+        minQuantityPerOrder: {type: integer, minimum: 1, default: 1}
+        maxQuantityPerOrder: {type: integer, minimum: 1}
+        transferable: {type: boolean, default: false}
+        batches: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/BatchInput'}}
+    SectorInput:
+      type: object
+      additionalProperties: false
+      required: [name, capacity, ticketTypes]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, maxLength: 2000}
+        capacity: {type: integer, minimum: 1, maximum: 10000000}
+        sortOrder: {type: integer, minimum: 0, default: 0}
+        ticketTypes: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/TicketTypeInput'}}
+    VenueInput:
+      type: object
+      additionalProperties: false
+      required: [name, city, state, countryCode, timezone]
+      properties:
+        name: {type: string, minLength: 2, maxLength: 160}
+        addressSnapshot: {type: object, additionalProperties: true, default: {}}
+        city: {type: string, minLength: 2, maxLength: 120}
+        state: {type: string, minLength: 2, maxLength: 120}
+        countryCode: {type: string, minLength: 2, maxLength: 2}
+        capacityTotal: {type: integer, minimum: 1}
+        timezone: {type: string, minLength: 3, maxLength: 64}
+    EventInput:
+      type: object
+      additionalProperties: false
+      required: [organizerId, categoryCode, title, startsAt, salesStartsAt, timezone, currencyCode, venue, sectors]
+      properties:
+        organizerId: {type: string, format: uuid}
+        categoryCode: {type: string, minLength: 2, maxLength: 80}
+        title: {type: string, minLength: 2, maxLength: 180}
+        slug: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 120}
+        description: {type: string, maxLength: 10000}
+        ageRating: {type: string, maxLength: 40}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        salesStartsAt: {type: string, format: date-time}
+        salesEndsAt: {type: string, format: date-time}
+        timezone: {type: string, minLength: 3, maxLength: 64}
+        currencyCode: {type: string, minLength: 3, maxLength: 3, example: BRL}
+        venue: {$ref: '#/components/schemas/VenueInput'}
+        sectors: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/SectorInput'}}
+    EventUpdateInput:
+      type: object
+      additionalProperties: false
+      required: [version]
+      description: Além de version, ao menos um campo mutável é exigido; datas finais devem ser posteriores às iniciais.
+      properties:
+        title: {type: string, minLength: 2, maxLength: 180}
+        description: {type: string, maxLength: 10000, nullable: true}
+        ageRating: {type: string, maxLength: 40, nullable: true}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time, nullable: true}
+        salesStartsAt: {type: string, format: date-time}
+        salesEndsAt: {type: string, format: date-time, nullable: true}
+        version: {type: integer, minimum: 1}
+    EventDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [revision, version]
+      properties:
+        revision: {type: integer, minimum: 1}
+        version: {type: integer, minimum: 1}
+        note: {type: string, minLength: 3, maxLength: 2000}
+    EventSuspendInput:
+      type: object
+      additionalProperties: false
+      required: [note, version]
+      properties:
+        note: {type: string, minLength: 3, maxLength: 2000}
+        version: {type: integer, minimum: 1}
+    Event:
+      type: object
+      required: [id, organizerId, title, slug, status, revision, version, isFictitious, sectors]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        title: {type: string}
+        slug: {type: string}
+        description: {type: string, nullable: true}
+        status: {$ref: '#/components/schemas/EventStatus'}
+        revision: {type: integer, minimum: 1}
+        approvedRevision: {type: integer, minimum: 1, nullable: true}
+        version: {type: integer, minimum: 1}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time, nullable: true}
+        salesStartsAt: {type: string, format: date-time}
+        salesEndsAt: {type: string, format: date-time, nullable: true}
+        timezone: {type: string}
+        currencyCode: {type: string}
+        isFictitious: {type: boolean, enum: [true]}
+        createdBy: {$ref: '#/components/schemas/Person'}
+        lastModifiedBy: {$ref: '#/components/schemas/Person'}
+        submittedBy: {$ref: '#/components/schemas/Person'}
+        approvedBy: {$ref: '#/components/schemas/Person'}
+        publishedBy: {$ref: '#/components/schemas/Person'}
+        rejectionReason: {type: string, nullable: true, description: Somente leitura interna}
+        sectors: {type: array, items: {type: object, additionalProperties: true}}
+        category: {type: object, additionalProperties: true}
+        venue: {type: object, additionalProperties: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    Person:
+      type: object
+      nullable: true
+      required: [id, fullName]
+      properties:
+        id: {type: string, format: uuid}
+        fullName: {type: string}
+    EventList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Event'}}
+        nextCursor: {type: string, format: uuid, nullable: true}
+    PublicEvent:
+      type: object
+      required: [id, title, slug, startsAt, timezone, currencyCode, category, venue, isFictitious]
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}
+        slug: {type: string}
+        description: {type: string, nullable: true}
+        ageRating: {type: string, nullable: true}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time, nullable: true}
+        salesStartsAt: {type: string, format: date-time}
+        salesEndsAt: {type: string, format: date-time, nullable: true}
+        timezone: {type: string}
+        currencyCode: {type: string}
+        category:
+          type: object
+          required: [code, name]
+          properties:
+            code: {type: string}
+            name: {type: string}
+        venue:
+          type: object
+          required: [name, city, state, countryCode, timezone]
+          properties:
+            name: {type: string}
+            city: {type: string}
+            state: {type: string}
+            countryCode: {type: string}
+            timezone: {type: string}
+        isFictitious: {type: boolean, enum: [true]}
+    AuditEntry:
+      type: object
+      required: [id, action, entityType, correlationId, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string}
+        entityType: {type: string}
+        entityId: {type: string, format: uuid, nullable: true}
+        organizerId: {type: string, format: uuid, nullable: true}
+        actorUserId: {type: string, format: uuid, nullable: true}
+        correlationId: {type: string, format: uuid}
+        createdAt: {type: string, format: date-time}
+        before: {type: object, nullable: true, description: Somente master}
+        after: {type: object, nullable: true, description: Somente master}
+    AuditList:
+      type: array
+      items: {$ref: '#/components/schemas/AuditEntry'}

@@ -1,0 +1,20 @@
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -232,6 +232,7 @@
+       return import_driver_adapter_utils.ColumnTypeEnum.Uuid;
+     case ScalarColumnType.OID:
+       return import_driver_adapter_utils.ColumnTypeEnum.Int64;
++    case 19: // PostgreSQL name: text alias used by catalog queries.
+     case ScalarColumnType.BPCHAR:
+     case ScalarColumnType.TEXT:
+     case ScalarColumnType.VARCHAR:
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -196,6 +196,7 @@
+       return ColumnTypeEnum.Uuid;
+     case ScalarColumnType.OID:
+       return ColumnTypeEnum.Int64;
++    case 19: // PostgreSQL name: text alias used by catalog queries.
+     case ScalarColumnType.BPCHAR:
+     case ScalarColumnType.TEXT:
+     case ScalarColumnType.VARCHAR:
