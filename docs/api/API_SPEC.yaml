@@ -11,10 +11,18 @@ info:
     exigem `Idempotency-Key`. A autorização por ação, escopo de organizador, MFA e SoD é
     aplicada no backend; ocultar botões na web não é controle de acesso.
 
+    Com `DEMO_MODE=true`, somente `master@jp2.local` pode autenticar e toda leitura de dados
+    exige MFA verificada, inclusive `/public/events/{slug}`. Mutações de negócio e downloads
+    documentais retornam 503 `REAL_WORKFLOW_LOCKED` antes dos serviços e não criam auditoria
+    ou idempotência de negócio. Login, rotação/logout de sessão, enrollment/verificação MFA,
+    rate limit e auditoria necessária à autenticação permanecem distintos e disponíveis.
+
     Erros usam RFC 7807 (`application/problem+json`). Convenções: 401 sessão ausente/inválida;
     403 permissão/MFA/SoD negada; 404 recurso inexistente ou fora do tenant; 409 estado,
     versão ou idempotência em conflito; 422 regra de negócio/documental; 413 upload acima de
-    5 MiB; 429 rate limit. Toda resposta de erro possui `code` e `correlationId`.
+    5 MiB; 429 rate limit. No demo, operações de negócio bloqueadas usam 503
+    `REAL_WORKFLOW_LOCKED`; quando o health não consegue consultar o banco, usa 503
+    `DATABASE_UNAVAILABLE`. Toda resposta de erro possui `code` e `correlationId`.
   contact:
     name: Engenharia JP2
 servers:
@@ -41,6 +49,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: Banco indisponível (`DATABASE_UNAVAILABLE`), sem contorno dos guards
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
         default: {$ref: '#/components/responses/Problem'}
   /health/live:
     get:
@@ -61,6 +74,7 @@ paths:
     post:
       tags: [Identidade]
       summary: Autenticar com Argon2id e criar sessão opaca
+      description: No modo demo, aceita somente a conta fictícia `master@jp2.local`; outras identidades recebem 401 `INVALID_CREDENTIALS`.
       security: []
       requestBody: {$ref: '#/components/requestBodies/Login'}
       responses:
@@ -392,8 +406,14 @@ paths:
     get:
       tags: [Documentos]
       summary: Baixar documento privado após autorização e auditoria
+      description: Fora do demo, registra `documents.downloaded` na mesma transação. No demo, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
+        '503':
+          description: Download bloqueado no modo demo somente leitura
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
         '200':
           description: Bytes privados com Cache-Control private, no-store
           headers:
@@ -407,8 +427,14 @@ paths:
     get:
       tags: [Documentos]
       summary: Baixar documento privado do evento após autorização e auditoria
+      description: Fora do demo, registra `documents.downloaded` na mesma transação. No demo, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
+        '503':
+          description: Download bloqueado no modo demo somente leitura
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
         '200':
           description: Bytes privados com Cache-Control private, no-store
           content:
@@ -563,7 +589,7 @@ paths:
     get:
       tags: [Eventos]
       summary: Ler projeção pública de evento PUBLISHED
-      description: Não requer sessão. RLS só permite evento publicado e local relacionado; a query seleciona somente categoria/local e campos públicos, sem atores, documentos, estoque ou setores.
+      description: Não requer sessão fora do modo demo. Com DEMO_MODE=true, exige sessão com MFA verificada. RLS só permite evento publicado e local relacionado; a query seleciona somente categoria/local e campos públicos, sem atores, documentos, estoque ou setores.
       security: []
       parameters: [{$ref: '#/components/parameters/Slug'}]
       responses:
@@ -731,7 +757,7 @@ components:
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
-        code: {type: string, example: SELF_APPROVAL_DENIED, description: 'Exemplos: SESSION_REQUIRED, MFA_REQUIRED, SELF_APPROVAL_DENIED, DOCUMENT_REQUIRED e VERSION_CONFLICT.'}
+        code: {type: string, example: SELF_APPROVAL_DENIED, description: 'Exemplos: SESSION_REQUIRED, MFA_REQUIRED, REAL_WORKFLOW_LOCKED, SELF_APPROVAL_DENIED, DOCUMENT_REQUIRED e VERSION_CONFLICT.'}
         correlationId: {type: string, format: uuid}
         issues:
           type: array
@@ -743,11 +769,12 @@ components:
               message: {type: string}
     Health:
       type: object
-      required: [status, database, mode, version]
+      required: [status, database, mode, demoMode, version]
       properties:
         status: {type: string, example: ok}
         database: {type: string, example: up}
         mode: {type: string, enum: [fictitious-only], description: Aprovações reais permanecem bloqueadas nos gates G2/G3.}
+        demoMode: {type: boolean, description: Quando true, rotas de dados exigem sessão com MFA verificada, inclusive a projeção antes pública.}
         version: {type: string, example: 0.1.0}
     LoginInput:
       type: object

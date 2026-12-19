@@ -20,6 +20,7 @@ export class HealthController {
       database: 'up',
       // ENABLE_REAL_APPROVALS=true locks the workflow; it never enables real approvals.
       mode: 'fictitious-only',
+      demoMode: process.env.DEMO_MODE === 'true',
       version: '0.1.0',
     };
   }

@@ -6,6 +6,7 @@
 |---|---|---|
 | Marco 1 — Arquitetura, dados e RBAC | Baseline documentada | Arquitetura, modelo lógico e matriz de permissões relacionados entre si. |
 | Foundation Fase 0 + Fase 1 | Executável, sem aceite formal | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados fictícios; fases não declaradas concluídas. |
+| Demonstração Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
 | Demais fluxos e operação | Planejado/bloqueado por gates | Não iniciar desenvolvimento dependente sem a especificação e as decisões correspondentes. |
 | Aplicações e vendas | Foundation sem comércio | Existem apps API e web; não há integração com PSP nem funcionalidade de venda. |
 
@@ -21,6 +22,7 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [ROADMAP.md](ROADMAP.md) | Ordem de construção, dependências, responsabilidades e definição de pronto. | Planejamento e gates de execução |
 | [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, segurança, schemas e RFC 7807. | 31 paths e 38 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
+| [RENDER_DEMO.md](../RENDER_DEMO.md) | Demonstração privada free, papel runtime, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
 
 ## Mapa de rastreabilidade

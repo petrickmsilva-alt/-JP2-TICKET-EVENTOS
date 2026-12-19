@@ -18,7 +18,11 @@
     "db:seed": "corepack pnpm --filter @jp2/database seed",
     "permissions:generate": "node scripts/generate-permissions.mjs",
     "permissions:check": "node scripts/generate-permissions.mjs --check",
-    "docs:validate": "node scripts/validate-docs.mjs"
+    "docs:validate": "node scripts/validate-docs.mjs",
+    "render:validate": "node scripts/validate-render.mjs",
+    "render:preflight": "node scripts/render/preflight.mjs",
+    "render:smoke": "node scripts/render/smoke.mjs",
+    "test:render": "node scripts/test-render-demo.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

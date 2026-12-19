@@ -1,51 +1,8 @@
 import { argon2id, hash } from 'argon2';
-import { initialPermissionCodes, permissionCatalog, profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
+import { initialPermissionCodes, permissionCatalog, profileTypes } from '@jp2/permissions';
 import { createDatabaseClient } from './client';
 import { FieldCrypto } from './field-crypto';
-
-interface RoleDefinition {
-  code: string;
-  name: string;
-  profileType: ProfileType;
-  scope: RoleScope;
-  /** Explicit grants for a technical role. Undefined uses the profile's A/S baseline. */
-  permissionCodes?: string[];
-}
-
-const roleDefinitions: RoleDefinition[] = [
-  { code: 'master_global', name: 'Administrador master', profileType: 'MASTER_ADMIN', scope: 'GLOBAL' },
-  { code: 'operator_global', name: 'Operador interno', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL' },
-  { code: 'organizer_scope', name: 'Organizador contratante', profileType: 'ORGANIZER', scope: 'ORGANIZER' },
-  { code: 'buyer_global', name: 'Comprador', profileType: 'BUYER', scope: 'GLOBAL' },
-  {
-    code: 'event_approver', name: 'Aprovador técnico de eventos', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['events.read.internal', 'events.approve'],
-  },
-  {
-    code: 'event_publisher', name: 'Publicador técnico de eventos', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['events.read.internal', 'events.publish'],
-  },
-  {
-    code: 'organizer_validator', name: 'Validador de organizadores', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['organizers.read', 'organizers.validate', 'documents.read'],
-  },
-  {
-    code: 'organizer_approver', name: 'Aprovador de organizadores', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['organizers.read', 'organizers.approve', 'documents.read'],
-  },
-  {
-    code: 'contract_manager', name: 'Gestor de contratos fictícios', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['organizers.read', 'organizers.contracts.read', 'organizers.contracts.manage'],
-  },
-  {
-    code: 'document_reviewer', name: 'Revisor independente de documentos', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['organizers.read', 'events.read.internal', 'documents.read', 'documents.review'],
-  },
-  {
-    code: 'audit_reader', name: 'Leitor operacional de auditoria', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
-    permissionCodes: ['audit.read'],
-  },
-];
+import { roleDefinitions, seedCategories } from './seed-catalog';
 
 const devUsers = [
   { key: 'MASTER', email: 'master@jp2.local', name: 'Master Fictício', password: 'JP2-Master-Dev-2026!', roles: ['master_global'] },
@@ -87,7 +44,7 @@ export async function seedDatabase(): Promise<void> {
         update: { name: definition.name, profileType: definition.profileType, scope: definition.scope, isSystem: true },
       });
       // Seed is additive: it never removes an explicit grant or a custom role grant.
-      const codes = definition.permissionCodes ?? initialPermissionCodes(definition.profileType);
+      const codes = [...(definition.permissionCodes ?? initialPermissionCodes(definition.profileType))];
       const permissions = await prisma.permission.findMany({ where: { code: { in: codes } }, select: { id: true } });
       if (permissions.length !== new Set(codes).size) throw new Error(`Permission seed incomplete for ${definition.code}`);
       await prisma.rolePermission.createMany({
@@ -96,14 +53,7 @@ export async function seedDatabase(): Promise<void> {
       });
     }
 
-    const categories = [
-      ['GENERAL', 'Eventos em geral', null],
-      ['ESPORTES', 'Esportes e corridas', 'sport'],
-      ['SHOWS', 'Shows e festivais', 'show'],
-      ['CONGRESSOS', 'Congressos e cursos', 'congress'],
-      ['EXPERIENCIAS', 'Feiras e experiências', 'experience'],
-    ] as const;
-    for (const [code, name, moduleCode] of categories) {
+    for (const [code, name, moduleCode] of seedCategories) {
       await prisma.eventCategory.upsert({
         where: { code },
         create: { code, name, moduleCode, active: true },

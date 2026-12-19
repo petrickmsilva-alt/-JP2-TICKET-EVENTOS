@@ -1,0 +1,88 @@
+# Free, private-by-login demonstration. The API is intentionally a public web
+# service: free Render web services cannot receive private-network requests.
+# The browser sees only the Web origin; Next proxies server-side to this API.
+# Builds do not need database network access. The API instance runs preflight,
+# migrations and seed at start, where same-region private egress is available.
+services:
+  - type: web
+    name: jp2-demo-api
+    runtime: node
+    repo: https://github.com/petrickmsilva-alt/-JP2-TICKET-EVENTOS
+    branch: arena/1f183844-jp2-ticket-eventos
+    region: ohio
+    plan: free
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/v1/health
+    buildCommand: >-
+      corepack pnpm install --frozen-lockfile --config.production=false &&
+      corepack pnpm --filter @jp2/api... run build
+    startCommand: >-
+      node scripts/render/preflight.mjs &&
+      node scripts/render/bootstrap.mjs &&
+      node scripts/render/start-api.mjs
+    envVars:
+      - {key: NODE_VERSION, value: "22.14.0"}
+      - {key: NODE_ENV, value: production}
+      - {key: SKIP_INSTALL_DEPS, value: "true"}
+      - {key: NPM_CONFIG_PRODUCTION, value: "false"}
+      - {key: PORT, value: "10000"}
+      - {key: PRISMA_OFFLINE_STRICT, value: "1"}
+      - key: DATABASE_URL
+        fromDatabase: {name: jp2-demo-db, property: connectionString}
+      # Render's internal certificate is self-signed. sslmode=require encrypts
+      # without claiming CA/hostname verification for this free demo.
+      - {key: DATABASE_SSL, value: require}
+      - {key: RUNTIME_DATABASE_PASSWORD, sync: false}
+      - {key: AUTH_ENCRYPTION_KEY, generateValue: true}
+      # Confirm these exactly match the assigned Web URL after the first sync.
+      - {key: APP_ORIGINS, value: https://jp2-demo-web.onrender.com}
+      - {key: WEB_ORIGIN, value: https://jp2-demo-web.onrender.com}
+      - {key: TRUST_PROXY, value: "true"}
+      - {key: DEMO_MODE, value: "true"}
+      - {key: DEMO_SEED, value: "true"}
+      - {key: DEMO_MASTER_PASSWORD, sync: false}
+      - {key: SEED_DEV_USERS, value: "false"}
+      - {key: ENABLE_REAL_APPROVALS, value: "false"}
+      - {key: STORAGE_DRIVER, value: local}
+      - {key: STORAGE_LOCAL_DIR, value: /tmp/jp2-demo-documents}
+
+  - type: web
+    name: jp2-demo-web
+    runtime: node
+    repo: https://github.com/petrickmsilva-alt/-JP2-TICKET-EVENTOS
+    branch: arena/1f183844-jp2-ticket-eventos
+    region: ohio
+    plan: free
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /
+    buildCommand: >-
+      corepack pnpm install --frozen-lockfile --config.production=false &&
+      corepack pnpm --filter @jp2/web... run build
+    startCommand: node scripts/render/start-web.mjs
+    envVars:
+      - {key: NODE_VERSION, value: "22.14.0"}
+      - {key: NODE_ENV, value: production}
+      - {key: SKIP_INSTALL_DEPS, value: "true"}
+      - {key: NPM_CONFIG_PRODUCTION, value: "false"}
+      - {key: NEXT_TELEMETRY_DISABLED, value: "1"}
+      - {key: PORT, value: "10000"}
+      - {key: NEXT_PUBLIC_DEMO_MODE, value: "true"}
+      # Public HTTPS destination because the free API cannot receive private
+      # network traffic. No API URL or credential is exposed to browser code.
+      - key: API_PROXY_URL
+        fromService: {name: jp2-demo-api, type: web, envVarKey: RENDER_EXTERNAL_URL}
+
+databases:
+  - name: jp2-demo-db
+    plan: free
+    region: ohio
+    postgresMajorVersion: "17"
+    databaseName: jp2_demo
+    user: jp2_admin
+    diskSizeGB: 1
+    connectionPool: none
+    # Private-network Postgres only after the one-time external role provisioning
+    # and preflight. Use a new, dedicated database; see RENDER_DEMO.md.
+    ipAllowList: []

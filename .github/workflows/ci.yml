@@ -29,6 +29,8 @@ jobs:
         run: corepack pnpm permissions:check
       - name: Validate OpenAPI and documentation links
         run: corepack pnpm docs:validate
+      - name: Validate Render Blueprint invariants
+        run: corepack pnpm render:validate
       - name: Lint
         run: corepack pnpm lint
       - name: Typecheck
@@ -39,3 +41,5 @@ jobs:
         run: corepack pnpm test
       - name: PostgreSQL integration and HTTP E2E
         run: corepack pnpm test:integration
+      - name: Production-like Render demo smoke
+        run: corepack pnpm test:render

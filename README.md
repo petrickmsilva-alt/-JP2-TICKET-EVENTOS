@@ -16,6 +16,17 @@ node scripts/with-embedded-postgres.mjs bash -c 'set -e; corepack pnpm build && 
 
 Acesse `http://localhost:3000`. O comando cria um PostgreSQL embarcado descartável, aplica migrations e seed, compila os projetos e sobe API + web; ao encerrar, remove o banco temporário. As personas e senhas fictícias estão em [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md). Perfis privilegiados configuram TOTP na tela.
 
+### Demonstração privada no Render free
+
+O [guia Render](RENDER_DEMO.md) documenta a topologia pública com proxy same-origin, PostgreSQL privado, provisionamento administrativo de `jp2_runtime`, segredos, MFA, smoke e limites do plano free. “Privada” significa controle por login+MFA, não rede privada. Dados de negócio ficam somente leitura; não há aprovação jurídica, contrato ou venda real.
+
+```bash
+corepack pnpm render:validate
+corepack pnpm test:render
+```
+
+O harness local exige TLS e usa um owner sem `CREATEROLE`; ele não comprova deploy, rede, IAM ou TLS no Render. Nenhum recurso remoto foi aplicado por esta preparação.
+
 Para Docker Compose, variáveis, migrations, recovery e bloqueios de produção, consulte o [guia de deployment](docs/operations/DEPLOYMENT.md).
 
 ## Documentos disponíveis
@@ -25,9 +36,10 @@ Para Docker Compose, variáveis, migrations, recovery e bloqueios de produção,
 3. [Matriz de permissões e controle de acesso](docs/security/RBAC_MATRIX.md): quatro perfis humanos, permissões por ação, escopo por organizador/comprador, dispositivos, serviços e segregação de funções.
 4. [Roadmap de construção](docs/ROADMAP.md): fases, portas de decisão, responsabilidades e critérios de aceite.
 5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 31 paths e 38 operações da foundation, com cookie opaco, CSRF, idempotência e RFC 7807.
-6. [Deployment e operação local](docs/operations/DEPLOYMENT.md): versões, comandos, variáveis, migrations e pendências de produção.
-7. [Estado e evidências da Fase 0 + Fase 1](docs/implementation/PHASE_0_1_STATUS.md): implementado, testes executados, cobertura RBAC e limites.
-8. [Workflow de CI](.github/workflows/ci.yml): install congelado, permissions/docs, lint, typecheck, build, unitários, integração PostgreSQL e E2E.
+6. [Demonstração privada no Render](RENDER_DEMO.md): Blueprint free, papel runtime, TLS, segredos, MFA, smoke, rotação e limites remoto/local.
+7. [Deployment e operação local](docs/operations/DEPLOYMENT.md): versões, comandos, variáveis, migrations e pendências de produção.
+8. [Estado e evidências da Fase 0 + Fase 1](docs/implementation/PHASE_0_1_STATUS.md): implementado, testes executados, cobertura RBAC e limites.
+9. [Workflow de CI](.github/workflows/ci.yml): install congelado, permissions/docs, lint, typecheck, build, unitários, integração PostgreSQL, E2E e harness Render.
 
 O [índice da especificação](docs/README.md) apresenta a rastreabilidade e os documentos ainda planejados.
 
@@ -38,14 +50,16 @@ export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/postgres'
 export PRISMA_OFFLINE_STRICT=1 NEXT_TELEMETRY_DISABLED=1
 corepack pnpm permissions:check
 corepack pnpm docs:validate
+corepack pnpm render:validate
 corepack pnpm lint
 corepack pnpm typecheck
 corepack pnpm build
 corepack pnpm test
 corepack pnpm test:integration
+corepack pnpm test:render
 ```
 
-A URL é um placeholder para geração Prisma offline; os testes de banco criam instância própria. Na última execução registrada: lint/typecheck/build verdes, 36 testes unitários, 5 de integração PostgreSQL e 8 E2E HTTP. Os detalhes e a data estão no [relatório de estado](docs/implementation/PHASE_0_1_STATUS.md).
+A URL é um placeholder para geração Prisma offline; os testes de banco criam instância própria. O harness Render requer OpenSSL e PostgreSQL embarcado com TLS. Os resultados datados estão no [relatório de estado](docs/implementation/PHASE_0_1_STATUS.md); nenhum resultado local representa deploy ou aceite remoto no Render.
 
 ## Premissas inegociáveis
 

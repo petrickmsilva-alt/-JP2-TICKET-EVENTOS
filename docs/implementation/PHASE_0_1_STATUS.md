@@ -1,6 +1,6 @@
 # Foundation Fase 0 + Fase 1 — estado e evidências
 
-**Data da verificação:** 2026-12-18
+**Data da verificação mais recente:** 2026-12-19 (UTC)
 **Branch de trabalho:** `arena/1f183844-jp2-ticket-eventos`
 **Status:** foundation executável implementada; **Fase 0 e Fase 1 não declaradas concluídas**. Falta revisão/aceite dos responsáveis e fechamento dos itens explicitados abaixo.
 
@@ -11,7 +11,7 @@ Este documento registra apenas resultados observados no workspace. Não represen
 | Fatia | Evidência no repositório |
 |---|---|
 | Monorepo e contratos | pnpm/Turborepo, TypeScript strict, packages `contracts`, `permissions` e `database`; apps `api` e `web`. |
-| PostgreSQL/Prisma | Três migrations versionadas, adapter Prisma/pg, patch OID 19, RLS habilitado/forçado, FKs compostas, triggers de transição e append-only. |
+| PostgreSQL/Prisma | Quatro migrations versionadas, adapter Prisma/pg, patch OID 19, RLS habilitado/forçado, FKs compostas, triggers de transição e append-only. |
 | RBAC | 71 ações derivadas da matriz, 11 papéis técnicos, negação por padrão, escopo efetivo por organizador e MFA por ação/perfil. |
 | Identidade | Argon2id, sessão opaca com hash, rotação/revogação, cookies HttpOnly, CSRF double-submit, TOTP com replay de step bloqueado e rate limit persistido. |
 | Organizadores/contratos | Cadastro, submissão, validação, aprovação independente, versões otimistas, contratos explicitamente fictícios e auditoria. |
@@ -21,26 +21,29 @@ Este documento registra apenas resultados observados no workspace. Não represen
 | Idempotência/auditoria | Lock transacional, hash canônico, replay e divergência de payload; INSERT de auditoria sem `RETURNING` para preservar a policy SELECT interna. |
 | Web | Next.js com login/MFA, rotação/logout, busca pública e painel de leitura por permissão. Browser usa `/api/v1` relativo; Next proxia no servidor. |
 | Contrato/CI | `docs/api/API_SPEC.yaml`, validador de refs/rotas/links e workflow `.github/workflows/ci.yml`. |
+| Demonstração Render, somente local | `render.yaml`, `RENDER_DEMO.md`, papel runtime separado, TLS explícito, marcador HMAC, guarda de banco dedicado/resíduos, conta única+MFA, locks de negócio e harness produção-like. Nenhum recurso remoto aplicado. |
 
 ## 2. Verificações executadas
 
-Os comandos foram executados com Node 22, pnpm 12.30.1, `PRISMA_OFFLINE_STRICT=1` e `DATABASE_URL` fictícia para geração offline. O shim do pnpm foi habilitado com `corepack enable`.
+A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, pnpm 12.30.1, `PRISMA_OFFLINE_STRICT=1` e `DATABASE_URL` fictícia para geração offline. Para o Turbo localizar o package manager neste sandbox, foi usado um shim Corepack temporário em `.data/corepack-bin`, ignorado pelo Git; sem esse shim e sem o placeholder de `DATABASE_URL`, o lint para antes da análise. Os resultados abaixo são da árvore de trabalho, não de um deploy remoto.
 
 | Comando | Resultado observado |
 |---|---|
-| `corepack pnpm lint` | Exit 0; 8 tasks Turborepo. |
-| `corepack pnpm typecheck` | Exit 0; 8 tasks, cinco projetos. |
-| `corepack pnpm build` | Exit 0; API, web Next de produção e packages. |
-| `corepack pnpm test` | Exit 0; **36 testes unitários**: API 17, web 7, database 6, permissions 4, contracts 2. |
-| `corepack pnpm --filter @jp2/database test:integration` | Exit 0; **5 testes** com PostgreSQL embarcado e migrations aplicadas. |
-| `corepack pnpm --filter @jp2/api test:e2e` | Exit 0; **8 testes em 3 arquivos**: auth 6, workflow 1, documents 1. |
-| `corepack pnpm test:integration` | Exit 0; repetir integration + E2E na mesma cadeia. |
-| `corepack pnpm docs:validate` | Exit 0; **31 paths, 38 operações, 196 refs locais e 49 links Markdown**. |
-| `corepack pnpm permissions:check` | Catálogo gerado sincronizado com a matriz normativa. |
+| `corepack pnpm permissions:check` | Exit 0; catálogo sincronizado com a matriz normativa, **71 ações**. |
+| `corepack pnpm --filter @jp2/database validate` | Exit 0; schema Prisma válido. |
+| `corepack pnpm lint` | Exit 0; **8 tasks** Turborepo. |
+| `corepack pnpm typecheck` | Exit 0; **8 tasks**, cinco projetos. |
+| `corepack pnpm build` | Exit 0; **5 tasks**, incluindo API e build Next de produção. |
+| `corepack pnpm test` | Exit 0; **55 testes unitários**: API 29, web 7, database 13, permissions 4, contracts 2. |
+| `corepack pnpm test:integration` | Exit 0; **5 testes de integração PostgreSQL** e **8 E2E em 3 arquivos**: auth 6, workflow 1, documents 1. |
+| `corepack pnpm docs:validate` | Exit 0; **31 paths, 38 operações, 199 refs locais e 56 links Markdown**. |
+| `corepack pnpm render:validate` | Exit 0; invariantes do Blueprint e ordem lock → papel/dedicação → migrations → marcador → seeds. |
+| `node --check` nos scripts Render/harness e `git diff --check` | Exit 0. |
+| `corepack pnpm test:render` | Exit 0; PostgreSQL embarcado, TLS 1.3, quatro migrations, marcador antes dos seeds, builds/API/Web de produção, login+MFA, RLS, locks, rotações, reseed e recusas negativas. |
 
-Os logs de E2E contêm erros 4xx esperados e assertados (403, 404, 409, 413 e 422); o exit code da suíte é zero.
+Os logs de E2E contêm erros 4xx esperados e assertados (401, 403, 404, 409, 413 e 422); o exit code da suíte é zero. No harness, `require` criptografa sem autenticar o certificado autoassinado (`certificateVerified:false`, esperado no endpoint interno); plaintext e `verify-full` com esse certificado são recusados. O owner de teste não tem `CREATEROLE`, e os papéis são pré-criados pelo harness: isso não comprova provisionamento limpo nem privilégios do owner Render.
 
-Adicionalmente, o bootstrap local aplicou as três migrations e o seed fictício. O smoke test via Next na porta 3000 confirmou health 200/`fictitious-only`, login 200 com cookie de sessão HttpOnly, sessão 200, mutação sem CSRF 403 e rota inexistente 404 com o mesmo correlation ID no header e no body. O Origin exato do preview recebeu o header CORS correspondente. O host público `e2b.app` não foi acessível a partir do sandbox (`fetch failed`); portanto, não se registra validação externa pelo navegador.
+Na repetição final em 2026-12-19, uma cópia limpa sem `.git`, dependencies ou builds anteriores concluiu o install congelado com **352 pacotes reutilizados e `downloaded 0`**, além de permissions, Prisma, Blueprint/docs e builds API/Web com exit 0. Isso comprova somente a cópia local: a reutilização do store não comprova download, rede ou compute no Render. **Nenhum smoke público, preflight externo ou provisionamento remoto foi executado.**
 
 ## 3. Cenários demonstrados por HTTP/banco
 
@@ -78,7 +81,8 @@ Adicionalmente, o bootstrap local aplicou as três migrations e o seed fictício
 - Não há checkout, PSP, pagamento, venda, split, repasse, reembolso, emissão de ingresso, visitante, check-in offline ou módulos especializados.
 - Aprovações e contratos reais permanecem bloqueados. Seeds e demos usam somente registros fictícios; G2–G8 continuam como gates posteriores.
 - Não há registro de revisão humana, aceite da operação, deploy de produção, teste de restauração ou definição de metas de RPO/RTO.
+- A preparação Render é somente local: provisionamento do banco/papel, validação externa `verify-full`, privilégios reais do owner, sync do Blueprint, build remoto e smoke público permanecem pendentes. O plano free não oferece backups nem garantia de permanência dos dados.
 
 ## 6. Como reproduzir
 
-Consulte [DEPLOYMENT.md](../operations/DEPLOYMENT.md) para ambiente local descartável, Docker, variáveis, migrations e limites de produção. O contrato HTTP está em [API_SPEC.yaml](../api/API_SPEC.yaml).
+Consulte [DEPLOYMENT.md](../operations/DEPLOYMENT.md) para ambiente local descartável, Docker, variáveis, migrations e limites de produção; [RENDER_DEMO.md](../../RENDER_DEMO.md) para a preparação free separada; e [API_SPEC.yaml](../api/API_SPEC.yaml) para o contrato HTTP.

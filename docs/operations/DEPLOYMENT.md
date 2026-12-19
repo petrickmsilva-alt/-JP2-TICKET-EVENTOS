@@ -6,6 +6,8 @@ A foundation possui dois processos: NestJS (`apps/api`, porta 3001) e Next.js (`
 
 Redis e MinIO estão no `docker-compose.yaml` como planejamento de infraestrutura, mas não são usados pelo código desta fatia. Documentos usam `STORAGE_LOCAL_DIR`; rate limit e idempotência usam PostgreSQL. Não há worker BullMQ, PSP, checkout ou vendas.
 
+Para a demonstração privada no Render free, incluindo `jp2_runtime`, TLS, segredos, MFA, smoke e limites remotos, consultar **[RENDER_DEMO.md](../../RENDER_DEMO.md)**. Aquela demo não altera os bloqueios de produção desta foundation.
+
 **Não usar esta foundation como operação real de produção.** Mutações de organizadores/eventos são bloqueadas em `NODE_ENV=production` e quando `ENABLE_REAL_APPROVALS=true`. G2–G8 permanecem pendentes.
 
 ## 2. Versões fixadas
@@ -76,6 +78,8 @@ Para encerrar: interrompa `pnpm dev` e, quando quiser apagar também os dados, `
 |---|---|
 | `DATABASE_URL` | Somente migrations/seed/ferramentas administrativos. |
 | `RUNTIME_DATABASE_URL` | Conexão da API com `jp2_runtime`; obrigatória em produção. |
+| `RUNTIME_DATABASE_PASSWORD` | Segredo usado somente pelo bootstrap para derivar/validar a URL runtime; nunca pelo processo filho da API. |
+| `DATABASE_SSL` | `disable` somente em testes locais descartáveis; Render/produção exige `require` ou modo verificador revisado, sem fallback plaintext. |
 | `AUTH_ENCRYPTION_KEY` | Base64 de 32 bytes para campos sensíveis; rotacionar com plano de recriptografia. |
 | `APP_ORIGINS` / `WEB_ORIGIN` | Origens exatas aceitas por CORS, Origin e CSRF; não usar curinga em produção. |
 | `API_INTERNAL_URL` | Destino server-side do proxy Next; o browser nunca chama esse endereço diretamente. |
@@ -83,6 +87,8 @@ Para encerrar: interrompa `pnpm dev` e, quando quiser apagar também os dados, `
 | `STORAGE_LOCAL_DIR` | Diretório privado dos bytes de documentos no demonstrável. |
 | `SEED_DEV_USERS` | Somente `true` em ambiente descartável; proibido em produção. |
 | `ENABLE_REAL_APPROVALS` | Manter `false`; `true` bloqueia o workflow fictício em vez de habilitar operação real. |
+| `DEMO_MODE` / `DEMO_SEED` | Somente `true` na demo dedicada; exigem conta única+MFA, seed fictício e locks de negócio. |
+| `DEMO_MASTER_PASSWORD` / `DEMO_TOTP_SECRET` | Senha somente como segredo Render; seed TOTP somente transitoriamente no smoke local, nunca na Web/API ou no Git. |
 | `TRUST_PROXY` | `true` somente atrás de proxy confiável que sanitize `X-Forwarded-For`. |
 | `PRISMA_OFFLINE_STRICT` | `1` nos comandos de geração/migration offline com engines WASM. |
 | `NEXT_TELEMETRY_DISABLED` | `1` em CI/build sem telemetria. |
@@ -106,11 +112,13 @@ export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/postgres'
 export PRISMA_OFFLINE_STRICT=1 NEXT_TELEMETRY_DISABLED=1
 corepack pnpm permissions:check
 corepack pnpm docs:validate
+corepack pnpm render:validate
 corepack pnpm lint
 corepack pnpm typecheck
 corepack pnpm build
 corepack pnpm test
 corepack pnpm test:integration
+corepack pnpm test:render
 ```
 
 A URL acima é somente um placeholder para `prisma generate`; testes de banco criam sua própria instância embarcada. `.github/workflows/ci.yml` executa a mesma sequência em Node 22 com lockfile congelado.
@@ -123,3 +131,9 @@ A URL acima é somente um placeholder para `prisma generate`; testes de banco cr
 - Definir observabilidade, alertas, retenção de logs/auditoria, RPO/RTO e teste de restauração.
 - Obter aceites G2–G8 aplicáveis antes de habilitar qualquer fluxo real.
 - Não copiar `.env.example`, senhas do seed ou chave de teste para produção.
+
+## 10. Demonstração Render free — escopo separado
+
+O [guia Render](../../RENDER_DEMO.md) prepara somente uma demonstração privada por controle de aplicação, com Web/API públicas, proxy same-origin, PostgreSQL privado, conta fictícia+MFA e dados de negócio somente leitura. Ele documenta spin-down, filesystem efêmero, storage, cota e expiração do PostgreSQL free.
+
+Essa demo não reduz `NODE_ENV`, não afrouxa guards/RLS e não representa aceite de produção, banco compartilhado ou operação real. O provisionamento remoto, a rede do build, os privilégios do owner e o smoke público permanecem portas de verificação separadas.

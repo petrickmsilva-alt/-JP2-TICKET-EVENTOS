@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash, verify } from 'argon2';
 import type { LoginInput, SessionResponse } from '@jp2/contracts';
-import { FieldCrypto, Prisma } from '@jp2/database';
+import { demoEmail, FieldCrypto, Prisma } from '@jp2/database';
 import { profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
 import { AuditService } from '../audit/audit.service';
 import { ApiException } from '../common/api-exception';
@@ -112,6 +112,9 @@ export class AuthService {
   async login(input: LoginInput, metadata: RequestMetadata): Promise<AuthResult> {
     await this.rateLimit.consume(`login:ip:${metadata.ip}`, 30, 15 * 60);
     await this.rateLimit.consume(`login:account:${input.email}`, 5, 15 * 60);
+    if (process.env.DEMO_MODE === 'true' && input.email !== demoEmail) {
+      this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
+    }
     const created = await this.database.withAnonymous(async (tx) => {
       const user = await tx.user.findUnique({
         where: { emailNormalized: input.email },

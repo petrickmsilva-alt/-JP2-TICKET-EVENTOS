@@ -7,7 +7,13 @@
     "AUTH_ENCRYPTION_KEY",
     "PRISMA_OFFLINE_STRICT",
     "API_INTERNAL_URL",
+    "API_PROXY_URL",
     "WEB_ORIGIN",
+    "APP_ORIGINS",
+    "DATABASE_SSL",
+    "DEMO_MODE",
+    "NEXT_PUBLIC_DEMO_MODE",
+    "PORT",
     "NEXT_TELEMETRY_DISABLED"
   ],
   "tasks": {

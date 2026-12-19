@@ -94,7 +94,11 @@ async function markdownFiles(directory) {
   return files;
 }
 let linkCount = 0;
-for (const file of [path.join(root, 'README.md'), ...await markdownFiles(path.join(root, 'docs'))]) {
+for (const file of [
+  path.join(root, 'README.md'),
+  path.join(root, 'RENDER_DEMO.md'),
+  ...await markdownFiles(path.join(root, 'docs')),
+]) {
   const markdown = await readFile(file, 'utf8');
   for (const match of markdown.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
     const link = match[1].split(/\s+/)[0].replace(/^<|>$/g, '');
