@@ -45,6 +45,7 @@ services:
       - {key: DEMO_MASTER_PASSWORD, sync: false}
       - {key: SEED_DEV_USERS, value: "false"}
       - {key: ENABLE_REAL_APPROVALS, value: "false"}
+      - {key: PAYMENT_RECONCILIATION_INTERVAL_MS, value: "0"}
       - {key: STORAGE_DRIVER, value: local}
       - {key: STORAGE_LOCAL_DIR, value: /tmp/jp2-demo-documents}
 

@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'JP2 TICKET-EVENTOS · Foundation',
-  description: 'Foundation fictícia de operação centralizada, identidade e eventos.',
+  title: 'JP2K · Ingressos e operação de eventos',
+  description: 'Checkout Pix em ambiente de teste, pedidos, ingressos e operação de eventos da JP2K.',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

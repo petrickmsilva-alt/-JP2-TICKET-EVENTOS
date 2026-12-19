@@ -17,7 +17,8 @@ describe('web views', () => {
     expect(html).toContain('Evento Fictício de Teste');
     expect(html).toContain('Registro fictício');
     expect(html).toContain('Local Fictício');
-    expect(html).toContain('Consulta pública somente');
+    expect(html).toContain('Ver ingressos e disponibilidade');
+    expect(html).toContain(`/eventos/${event.slug}`);
     expect(html).not.toContain('Comprar');
     expect(html).not.toContain('<form');
   });

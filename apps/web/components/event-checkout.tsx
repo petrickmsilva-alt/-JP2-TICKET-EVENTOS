@@ -1,0 +1,115 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import type { CommerceCatalog, SessionResponse } from '../lib/commerce';
+import { buyerSession, checkoutCatalog, createOrder, logoutBuyer, money, readableError } from '../lib/commerce';
+import { BuyerAuth } from './buyer-auth';
+import { OrderStatus } from './order-status';
+
+export function EventCheckout({ slug }: { slug: string }) {
+  const router = useRouter();
+  const [catalog, setCatalog] = useState<CommerceCatalog | null>(null);
+  const [session, setSession] = useState<SessionResponse | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [order, setOrder] = useState<Awaited<ReturnType<typeof createOrder>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const idempotencyKeys = useRef(new Map<string, string>());
+  const submitting = useRef(false);
+
+  const loadCatalog = useCallback(async () => {
+    setError(null);
+    try { setCatalog(await checkoutCatalog(slug)); }
+    catch (reason) { setError(readableError(reason)); }
+  }, [slug]);
+
+  useEffect(() => {
+    let active = true;
+    void loadCatalog();
+    buyerSession().then((result) => {
+      if (active && (!result.mfaRequired || result.user.mfaVerified)) setSession(result);
+    }).catch(() => { /* Public catalog remains available without a session. */ })
+      .finally(() => { if (active) setCheckingSession(false); });
+    return () => { active = false; };
+  }, [loadCatalog]);
+
+  const selected = catalog?.sectors.flatMap((sector) => sector.ticketTypes.flatMap((type) => type.batches.flatMap((batch) =>
+    (quantities[batch.id] ?? 0) > 0 ? [{ ticketBatchId: batch.id, quantity: quantities[batch.id]!, title: type.name, batch: batch.name, priceCents: batch.priceCents }] : [],
+  ))) ?? [];
+  const totalCents = selected.reduce((total, item) => total + item.priceCents * item.quantity, 0);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setError(null);
+    if (!catalog || !session || selected.length === 0 || submitting.current) return;
+    const items = selected.map(({ ticketBatchId, quantity }) => ({ ticketBatchId, quantity }))
+      .sort((left, right) => left.ticketBatchId.localeCompare(right.ticketBatchId));
+    const fingerprint = JSON.stringify({ buyerId: session.user.id, eventId: catalog.id, items });
+    const storageKey = `jp2.checkout.${fingerprint}`;
+    let key = idempotencyKeys.current.get(fingerprint) ?? null;
+    if (!key) {
+      try { key = window.sessionStorage.getItem(storageKey); } catch { /* Memory still protects retries in this page. */ }
+    }
+    if (!key || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(key)) key = crypto.randomUUID();
+    idempotencyKeys.current.set(fingerprint, key);
+    try { window.sessionStorage.setItem(storageKey, key); } catch { /* Storage may be disabled; the in-memory key remains stable. */ }
+    submitting.current = true; setBusy(true);
+    try {
+      const result = await createOrder({ eventId: catalog.id, items }, key);
+      idempotencyKeys.current.delete(fingerprint);
+      try { window.sessionStorage.removeItem(storageKey); } catch { /* Nothing sensitive is persisted. */ }
+      setOrder(result);
+      await loadCatalog();
+      router.push(`/pedidos/${result.order.id}`);
+    } catch (reason) { setError(readableError(reason)); }
+    finally { submitting.current = false; setBusy(false); }
+  }
+
+  async function logout() {
+    setBusy(true); setError(null);
+    try { await logoutBuyer(); setSession(null); setOrder(null); }
+    catch (reason) { setError(readableError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  return <main className="container">
+    <nav className="actions" aria-label="Navegação"><Link href="/">Início</Link><Link href="/pedidos">Meus pedidos</Link><Link href="/ingressos">Meus ingressos</Link></nav>
+    <header className="hero"><p className="eyebrow">JP2K · INGRESSOS</p><h1>{catalog?.title ?? 'Carregando evento…'}</h1>
+      {catalog && <p>{catalog.description ?? ''}<br />{new Date(catalog.startsAt).toLocaleString('pt-BR')} · {catalog.venue.name}, {catalog.venue.city}/{catalog.venue.state}</p>}
+      {catalog?.isFictitious && <p className="notice"><strong>Evento fictício:</strong> ambiente de teste, sem cobrança real.</p>}
+    </header>
+    {error && <p className="alert" role="alert">{error}</p>}
+    {!catalog ? <p className="card">Carregando disponibilidade…</p> : <>
+      <section className="card" aria-labelledby="catalog-title"><h2 id="catalog-title">Escolha seus ingressos</h2>
+        {catalog.sectors.map((sector) => <section key={sector.id}><h3>{sector.name}</h3>
+          {sector.ticketTypes.map((type) => <div className="ticket-type" key={type.id}><h4>{type.name}</h4><p>{type.description}</p>
+            {type.batches.map((batch) => {
+              const quantity = quantities[batch.id] ?? 0;
+              const unavailable = !catalog.onSale || !batch.onSale || batch.availableQuantity <= 0;
+              return <div className="batch" key={batch.id}>
+                <div><strong>{batch.name}</strong><small>{money(batch.priceCents)} · {batch.availableQuantity} disponíveis</small></div>
+                <label>Quantidade<input aria-label={`Quantidade: ${type.name}, ${batch.name}`} type="number" min={0} max={Math.min(10, type.maxQuantityPerOrder ?? 10, batch.availableQuantity)} disabled={unavailable} value={quantity} onChange={(event) => setQuantities((current) => ({ ...current, [batch.id]: Math.max(0, Math.min(Number(event.target.value) || 0, 10, type.maxQuantityPerOrder ?? 10, batch.availableQuantity)) }))} /></label>
+              </div>;
+            })}
+          </div>)}
+        </section>)}
+      </section>
+      {selected.length > 0 && <form className="card summary" onSubmit={submit}><h2>Resumo</h2>
+        {selected.map((item) => <p key={item.ticketBatchId}>{item.quantity} × {item.title} / {item.batch} <strong>{money(item.priceCents * item.quantity)}</strong></p>)}
+        <p className="total">Total: {money(totalCents)}</p>
+        {session ? <><p>Comprador: {session.user.email}</p><button disabled={busy || !catalog.onSale} type="submit">{catalog.isFictitious ? 'Reservar evento fictício' : 'Reservar e gerar Pix em TEST'}</button></> : <p className="notice">Entre ou crie sua conta abaixo para continuar. A reserva só é criada após a autenticação.</p>}
+      </form>}
+    </>}
+    {!checkingSession && (session ? <section className="card"><div className="section-heading"><div><h2>Sessão do comprador</h2><p>{session.user.email}</p></div><button className="secondary" disabled={busy} onClick={logout}>Sair</button></div></section>
+      : <BuyerAuth busy={busy} setBusy={setBusy} onSession={(result) => { setSession(result); setError(null); }} />)}
+    {order && <><OrderStatus order={order.order} />{order.payment.qrCodeBase64 && <section className="card">
+      <h2>Pix gerado — pagamento ainda não confirmado</h2>
+      {/* Provider-supplied test image; no browser navigation is treated as payment proof. */}
+      <img className="pix-code" alt="QR Code Pix do pedido" src={`data:image/png;base64,${order.payment.qrCodeBase64}`} />
+      {order.payment.qrCode && <label>Pix copia e cola<textarea readOnly rows={4} value={order.payment.qrCode} /></label>}
+      <p className="muted">Se o provedor retornar apenas um link, use-o para pagar e volte a esta página. Não informe pagamento por print ou retorno de navegador.</p>
+    </section>}</>}
+  </main>;
+}

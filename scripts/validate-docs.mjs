@@ -16,7 +16,7 @@ if (!spec.info?.title || !spec.info?.version || !spec.components?.schemas?.ApiPr
 
 const expected = {
   '/health': ['get'], '/health/live': ['get'],
-  '/auth/login': ['post'], '/auth/session': ['get'], '/auth/session/refresh': ['post'],
+  '/auth/register': ['post'], '/auth/login': ['post'], '/auth/session': ['get'], '/auth/session/refresh': ['post'],
   '/auth/logout': ['post'], '/auth/mfa/enroll': ['post'], '/auth/mfa/confirm': ['post'], '/auth/mfa/verify': ['post'],
   '/organizers': ['get', 'post'], '/organizers/{id}': ['get'],
   '/organizers/{id}/submit': ['post'], '/organizers/{id}/validate': ['post'], '/organizers/{id}/approve': ['post'],
@@ -27,7 +27,11 @@ const expected = {
   '/events': ['get', 'post'], '/events/{id}': ['get', 'patch'],
   '/events/{id}/submit': ['post'], '/events/{id}/approve': ['post'], '/events/{id}/reject': ['post'],
   '/events/{id}/publish': ['post'], '/events/{id}/suspend': ['post'],
-  '/public/events/{slug}': ['get'], '/audit': ['get'],
+  '/public/events/{slug}': ['get'], '/public/events/{slug}/checkout': ['get'],
+  '/orders': ['get', 'post'], '/orders/{id}': ['get'], '/orders/{id}/pix': ['get'],
+  '/orders/{id}/refresh': ['post'], '/orders/{id}/reconcile': ['post'],
+  '/tickets': ['get'], '/tickets/{id}/credential': ['get'], '/checkin/validate': ['post'],
+  '/webhooks/mercado-pago': ['post'], '/audit': ['get'],
 };
 const methods = new Set(['get', 'post', 'patch', 'put', 'delete']);
 const actual = Object.fromEntries(Object.entries(spec.paths ?? {}).map(([route, item]) => [
@@ -40,7 +44,11 @@ if (normalize(actual) !== normalize(expected)) {
   throw new Error(`Route drift.\nExpected: ${normalize(expected)}\nActual: ${normalize(actual)}`);
 }
 
-const publicRoutes = new Set(['/health', '/health/live', '/auth/login', '/public/events/{slug}']);
+const publicRoutes = new Set([
+  '/health', '/health/live', '/auth/register', '/auth/login',
+  '/public/events/{slug}', '/public/events/{slug}/checkout', '/webhooks/mercado-pago',
+]);
+const csrfExempt = new Set(['/auth/register', '/auth/login', '/webhooks/mercado-pago']);
 let operationCount = 0;
 for (const [route, item] of Object.entries(spec.paths)) {
   for (const method of Object.keys(item).filter((method) => methods.has(method))) {
@@ -56,12 +64,13 @@ for (const [route, item] of Object.entries(spec.paths)) {
       throw new Error(`${method.toUpperCase()} ${route} must explicitly disable cookie security`);
     }
     const parameters = JSON.stringify(operation.parameters ?? []);
-    if (['post', 'patch', 'put', 'delete'].includes(method) && route !== '/auth/login'
+    if (['post', 'patch', 'put', 'delete'].includes(method) && !csrfExempt.has(route)
       && !parameters.includes('#/components/parameters/CsrfToken')) {
       throw new Error(`${method.toUpperCase()} ${route} needs CSRF documentation`);
     }
-    const businessMutation = ['post', 'patch'].includes(method)
-      && /^\/(organizers|events|document-requirements|organizer-documents|event-documents)/.test(route);
+    const businessMutation = (['post', 'patch'].includes(method)
+      && /^\/(organizers|events|document-requirements|organizer-documents|event-documents)/.test(route))
+      || (method === 'post' && route === '/orders');
     if (businessMutation && !parameters.includes('#/components/parameters/IdempotencyKey')) {
       throw new Error(`${method.toUpperCase()} ${route} needs idempotency documentation`);
     }

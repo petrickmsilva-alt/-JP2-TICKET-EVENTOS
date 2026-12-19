@@ -43,6 +43,9 @@ model User {
   reviewedEventDocuments EventDocument[] @relation("EventDocumentReviewer")
   evaluatedDocumentChecks EventDocumentCheck[] @relation("EventDocumentCheckEvaluator")
   idempotencyKeys   IdempotencyKey[] @relation("IdempotencyPrincipal")
+  orders            Order[] @relation("OrderBuyer")
+  heldTickets       Ticket[] @relation("TicketHolder")
+  checkins          Checkin[] @relation("CheckinActor")
 
   @@map("users")
 }
@@ -166,6 +169,8 @@ model Organizer {
   auditEntries         AuditLog[] @relation("AuditOrganizer")
   documents            OrganizerDocument[]
   idempotencyKeys      IdempotencyKey[] @relation("IdempotencyOrganizer")
+  orders               Order[]
+  tickets              Ticket[]
 
   @@map("organizers")
 }
@@ -275,6 +280,9 @@ model Event {
   revisions        EventRevision[]
   documents        EventDocument[]
   documentChecks   EventDocumentCheck[]
+  orders           Order[]
+  tickets          Ticket[]
+  checkins         Checkin[]
 
   @@unique([id, organizerId])
   @@index([organizerId, status])
@@ -310,6 +318,7 @@ model Sector {
   event       Event    @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
   ticketTypes TicketType[]
   inventory   SectorInventory?
+  tickets     Ticket[]
 
   @@unique([eventId, name])
   @@unique([id, eventId, organizerId])
@@ -370,6 +379,8 @@ model TicketBatch {
   version       Int      @default(1)
   ticketType    TicketType @relation(fields: [ticketTypeId, eventId, organizerId, sectorId], references: [id, eventId, organizerId, sectorId], onDelete: Restrict)
   inventory     TicketInventory?
+  orderItems    OrderItem[]
+  tickets       Ticket[]
 
   @@unique([ticketTypeId, name])
   @@unique([id, eventId, organizerId, sectorId])
@@ -390,6 +401,203 @@ model TicketInventory {
 
   @@unique([ticketBatchId, eventId, organizerId, sectorId])
   @@map("ticket_inventories")
+}
+
+model Order {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderNumber      String    @unique @map("order_number")
+  eventId          String    @map("event_id") @db.Uuid
+  organizerId      String    @map("organizer_id") @db.Uuid
+  buyerUserId      String    @map("buyer_user_id") @db.Uuid
+  saleMode         String    @default("OWN_EVENT") @map("sale_mode")
+  isFictitious     Boolean   @default(true) @map("is_fictitious")
+  status           String    @default("PENDING_PAYMENT")
+  inventoryStatus  String    @default("RESERVED") @map("inventory_status")
+  currencyCode     String    @map("currency_code") @db.Char(3)
+  totalAmount      BigInt    @map("total_amount") @db.BigInt
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int       @default(1)
+  event            Event     @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  organizer        Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  buyer            User      @relation("OrderBuyer", fields: [buyerUserId], references: [id], onDelete: Restrict)
+  items            OrderItem[]
+  payment          Payment?
+  tickets          Ticket[]
+  paymentEvents    PaymentEvent[]
+
+  @@unique([id, organizerId])
+  @@unique([id, organizerId, eventId])
+  @@index([buyerUserId, createdAt])
+  @@index([status, expiresAt])
+  @@index([organizerId, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                   String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId              String      @map("order_id") @db.Uuid
+  organizerId          String      @map("organizer_id") @db.Uuid
+  eventId              String      @map("event_id") @db.Uuid
+  sectorId             String      @map("sector_id") @db.Uuid
+  ticketBatchId        String      @map("ticket_batch_id") @db.Uuid
+  ticketTypeName       String      @map("ticket_type_name_snapshot")
+  batchName            String      @map("batch_name_snapshot")
+  quantity             Int
+  unitPriceAmount      BigInt      @map("unit_price_amount") @db.BigInt
+  totalAmount          BigInt      @map("total_amount") @db.BigInt
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  order                Order       @relation(fields: [orderId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+  ticketBatch          TicketBatch @relation(fields: [ticketBatchId, eventId, organizerId, sectorId], references: [id, eventId, organizerId, sectorId], onDelete: Restrict)
+  tickets              Ticket[]
+
+  @@unique([orderId, ticketBatchId])
+  @@unique([id, organizerId])
+  @@unique([id, organizerId, eventId, sectorId, ticketBatchId])
+  @@unique([orderId, id, organizerId, eventId, sectorId, ticketBatchId])
+  @@index([organizerId, eventId])
+  @@map("order_items")
+}
+
+model Payment {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId               String    @unique @map("order_id") @db.Uuid
+  organizerId           String    @map("organizer_id") @db.Uuid
+  provider              String    @default("MERCADO_PAGO")
+  providerMode          String    @map("provider_mode")
+  isFictitious          Boolean   @default(true) @map("is_fictitious")
+  providerOrderId       String?   @unique @map("provider_order_id")
+  providerPaymentId     String?   @unique @map("provider_payment_id")
+  externalReference     String    @unique @map("external_reference")
+  idempotencyKey        String    @unique @map("idempotency_key")
+  method                String    @default("PIX")
+  status                String    @default("CREATED")
+  statusDetail          String?   @map("status_detail")
+  amount                BigInt    @db.BigInt
+  currencyCode          String    @map("currency_code") @db.Char(3)
+  pixQrCodeEncrypted    String?   @map("pix_qr_code_encrypted") @db.Text
+  pixTicketUrlEncrypted String?   @map("pix_ticket_url_encrypted") @db.Text
+  expiresAt             DateTime? @map("expires_at") @db.Timestamptz(6)
+  lastProviderAttemptAt DateTime? @map("last_provider_attempt_at") @db.Timestamptz(6)
+  lastVerifiedAt        DateTime? @map("last_verified_at") @db.Timestamptz(6)
+  paidAt                DateTime? @map("paid_at") @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version               Int       @default(1)
+  order                 Order     @relation(fields: [orderId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  events                PaymentEvent[]
+
+  @@unique([id, organizerId])
+  @@unique([orderId, organizerId])
+  @@index([organizerId, status])
+  @@map("payments")
+}
+
+model PaymentEvent {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId          String   @map("payment_id") @db.Uuid
+  orderId            String   @map("order_id") @db.Uuid
+  organizerId        String   @map("organizer_id") @db.Uuid
+  source             String
+  outcome            String
+  providerStatus     String?  @map("provider_status")
+  providerStatusDetail String? @map("provider_status_detail")
+  providerOrderId    String?  @map("provider_order_id")
+  providerPaymentId  String?  @map("provider_payment_id")
+  amount             BigInt   @db.BigInt
+  currencyCode       String   @map("currency_code") @db.Char(3)
+  detailCode         String?  @map("detail_code")
+  correlationId      String   @map("correlation_id") @db.Uuid
+  providerAmount     BigInt?  @map("provider_amount") @db.BigInt
+  providerCurrencyCode String? @map("provider_currency_code") @db.Char(3)
+  observationHash    String?  @map("observation_hash") @db.Char(64)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  payment            Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  order              Order    @relation(fields: [orderId, organizerId], references: [id, organizerId], onDelete: Restrict)
+
+  @@unique([paymentId, observationHash])
+  @@index([paymentId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([organizerId, createdAt])
+  @@map("payment_events")
+}
+
+model PaymentWebhookEvent {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider             String
+  providerNotificationId String  @map("provider_notification_id")
+  providerRequestId    String    @map("provider_request_id")
+  resourceType         String    @map("resource_type")
+  resourceId           String    @map("resource_id")
+  payloadHash          String    @map("payload_hash") @db.Char(64)
+  status               String    @default("RECEIVED")
+  attemptCount         Int       @default(1) @map("attempt_count")
+  lastErrorCode        String?   @map("last_error_code")
+  receivedAt           DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt          DateTime? @map("processed_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([provider, providerNotificationId])
+  @@unique([provider, providerRequestId])
+  @@index([status, receivedAt])
+  @@map("payment_webhook_events")
+}
+
+model Ticket {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId             String    @map("order_id") @db.Uuid
+  orderItemId         String    @map("order_item_id") @db.Uuid
+  organizerId         String    @map("organizer_id") @db.Uuid
+  eventId             String    @map("event_id") @db.Uuid
+  sectorId            String    @map("sector_id") @db.Uuid
+  ticketBatchId       String    @map("ticket_batch_id") @db.Uuid
+  ticketSequence      Int       @map("ticket_sequence")
+  currentHolderUserId String    @map("current_holder_user_id") @db.Uuid
+  status              String    @default("ISSUED")
+  credentialHash      String    @unique @map("credential_hash")
+  credentialEncrypted String    @map("credential_encrypted") @db.Text
+  issuedAt            DateTime  @default(now()) @map("issued_at") @db.Timestamptz(6)
+  usedAt              DateTime? @map("used_at") @db.Timestamptz(6)
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version             Int       @default(1)
+  order               Order     @relation(fields: [orderId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  organizer           Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  orderItem           OrderItem @relation(fields: [orderId, orderItemId, organizerId, eventId, sectorId, ticketBatchId], references: [orderId, id, organizerId, eventId, sectorId, ticketBatchId], onDelete: Restrict)
+  event               Event     @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  sector              Sector    @relation(fields: [sectorId, eventId, organizerId], references: [id, eventId, organizerId], onDelete: Restrict)
+  ticketBatch         TicketBatch @relation(fields: [ticketBatchId, eventId, organizerId, sectorId], references: [id, eventId, organizerId, sectorId], onDelete: Restrict)
+  holder              User      @relation("TicketHolder", fields: [currentHolderUserId], references: [id], onDelete: Restrict)
+  checkins            Checkin[]
+
+  @@unique([orderItemId, ticketSequence])
+  @@unique([id, organizerId])
+  @@unique([id, organizerId, eventId])
+  @@index([currentHolderUserId, status])
+  @@index([organizerId, eventId, status])
+  @@map("tickets")
+}
+
+model Checkin {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketId     String?  @map("ticket_id") @db.Uuid
+  organizerId  String   @map("organizer_id") @db.Uuid
+  eventId      String   @map("event_id") @db.Uuid
+  actorUserId  String   @map("actor_user_id") @db.Uuid
+  outcome      String
+  detailCode   String?  @map("detail_code")
+  correlationId String  @map("correlation_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  ticket       Ticket?  @relation(fields: [ticketId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+  event        Event    @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  actor        User     @relation("CheckinActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@index([organizerId, eventId, createdAt])
+  @@map("checkins")
 }
 
 model DocumentRequirement {

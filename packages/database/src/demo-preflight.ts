@@ -15,6 +15,7 @@ const foundationTables = [
   'ticket_batches', 'ticket_inventories', 'document_requirements', 'organizer_documents',
   'event_documents', 'event_document_checks', 'idempotency_keys', 'auth_rate_limit_buckets',
   'audit_logs', 'demo_runtime_state',
+  'orders', 'order_items', 'payments', 'payment_events', 'payment_webhook_events', 'tickets', 'checkins',
 ] as const;
 // Update with schema migrations. Identity arguments also reject unexpected overloads.
 const foundationRoutines = new Map([
@@ -26,11 +27,14 @@ const foundationRoutines = new Map([
   ['jp2_current_user_id', ''],
   ['jp2_is_internal', ''],
   ['jp2_current_organizer_ids', ''],
+  ['jp2_commerce.jp2_register_buyer', 'p_email_normalized text, p_email text, p_full_name text, p_password_hash text'],
+  ['jp2_commerce.jp2_reserve_order', 'p_event_id uuid, p_items jsonb, p_minutes integer, p_platform_organizer_id uuid, p_real_sales_configured boolean'],
 ]);
 const businessTablesThatMustBeEmpty = [
   'sectors', 'sector_inventories', 'ticket_types', 'ticket_batches', 'ticket_inventories',
   'document_requirements', 'organizer_documents', 'event_documents', 'event_document_checks',
-  'idempotency_keys',
+  'idempotency_keys', 'orders', 'order_items', 'payments', 'payment_events',
+  'payment_webhook_events', 'tickets', 'checkins',
 ] as const;
 const expectedUsers = new Map<string, string>(demoExpectedUsers.map((user) => [user.email, user.fullName]));
 const expectedRoles = new Set(roleDefinitions.map((role) => role.code));
@@ -86,30 +90,30 @@ async function readSchema(client: Client): Promise<SchemaObject[]> {
      WHERE schema_name !~ '^pg_' AND schema_name <> 'information_schema'`,
   );
   const unexpectedSchemas = schemas.rows.map((row) => row.schema_name)
-    .filter((schema) => schema !== 'public');
+    .filter((schema) => !['public', 'jp2_commerce'].includes(schema));
   if (unexpectedSchemas.length > 0) {
     throw dedicatedDatabaseError(`found unexpected schema(s): ${unexpectedSchemas.join(', ')}`);
   }
   const objects = await client.query<SchemaObject>(
-    `SELECT c.relname AS name,
+    `SELECT CASE WHEN n.nspname = 'public' THEN c.relname ELSE n.nspname || '.' || c.relname END AS name,
             CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned table'
               WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
               WHEN 'f' THEN 'foreign table' WHEN 'S' THEN 'sequence'
               ELSE c.relkind::text END AS kind
      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')`,
+     WHERE n.nspname IN ('public', 'jp2_commerce') AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')`,
   );
   const routines = await client.query<{ name: string; identity: string; kind: 'f' | 'p' }>(
-    `SELECT p.proname AS name,
+    `SELECT CASE WHEN n.nspname = 'public' THEN p.proname ELSE n.nspname || '.' || p.proname END AS name,
             pg_get_function_identity_arguments(p.oid) AS identity,
             p.prokind AS kind
      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')`,
+     WHERE n.nspname IN ('public', 'jp2_commerce') AND p.prokind IN ('f', 'p')`,
   );
   const types = await client.query<{ name: string }>(
-    `SELECT t.typname AS name
+    `SELECT CASE WHEN n.nspname = 'public' THEN t.typname ELSE n.nspname || '.' || t.typname END AS name
      FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-     WHERE n.nspname = 'public' AND NOT EXISTS (
+     WHERE n.nspname IN ('public', 'jp2_commerce') AND NOT EXISTS (
        SELECT 1 FROM pg_type element
        WHERE element.oid = t.typelem AND element.typarray = t.oid
      ) AND (

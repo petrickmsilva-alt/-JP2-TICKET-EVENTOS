@@ -1,6 +1,9 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { loginSchema, mfaCodeSchema, refreshSchema, type LoginInput, type MfaCodeInput } from '@jp2/contracts';
+import {
+  loginSchema, mfaCodeSchema, refreshSchema, registerBuyerSchema,
+  type LoginInput, type MfaCodeInput, type RegisterBuyerInput,
+} from '@jp2/contracts';
 import { ZodPipe } from '../common/zod.pipe';
 import { requireContext, type ContextRequest } from '../common/request-context';
 import { AuthService, type AuthResult } from './auth.service';
@@ -9,6 +12,20 @@ import { Public } from './public.decorator';
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
+
+  @Public()
+  @Post('register')
+  @HttpCode(HttpStatus.CREATED)
+  register(
+    @Body(new ZodPipe(registerBuyerSchema)) input: RegisterBuyerInput,
+    @Req() request: ContextRequest,
+  ) {
+    return this.auth.register(input, {
+      correlationId: request.correlationId,
+      ip: request.ip ?? 'unknown',
+      userAgent: request.get('user-agent') ?? null,
+    });
+  }
 
   @Public()
   @Post('login')

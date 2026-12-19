@@ -12,7 +12,15 @@ export function configureApplication(app: INestApplication): void {
     correlationId.use(request as ContextRequest, response, next);
   });
   app.use(helmet());
-  app.use(json({ limit: '32kb' }));
+  app.use(json({
+    limit: '32kb',
+    verify: (request, _response, buffer) => {
+      const path = (request.url ?? '').split('?')[0] ?? '';
+      if (request.method === 'POST' && /^\/api\/v1\/webhooks\/mercado-pago\/?$/u.test(path)) {
+        (request as typeof request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+      }
+    },
+  }));
   app.use(urlencoded({ extended: false, limit: '32kb' }));
   app.use(cookieParser());
   const allowedOrigins = (process.env.APP_ORIGINS ?? process.env.WEB_ORIGIN ?? 'http://localhost:3000')

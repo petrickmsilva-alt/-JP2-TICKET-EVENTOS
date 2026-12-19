@@ -11,6 +11,7 @@ export interface RequestContext {
 export interface ContextRequest extends Request {
   correlationId: string;
   principal?: Principal;
+  rawBody?: Buffer;
 }
 
 export function requireContext(request: ContextRequest): RequestContext {

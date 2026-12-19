@@ -211,7 +211,7 @@ export function Jp2App() {
           </form>
           {audit.length > 0 && <ul className="audit-list">{audit.map((item) => <li key={item.id}><strong>{item.action}</strong><span>{item.entityType} · {item.entityId ?? 'sem ID'}</span><small>{item.correlationId} · {new Date(item.createdAt).toLocaleString('pt-BR')}</small></li>)}</ul>}
         </section>}
-        <p className="muted">Painel de leitura da foundation. Mutações administrativas são contratadas e testadas pela API; não há checkout nesta tela.</p>
+        <p className="muted">Painel administrativo de leitura. Compras, pedidos e ingressos do comprador ficam nas rotas públicas autenticadas separadas.</p>
       </>}
     </main>
   );

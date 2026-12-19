@@ -12,7 +12,10 @@ import { DocumentPolicyService } from '../documents/document-policy.service';
 import { IdempotencyService } from '../idempotency/idempotency.service';
 import { AuthorizationService } from '../identity/authorization.service';
 import type { Principal } from '../identity/principal';
-import { eventInclude, presentEvent, presentPublicEvent, publicEventSelect, type EventWithDetails } from './event.presenter';
+import {
+  eventInclude, presentEvent, presentPublicCheckoutEvent, presentPublicEvent,
+  publicCheckoutEventSelect, publicEventSelect, type EventWithDetails,
+} from './event.presenter';
 
 interface MutationOptions {
   id: string;
@@ -293,6 +296,16 @@ export class EventsService {
       });
       if (!event) notFound();
       return presentPublicEvent(event);
+    });
+  }
+
+  async publicCheckoutGet(slug: string): Promise<Record<string, unknown>> {
+    return this.database.withAnonymous(async (tx) => {
+      const event = await tx.event.findFirst({
+        where: { slug, status: 'PUBLISHED' }, select: publicCheckoutEventSelect,
+      });
+      if (!event) notFound();
+      return presentPublicCheckoutEvent(event);
     });
   }
 

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AuditModule } from './audit/audit.module';
+import { CommerceModule } from './commerce/commerce.module';
 import { ProblemFilter } from './common/problem.filter';
 import { DatabaseModule } from './database/database.module';
 import { DocumentsModule } from './documents/documents.module';
@@ -13,7 +14,7 @@ import { CsrfGuard } from './identity/csrf.guard';
 import { IdentityModule } from './identity/identity.module';
 
 @Module({
-  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule],
+  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule, CommerceModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_FILTER, useClass: ProblemFilter },

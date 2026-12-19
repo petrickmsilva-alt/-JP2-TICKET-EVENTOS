@@ -90,6 +90,12 @@ export class PublicEventsController {
   constructor(private readonly events: EventsService) {}
 
   @Public()
+  @Get(':slug/checkout')
+  checkout(@Param('slug', new ZodPipe(z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(120))) slug: string) {
+    return this.events.publicCheckoutGet(slug);
+  }
+
+  @Public()
   @Get(':slug')
   get(@Param('slug', new ZodPipe(z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(120))) slug: string) {
     return this.events.publicGet(slug);

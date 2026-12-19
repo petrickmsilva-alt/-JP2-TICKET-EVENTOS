@@ -1,8 +1,10 @@
-# JP2 TICKET-EVENTOS
+# JP2K Ticket
 
-Repositório da **ticketera independente JP2 TICKET-EVENTOS**. A direção de negócio é uma operação centralizada: a equipe da ticketera cadastra produtores, valida documentos, configura e aprova eventos, acompanha vendas e pagamentos e administra o suporte. Não será um marketplace aberto de autopublicação.
+Repositório da **ticketera independente JP2K Ticket**. O nome do repositório e os pacotes técnicos são mantidos por compatibilidade. A direção de negócio é uma operação centralizada: a equipe da ticketera cadastra produtores, valida documentos, configura e aprova eventos, acompanha vendas e pagamentos e administra o suporte. Não será um marketplace aberto de autopublicação.
 
-> **Status atual:** foundation executável da Fase 0 + Fase 1 implementada com dados fictícios, API NestJS, PostgreSQL/Prisma/RLS, web Next.js, OpenAPI, testes e CI. **As fases não foram declaradas concluídas**: revisão humana, aceite e itens pendentes estão registrados no [relatório de estado](docs/implementation/PHASE_0_1_STATUS.md). Não há venda, pagamento ou aprovação jurídica real.
+> **Direção registrada:** plataforma própria, usando a Tixer apenas como referência. O primeiro piloto é **Mercado Pago + Pix comum + evento próprio da JP2K**, com recebimento inicial na conta empresarial da JP2K. Repasse a terceiros fica fora deste slice e depende de contrato e aceite específicos. As decisões e portas estão em [PAYMENT_PROVIDERS.md](docs/operations/PAYMENT_PROVIDERS.md).
+
+> **Status atual:** foundation Fase 0 + Fase 1 e um **vertical slice comercial executável com provedor descartável**: cadastro de comprador, catálogo, reserva atômica, Orders/Pix, webhook HMAC, reconciliação server-to-server, pedidos, QR de ingresso e check-in online concorrente. API NestJS, PostgreSQL/Prisma/RLS, Web Next.js, OpenAPI e testes estão no repositório. **Nenhuma fase foi declarada concluída e nenhum Mercado Pago real foi chamado.** Sandbox/oficial, habilitação da conta, revisão humana e aceites jurídico, fiscal, operacional e de segurança continuam pendentes; não há venda ou dinheiro real.
 
 ## Executar o demonstrável descartável
 
@@ -17,9 +19,23 @@ node scripts/with-embedded-postgres.mjs bash -c 'set -e; corepack pnpm build && 
 
 Acesse `http://localhost:3000`. O comando cria um PostgreSQL embarcado descartável, aplica migrations e seed, compila os projetos e sobe API + web; ao encerrar, remove o banco temporário. As personas e senhas fictícias estão em [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md). Perfis privilegiados configuram TOTP na tela.
 
+### Vertical slice Mercado Pago + Pix
+
+O e2e comercial cria um evento, estoque e comprador descartáveis, sobe um mock HTTP do Mercado Pago e exercita compra, webhook, reconciliação, ingresso e check-in:
+
+```bash
+export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/postgres'
+export PRISMA_OFFLINE_STRICT=1 NEXT_TELEMETRY_DISABLED=1 PAYMENT_RECONCILIATION_INTERVAL_MS=0
+corepack pnpm --filter @jp2/contracts build
+corepack pnpm --filter @jp2/database build
+cd apps/api && corepack pnpm exec vitest run --project e2e test/commerce.e2e.ts
+```
+
+Esse teste comprova somente o comportamento local contra o mock, incluindo estoque, propriedade, resultado ambíguo, recovery, deduplicação e dois check-ins simultâneos. **Ele não é homologação do Mercado Pago.** O simulador/sandbox oficial, a rota e os campos reais de Orders, BRL, `live_mode`, query/assinatura do webhook e a conta empresarial ainda precisam ser validados sem usar credenciais de produção. Vendas LIVE exige `NODE_ENV=production`, HTTPS, seller/plataforma, webhook, `ENABLE_REAL_SALES=true`, `REAL_WORKFLOW_APPROVED=true` e os aceites externos aplicáveis; as flags sozinhas não autorizam operação.
+
 ### Demonstração privada no Render free
 
-O [guia Render](RENDER_DEMO.md) documenta a topologia pública com proxy same-origin, PostgreSQL privado, provisionamento administrativo de `jp2_runtime`, segredos, MFA, smoke e limites do plano free. “Privada” significa controle por login+MFA, não rede privada. Dados de negócio ficam somente leitura; não há aprovação jurídica, contrato ou venda real.
+O [guia Render](RENDER_DEMO.md) documenta a topologia pública com proxy same-origin, PostgreSQL privado, provisionamento administrativo de `jp2_runtime`/`jp2_commerce_definer`, segredos, MFA, smoke e limites do plano free. “Privada” significa controle por login+MFA, não rede privada. Dados de negócio ficam somente leitura; não há aprovação jurídica, contrato ou venda real.
 
 ```bash
 corepack pnpm render:validate
@@ -36,11 +52,12 @@ Para Docker Compose, variáveis, migrations, recovery e bloqueios de produção,
 2. [Modelo de dados e regras de integridade](docs/architecture/DATABASE_SCHEMA.md): entidades, relacionamentos, isolamento por organizador, estados, estoque atômico, webhooks idempotentes, ingressos e razão financeira.
 3. [Matriz de permissões e controle de acesso](docs/security/RBAC_MATRIX.md): quatro perfis humanos, permissões por ação, escopo por organizador/comprador, dispositivos, serviços e segregação de funções.
 4. [Roadmap de construção](docs/ROADMAP.md): fases, portas de decisão, responsabilidades e critérios de aceite.
-5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 31 paths e 38 operações da foundation, com cookie opaco, CSRF, idempotência e RFC 7807.
+5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 42 paths e 50 operações da foundation e do slice comercial, com cookie opaco, CSRF, idempotência e RFC 7807.
 6. [Demonstração privada no Render](RENDER_DEMO.md): Blueprint free, papel runtime, TLS, segredos, MFA, smoke, rotação e limites remoto/local.
 7. [Deployment e operação local](docs/operations/DEPLOYMENT.md): versões, comandos, variáveis, migrations e pendências de produção.
 8. [Estado e evidências da Fase 0 + Fase 1](docs/implementation/PHASE_0_1_STATUS.md): implementado, testes executados, cobertura RBAC e limites.
 9. [Workflow de CI](.github/workflows/ci.yml): install congelado, permissions/docs, lint, typecheck, build, unitários, integração PostgreSQL, E2E e harness Render.
+10. [Decisão e portas do piloto Pix](docs/operations/PAYMENT_PROVIDERS.md): Mercado Pago/evento próprio, contrato Orders documentado, validações pendentes e bloqueios antes de dinheiro real.
 
 O [índice da especificação](docs/README.md) apresenta a rastreabilidade e os documentos ainda planejados.
 
@@ -80,7 +97,7 @@ A documentação não presume respostas para pontos que exigem validação compe
 
 - domínios definitivos;
 - vendedor formal perante o comprador e titular do recebimento;
-- PSP, split/repasse, tributação e enquadramento jurídico-contábil;
+- habilitação da conta Mercado Pago, taxas efetivas, split/repasse, tributação e enquadramento jurídico-contábil;
 - tabela comercial de taxas e comissões;
 - documentos exigidos por categoria, local e porte;
 - políticas de cancelamento, adiamento e reembolso;
@@ -92,8 +109,8 @@ Essas pendências bloqueiam somente a implementação ou operação dependente; 
 
 ## Limites da foundation atual
 
-- O painel web é de leitura; mutações administrativas são exercitadas pela API/OpenAPI.
+- O painel administrativo web é de leitura; mutações administrativas são exercitadas pela API/OpenAPI. A área do comprador possui cadastro/login, checkout, pedidos, Pix e ingressos.
 - Documentos usam storage local privado apenas no demonstrável; Object Storage durável e backup consistente ficam para a infraestrutura de produção.
 - Redis/BullMQ e MinIO estão no Compose como planejamento, mas não integrados ao código atual.
 - RBAC-T08 e a complementação de T09 dependem de rotas administrativas/financeiras ainda não implementadas; por isso não há declaração de fase concluída.
-- Não existe checkout, PSP, pagamento, venda, split, repasse, reembolso, emissão de ingresso, visitante, check-in offline ou módulo especializado.
+- Existe somente o vertical slice de checkout autenticado/Pix/ingresso/check-in online com provedor descartável. Não há homologação real, venda de terceiros, split, repasse, reembolso, ledger contábil, checkout para visitante, contingência offline ou módulos especializados.

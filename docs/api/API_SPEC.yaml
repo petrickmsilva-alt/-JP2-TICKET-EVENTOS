@@ -1,10 +1,13 @@
 openapi: 3.0.3
 info:
-  title: JP2 TICKET-EVENTOS — Foundation API
-  version: 0.1.0
+  title: JP2K Ticket — Foundation e vertical slice Pix API
+  version: 0.2.0
   description: |
-    API da foundation executável com dados exclusivamente fictícios. Não contém checkout,
-    pagamentos, vendas, repasses, reembolsos ou aprovações jurídicas reais.
+    API da foundation e do vertical slice de comércio com Mercado Pago Orders/Pix comum.
+    O checkout autenticado, a reserva, a conciliação server-to-server, os ingressos e o
+    check-in online estão implementados e testados com provedor descartável. Nenhum sandbox
+    ou produção do Mercado Pago foi chamado; não há venda, repasse, reembolso ou aprovação
+    jurídica real. Vendas LIVE permanecem bloqueadas por configuração e gates G2-G8.
 
     Autenticação usa cookie opaco HttpOnly `jp2_session`. Toda mutação autenticada exige
     `X-CSRF-Token` igual ao cookie legível `jp2_csrf` e Origin permitido. Mutações de negócio
@@ -16,6 +19,13 @@ info:
     documentais retornam 503 `REAL_WORKFLOW_LOCKED` antes dos serviços e não criam auditoria
     ou idempotência de negócio. Login, rotação/logout de sessão, enrollment/verificação MFA,
     rate limit e auditoria necessária à autenticação permanecem distintos e disponíveis.
+
+    No comércio, criar pedido ou exibir QR Code não confirma pagamento. Somente uma consulta
+    autenticada server-to-server que valida referência, vendedor, IDs, valor, BRL, Pix e
+    status nos níveis order/transação pode emitir ingressos. Webhook exige query `data.id`
+    e `type=order`, headers de assinatura e raw body de até 32 KiB; o body não é prova de
+    pagamento. A compatibilidade desse contrato estrito com o simulador oficial continua
+    pendente de validação na conta de teste.
 
     Erros usam RFC 7807 (`application/problem+json`). Convenções: 401 sessão ausente/inválida;
     403 permissão/MFA/SoD negada; 404 recurso inexistente ou fora do tenant; 409 estado,
@@ -34,6 +44,7 @@ tags:
   - name: Organizadores
   - name: Documentos
   - name: Eventos
+  - name: Comércio
   - name: Auditoria
 security:
   - cookieSession: []
@@ -69,6 +80,20 @@ paths:
                 type: object
                 required: [status]
                 properties: {status: {type: string, example: ok}}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/register:
+    post:
+      tags: [Identidade]
+      summary: Cadastrar comprador com perfil BUYER global
+      description: Rota pública com rate limit; não está disponível com DEMO_MODE=true. A função SQL fixa status ACTIVE e papel buyer_global, sem permitir que o chamador escolha permissões.
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/RegisterBuyer'}
+      responses:
+        '201':
+          description: Comprador cadastrado; fazer login para criar a sessão
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegisterBuyerResponse'}
         default: {$ref: '#/components/responses/Problem'}
   /auth/login:
     post:
@@ -599,6 +624,178 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PublicEvent'}
         default: {$ref: '#/components/responses/Problem'}
+  /public/events/{slug}/checkout:
+    get:
+      tags: [Eventos, Comércio]
+      summary: Ler catálogo mínimo e disponibilidade agregada para compra
+      description: Projeção separada da rota pública legada. Expõe setores, tipos, lotes, preços e disponibilidade, sem atores, documentos ou credenciais. Não requer sessão fora do modo demo.
+      security: []
+      parameters: [{$ref: '#/components/parameters/Slug'}]
+      responses:
+        '200':
+          description: Catálogo de checkout; os campos ficam na raiz, sem envelope `event`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceCatalog'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders:
+    get:
+      tags: [Comércio]
+      summary: Listar pedidos do comprador ou do escopo operacional autorizado
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/OrderLimit'}
+      responses:
+        '200':
+          description: Página de pedidos
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceOrderList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Comércio]
+      summary: Reservar estoque e criar ou recuperar o Pix da ordem
+      description: Exige perfil BUYER e Idempotency-Key. Reserva e criação remota têm estados próprios; resultado ambíguo bloqueia retry e exige reconciliação. A resposta nunca confirma pagamento.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CreateOrder'}
+      responses:
+        '201':
+          description: Reserva/Pix criado ou recuperado; confirmação ainda pendente de servidor
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceCheckout'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}:
+    get:
+      tags: [Comércio]
+      summary: Ler pedido dentro do escopo do principal
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Pedido diretamente na raiz, sem envelope `order`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceOrder'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}/pix:
+    get:
+      tags: [Comércio]
+      summary: Recuperar QR/ticket Pix persistido do próprio pedido
+      description: SOMENTE leitura de credencial de pagamento; não consulta nem confirma status remoto.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Pix persistido e pedido
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommercePix'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}/refresh:
+    post:
+      tags: [Comércio]
+      summary: Conciliar o próprio pedido com o Mercado Pago
+      description: O comprador só pode atualizar o próprio checkout. A consulta server-to-server autenticada é a autoridade; divergências ficam em PAYMENT_REVIEW/NEEDS_REVIEW.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Resultado da reconciliação e pedido atual
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceRefresh'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}/reconcile:
+    post:
+      tags: [Comércio]
+      summary: Conciliar pedido com autorização operacional
+      description: Requer payments.reconcile no escopo e registra auditoria. Não permite ignorar divergência de valor, moeda, vendedor, IDs ou estorno.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Resultado da reconciliação e pedido atual
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceRefresh'}
+        default: {$ref: '#/components/responses/Problem'}
+  /tickets:
+    get:
+      tags: [Comércio]
+      summary: Listar ingressos do titular atual
+      parameters:
+        - name: orderId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Ingressos do titular, sem credencial
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceTicketList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /tickets/{id}/credential:
+    get:
+      tags: [Comércio]
+      summary: Revelar credencial aleatória e QR do próprio ingresso
+      description: Exige pedido PAID/pagamento APPROVED. O QR é gerado no servidor e contém somente a credencial aleatória, sem PII.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Ingresso, credential, qrPayload, qrCodeDataUrl e privacy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceTicketCredential'}
+        default: {$ref: '#/components/responses/Problem'}
+  /checkin/validate:
+    post:
+      tags: [Comércio]
+      summary: Validar credencial com MFA e permissão de check-in
+      description: Online somente. A linha do ingresso é bloqueada transacionalmente; no máximo um SUCCESS por ingresso. DUPLICATE preserva o usedAt original e toda tentativa conhecida é append-only.
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody: {$ref: '#/components/requestBodies/CheckinCredential'}
+      responses:
+        '200':
+          description: SUCCESS, DUPLICATE, BLOCKED ou INVALID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckinResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /webhooks/mercado-pago:
+    post:
+      tags: [Comércio]
+      summary: Receber notificação Order assinada do Mercado Pago
+      description: Rota pública autenticada por HMAC, não por cookie/CSRF. Exige exatamente `data.id` e `type=order` na query, `x-request-id`, `x-signature` e body JSON de até 32 KiB. O aceite não confirma pagamento; o serviço faz GET autenticado. A compatibilidade com o simulador oficial está pendente.
+      security: []
+      parameters:
+        - name: data.id
+          in: query
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+        - name: type
+          in: query
+          required: true
+          schema: {type: string, enum: [order]}
+        - name: x-request-id
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$'}
+        - name: x-signature
+          in: header
+          required: true
+          description: '`ts=<10 ou 13 dígitos>,v1=<HMAC-SHA256 hex>`; manifesto com ID da query em minúsculas.'
+          schema: {type: string}
+      requestBody: {$ref: '#/components/requestBodies/MercadoPagoNotification'}
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebhookAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
   /audit:
     get:
       tags: [Auditoria]
@@ -641,6 +838,10 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    OrderLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 50, default: 20}
     Cursor:
       name: cursor
       in: query
@@ -662,6 +863,27 @@ components:
       description: Escopo por principal, organizador quando aplicável e endpoint; replay com payload diferente retorna 409.
       schema: {type: string, pattern: '^[A-Za-z0-9._~-]{8,128}$'}
   requestBodies:
+    RegisterBuyer:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RegisterBuyerInput'}
+    CreateOrder:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CreateOrderInput'}
+    CheckinCredential:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CheckinCredentialInput'}
+    MercadoPagoNotification:
+      required: true
+      description: Raw body preservado para hash e validação; campos de status no body não confirmam pagamento.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MercadoPagoNotification'}
     Login:
       required: true
       content:
@@ -773,9 +995,9 @@ components:
       properties:
         status: {type: string, example: ok}
         database: {type: string, example: up}
-        mode: {type: string, enum: [fictitious-only], description: Aprovações reais permanecem bloqueadas nos gates G2/G3.}
+        mode: {type: string, enum: [fictitious-only], description: Fluxo administrativo real permanece bloqueado; o slice Pix é testado com provedor descartável e não altera este indicador.}
         demoMode: {type: boolean, description: Quando true, rotas de dados exigem sessão com MFA verificada, inclusive a projeção antes pública.}
-        version: {type: string, example: 0.1.0}
+        version: {type: string, example: 0.2.0}
     LoginInput:
       type: object
       additionalProperties: false
@@ -1143,6 +1365,234 @@ components:
             countryCode: {type: string}
             timezone: {type: string}
         isFictitious: {type: boolean, enum: [true]}
+    RegisterBuyerInput:
+      type: object
+      additionalProperties: false
+      required: [fullName, email, password]
+      properties:
+        fullName: {type: string, minLength: 2, maxLength: 120}
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 12, maxLength: 128, format: password}
+    RegisterBuyerResponse:
+      type: object
+      required: [id, email, status]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        status: {type: string, enum: [ACTIVE]}
+    CreateOrderInput:
+      type: object
+      additionalProperties: false
+      required: [eventId, items]
+      properties:
+        eventId: {type: string, format: uuid}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: Cada ticketBatchId pode aparecer somente uma vez.
+          items:
+            type: object
+            additionalProperties: false
+            required: [ticketBatchId, quantity]
+            properties:
+              ticketBatchId: {type: string, format: uuid}
+              quantity: {type: integer, minimum: 1, maximum: 10}
+    CheckinCredentialInput:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+    CommerceCatalog:
+      allOf:
+        - {$ref: '#/components/schemas/PublicEvent'}
+        - type: object
+          required: [onSale, sectors]
+          properties:
+            onSale: {type: boolean}
+            sectors:
+              type: array
+              description: Setores/tipos/lotes ativos com availableQuantity agregada e priceCents em centavos.
+              items: {type: object, additionalProperties: true}
+    CommercePayment:
+      type: object
+      required: [id, mode, isFictitious, status, amount, amountCents, currencyCode]
+      properties:
+        id: {type: string, format: uuid}
+        mode: {type: string, enum: [TEST, LIVE, FICTITIOUS]}
+        isFictitious: {type: boolean}
+        status: {type: string}
+        statusDetail: {type: string, nullable: true}
+        amount: {type: string, description: Decimal exato em BRL.}
+        amountCents: {$ref: '#/components/schemas/Money'}
+        currencyCode: {type: string, enum: [BRL]}
+        expiresAt: {type: string, format: date-time, nullable: true}
+        paidAt: {type: string, format: date-time, nullable: true}
+        lastVerifiedAt: {type: string, format: date-time, nullable: true}
+    CommerceOrder:
+      type: object
+      required: [id, orderNumber, eventId, saleMode, isFictitious, status, inventoryStatus, currencyCode, totalAmount, totalCents, expiresAt, paidAt, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        orderNumber: {type: string}
+        eventId: {type: string, format: uuid}
+        saleMode: {type: string, enum: [OWN_EVENT]}
+        isFictitious: {type: boolean}
+        status: {type: string, enum: [PENDING_PAYMENT, PAID, PAYMENT_FAILED, PAYMENT_REVIEW, EXPIRED, CANCELLED, REFUNDED]}
+        inventoryStatus: {type: string, enum: [RESERVED, CONFIRMED, RELEASED]}
+        currencyCode: {type: string, enum: [BRL]}
+        totalAmount: {type: string}
+        totalCents: {$ref: '#/components/schemas/Money'}
+        expiresAt: {type: string, format: date-time}
+        paidAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        event:
+          type: object
+          required: [title, slug, startsAt, timezone]
+          properties:
+            title: {type: string}
+            slug: {type: string}
+            startsAt: {type: string, format: date-time}
+            timezone: {type: string}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, ticketBatchId, ticketTypeName, batchName, quantity, unitPriceCents, totalCents]
+            properties:
+              id: {type: string, format: uuid}
+              ticketBatchId: {type: string, format: uuid}
+              ticketTypeName: {type: string}
+              batchName: {type: string}
+              quantity: {type: integer, minimum: 1}
+              unitPriceCents: {$ref: '#/components/schemas/Money'}
+              totalCents: {$ref: '#/components/schemas/Money'}
+        payment:
+          nullable: true
+          oneOf: [{$ref: '#/components/schemas/CommercePayment'}]
+    CommerceOrderList:
+      type: object
+      required: [data, nextCursor]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CommerceOrder'}}
+        nextCursor: {type: string, format: uuid, nullable: true}
+    CommerceCheckoutPayment:
+      type: object
+      required: [status, mode, confirmation]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string}
+        mode: {type: string, enum: [TEST, LIVE, FICTITIOUS]}
+        confirmation: {type: string, description: SERVER_RECONCILIATION_REQUIRED, SYNTHETIC_RESERVATION_ONLY ou ORDER_STATUS_REQUIRES_SERVER_RECONCILIATION; nunca prova de pagamento.}
+        qrCode: {type: string, nullable: true}
+        qrCodeBase64: {type: string, nullable: true}
+        ticketUrl: {type: string, format: uri, nullable: true}
+        expiresAt: {type: string, format: date-time, nullable: true}
+    CommerceCheckout:
+      type: object
+      required: [order, payment]
+      properties:
+        order: {$ref: '#/components/schemas/CommerceOrder'}
+        payment: {$ref: '#/components/schemas/CommerceCheckoutPayment'}
+        correlationId: {type: string, format: uuid}
+    CommercePix:
+      type: object
+      required: [order, payment]
+      properties:
+        order: {$ref: '#/components/schemas/CommerceOrder'}
+        payment: {$ref: '#/components/schemas/CommerceCheckoutPayment'}
+    CommerceReconciliation:
+      type: object
+      required: [ignored, orderId, orderStatus, paymentStatus, detailCode]
+      properties:
+        ignored: {type: boolean}
+        orderId: {type: string, description: UUID ou string vazia quando ignorado sem ordem local.}
+        orderStatus: {type: string}
+        paymentStatus: {type: string}
+        detailCode: {type: string}
+    CommerceRefresh:
+      type: object
+      required: [reconciliation, order]
+      properties:
+        reconciliation: {$ref: '#/components/schemas/CommerceReconciliation'}
+        order: {$ref: '#/components/schemas/CommerceOrder'}
+    CommerceTicket:
+      type: object
+      required: [id, orderId, eventId, status, ticketSequence, issuedAt, usedAt, event, sector, ticketType, batch]
+      properties:
+        id: {type: string, format: uuid}
+        orderId: {type: string, format: uuid}
+        eventId: {type: string, format: uuid}
+        status: {type: string, enum: [ISSUED, USED, CANCELLED, REFUNDED]}
+        ticketSequence: {type: integer, minimum: 1}
+        issuedAt: {type: string, format: date-time}
+        usedAt: {type: string, format: date-time, nullable: true}
+        event:
+          type: object
+          required: [title, slug, startsAt, timezone]
+          properties:
+            title: {type: string}
+            slug: {type: string}
+            startsAt: {type: string, format: date-time}
+            timezone: {type: string}
+        sector: {type: string}
+        ticketType: {type: string}
+        batch: {type: string}
+    CommerceTicketList:
+      type: object
+      required: [data]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CommerceTicket'}}
+    CommerceTicketCredential:
+      allOf:
+        - {$ref: '#/components/schemas/CommerceTicket'}
+        - type: object
+          required: [credential, qrPayload, privacy]
+          properties:
+            credential: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+            qrPayload: {type: string, description: Idêntico à credential; não contém PII.}
+            qrCodeDataUrl: {type: string, pattern: '^data:image/png;base64,'}
+            privacy: {type: string}
+    CheckinResult:
+      type: object
+      required: [outcome, detailCode]
+      properties:
+        outcome: {type: string, enum: [SUCCESS, DUPLICATE, BLOCKED, INVALID]}
+        detailCode: {type: string, nullable: true}
+        ticketId: {type: string, format: uuid}
+        eventId: {type: string, format: uuid}
+        eventTitle: {type: string}
+        sector: {type: string}
+        usedAt: {type: string, format: date-time, nullable: true}
+        correlationId: {type: string, format: uuid}
+    MercadoPagoNotification:
+      type: object
+      additionalProperties: true
+      required: [id, type, action, live_mode, user_id, data]
+      properties:
+        id: {oneOf: [{type: string}, {type: integer}]}
+        type: {type: string, enum: [order]}
+        action: {type: string, pattern: '^order\.[a-z_]+$'}
+        api_version: {type: string, enum: [v1]}
+        live_mode: {type: boolean}
+        user_id: {oneOf: [{type: string}, {type: integer}]}
+        data:
+          type: object
+          additionalProperties: true
+          required: [id]
+          properties:
+            id: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+    WebhookAccepted:
+      type: object
+      required: [received, duplicate, status]
+      properties:
+        received: {type: boolean, enum: [true]}
+        duplicate: {type: boolean}
+        status: {type: string, enum: [PROCESSED, IGNORED, RECEIVED, PROCESSING, FAILED]}
+        orderStatus: {type: string}
+        paymentStatus: {type: string}
     AuditEntry:
       type: object
       required: [id, action, entityType, correlationId, createdAt]

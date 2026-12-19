@@ -1,17 +1,20 @@
-# JP2 TICKET-EVENTOS — Roadmap de construção
+# JP2K Ticket — Roadmap de construção
 
 | Campo | Valor |
 |---|---|
-| Produto | JP2 TICKET-EVENTOS |
-| Status | Foundation executável em implementação; aceite das fases pendente |
-| Ponto de partida | Arquitetura, modelo de dados, RBAC, API, web, migrations e testes implementados com dados fictícios |
+| Produto | JP2K Ticket |
+| Status | Foundation e vertical slice comercial executável com mock; aceites das fases e comércio real pendentes |
+| Ponto de partida | Arquitetura, modelo de dados, RBAC, API, web, migrations e testes; slice Pix/ingresso/check-in implementado sem chamada real ao PSP |
+| Direcionamento do piloto | Plataforma própria; Mercado Pago + Pix comum + primeiro evento próprio da JP2K; recebimento inicial pela JP2K; [decisões e portas](operations/PAYMENT_PROVIDERS.md) |
 | Documentos relacionados | [Arquitetura](architecture/ARCHITECTURE.md) · [Dados](architecture/DATABASE_SCHEMA.md) · [RBAC](security/RBAC_MATRIX.md) · [Estado da foundation](implementation/PHASE_0_1_STATUS.md) · [Índice](README.md) |
 
 ## 1. Objetivo e estado atual
 
-Construir uma ticketera independente, de operação centralizada, com núcleo comum para todos os tipos de evento. O organizador não publica sozinho: a equipe interna cadastra, valida, configura, aprova e acompanha a operação.
+Construir a ticketera independente **JP2K Ticket**, de operação centralizada, com núcleo comum para todos os tipos de evento. A Tixer serve apenas como referência de funcionalidades. O organizador não publica sozinho: a equipe interna cadastra, valida, configura, aprova e acompanha a operação.
 
-Já estão definidos os limites arquiteturais, as principais entidades, as regras de integridade e as permissões. A foundation possui aplicação, migrations executáveis e testes; não há integração com PSP nem funcionalidade de venda. O estado e as pendências estão no [relatório da Fase 0 + Fase 1](implementation/PHASE_0_1_STATUS.md).
+O solicitante confirmou CNPJ/conta empresarial, recebimento inicial pela JP2K e escopo de **somente Pix** para o primeiro piloto. A direção posterior escolheu **Mercado Pago, Pix comum e primeiro evento próprio da JP2K**. Repasse a organizadores terceiros não faz parte deste slice e continua condicionado a contrato e aceite. As condições e fontes estão em [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md).
+
+Já estão definidos os limites arquiteturais, as principais entidades, as regras de integridade e as permissões. Além da foundation, existe um vertical slice com checkout autenticado, reserva, adapter Orders/Pix, webhook, reconciliação, pedidos, ingressos e check-in online, testado contra um provedor descartável. **Não houve chamada ao sandbox/produção do Mercado Pago nem venda real**; as Fases 2 e 3 estão apenas parciais. O estado e as pendências estão no [relatório de estado](implementation/PHASE_0_1_STATUS.md).
 
 A construção deve avançar em fatias verticais testáveis. Cada fatia entrega os artefatos aplicáveis — API, banco, interface, autorização, auditoria e testes — sem deixar pagamento, estoque e segurança para o final.
 
@@ -37,9 +40,9 @@ Nem toda pendência bloqueia o início da programação. A tabela separa o traba
 
 | Porta | Decisão ou insumo | O que bloqueia | O que pode avançar em paralelo |
 |---|---|---|---|
-| G0 | Nome do produto | Nada: **JP2 TICKET-EVENTOS está definido**. | Toda a fundação. |
+| G0 | Nome do produto | Resolvido para a marca: **JP2K Ticket**. Nome do repositório e pacotes técnicos preservados por compatibilidade. | Toda a fundação e a identidade visual. |
 | G1 | Stack e ambiente local | Nenhum código antes da confirmação da stack e do ambiente local. | Escolha de PSP, jurídico e operação. |
-| G2 | Vendedor formal, fluxo de dinheiro, PSP e taxas | Checkout real, split, repasses e textos financeiros de produção. | Fundação, admin, reservas e integração em sandbox. |
+| G2 | Vendedor formal, conta/taxas Mercado Pago e contrato de repasse | Checkout real, repasses e textos financeiros de produção. Mercado Pago/evento próprio e recebimento inicial pela JP2K estão definidos; habilitações e demais pontos pendentes. | Fundação, admin, reservas e validação no simulador/sandbox oficial com credenciais de teste autorizadas. |
 | G3 | Matriz documental por categoria/local/porte | Aprovação real de eventos em produção. | Cadastros e fluxo de revisão com dados fictícios. |
 | G4 | Políticas de cancelamento, adiamento e reembolso | Reembolsos reais e textos contratuais definitivos. | Modelo transacional e testes em sandbox. |
 | G5 | Checkout para visitante | Compra sem conta. | Checkout autenticado, que é o padrão seguro atual. |
@@ -60,7 +63,7 @@ Nem toda pendência bloqueia o início da programação. A tabela separa o traba
 - **CI:** GitHub Actions com lint, tipagem, build, testes, validação de migrations, permissões e documentação.
 - **Segredos:** gerenciador externo e variáveis secretas do CI/CD; nenhum segredo de produção versionado.
 
-Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuais, topologia e bloqueios estão registrados em [operations/DEPLOYMENT.md](operations/DEPLOYMENT.md); provedor de produção ainda não foi escolhido.
+Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuais, topologia e bloqueios estão registrados em [operations/DEPLOYMENT.md](operations/DEPLOYMENT.md). Mercado Pago é o provedor escolhido para validar o piloto; isto não comprova habilitação da conta nem autoriza produção.
 
 ## 5. Fases de execução
 
@@ -115,6 +118,8 @@ Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuai
 5. Adaptador do PSP em sandbox para Pix/cartão, conforme disponibilidade.
 6. Webhooks autenticados, payload bruto restrito, proteção contra replay e idempotência.
 
+**Estado atual — parcial, sem aceite da fase:** estão implementados e testados localmente o portal/página de evento, reserva atômica com expiração, pedidos e snapshots sem cupons, checkout autenticado, adapter Mercado Pago Orders/Pix comum contra mock e webhook HMAC com reconciliação. O pré-requisito normativo `PAYMENT_FLOW.md` ainda não foi formalmente aceitado; isso é uma dívida de especificação registrada, não uma conclusão retroativa da fase. Simulador/sandbox oficial, cartão, cupons, visitante e venda real permanecem pendentes.
+
 **Critérios de saída**
 
 - Compras concorrentes não excedem lote ou setor.
@@ -136,6 +141,8 @@ Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuai
 4. Transferência permitida com revogação da credencial anterior.
 5. Check-in PWA online com dispositivos, sessões, portões e bloqueio de duplicidade.
 6. Modo offline e reconciliação desabilitados até G6; os testes usam apenas dados sintéticos em ambiente isolado.
+
+**Estado atual — parcial, sem aceite da fase:** a confirmação server-to-server converte reserva em baixa de estoque e emite ingressos transacionalmente; existe área do comprador e QR gerado no servidor somente com credencial aleatória. O check-in online serializa a linha e permite no máximo um `SUCCESS`, com `DUPLICATE` preservando `usedAt`. Não há rotação/transferência de credencial, envio de confirmação por e-mail, dispositivos/portões, PWA offline ou reconciliação offline. `TICKETING_FLOW.md` e o formato normativo de `SECURITY_LGPD.md` continuam pendentes de aceite.
 
 **Critérios de saída**
 
@@ -194,6 +201,7 @@ Ordem de pull requests, sem promessa de prazo:
 | PR-03 | Implementar API base, sessões, MFA, erros, ID de rastreamento e idempotência. | PR-02 |
 | PR-04 | Entregar cadastro de organizadores e documentos privados. | PR-03 + matriz documental mínima para teste |
 | PR-05 | Entregar eventos, catálogo e fluxo de aprovação no admin. | PR-04 |
+| PR-06 (branch atual, em revisão) | Entregar vertical slice Mercado Pago/Pix/ingresso/check-in com mock, sem vender de verdade. | PR-05 + direção Mercado Pago/evento próprio; aceite real continua em G2–G7 |
 
 **Primeiro demonstrável:** a operação cadastra dois organizadores, cria um evento em rascunho para um deles e tenta aprová-lo com o mesmo usuário. O sistema também bloqueia o acesso aos recursos do outro organizador. Assim, comprova isolamento, bloqueia autoaprovação e registra a trilha de auditoria. Ainda não haverá venda ou pagamento real.
 
@@ -219,6 +227,6 @@ A programação da foundation foi iniciada. Para concluir as fases e avançar co
 2. Fechamento de RBAC-T08 e complementação de T09 quando as rotas administrativas/financeiras forem introduzidas.
 3. Designação de responsáveis pelos temas jurídico/contábeis e pela operação para G2/G3/G4.
 4. Definição de provedor de nuvem, domínios, retenção, RPO/RTO e metas de serviço para G7.
-5. Avaliação de um PSP candidato somente quando as decisões financeiras de G2 estiverem disponíveis.
+5. Validar a conta Mercado Pago, taxas e o simulador/sandbox oficial quando as decisões financeiras de G2 estiverem disponíveis; registrar evidências sem usar produção.
 
-**Recomendação:** concluir a revisão da foundation e do fluxo administrativo antes do checkout. Não abrir vendas reais antes das portas financeiras, jurídicas e de segurança.
+**Recomendação:** revisar a foundation e o vertical slice comercial, corrigindo a dívida de especificação e segurança antes do aceite. Não abrir vendas reais antes das portas financeiras, jurídicas, fiscais, operacionais e de segurança.

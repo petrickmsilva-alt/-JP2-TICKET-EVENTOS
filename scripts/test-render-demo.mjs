@@ -131,6 +131,10 @@ async function main() {
       NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS INHERIT`);
     await rootClient.query(`CREATE ROLE jp2_runtime WITH LOGIN PASSWORD '${runtimePassword}'
       NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS`);
+    await rootClient.query(`CREATE ROLE jp2_commerce_definer
+      NOLOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB INHERIT NOBYPASSRLS`);
+    await rootClient.query('GRANT jp2_runtime TO jp2_commerce_definer');
+    await rootClient.query('GRANT jp2_commerce_definer TO render_admin');
     await rootClient.query('ALTER DATABASE postgres OWNER TO render_admin');
     await rootClient.query('GRANT CREATE ON SCHEMA public TO render_admin');
 
@@ -175,6 +179,7 @@ async function main() {
       DEMO_MASTER_PASSWORD: demoPassword,
       SEED_DEV_USERS: 'false',
       ENABLE_REAL_APPROVALS: 'false',
+      PAYMENT_RECONCILIATION_INTERVAL_MS: '0',
       PRISMA_OFFLINE_STRICT: '1',
       NPM_CONFIG_PRODUCTION: 'false',
       NEXT_TELEMETRY_DISABLED: '1',
@@ -419,7 +424,10 @@ async function main() {
     const restrictedAdmin = new Client({ connectionString: adminUrl });
     await restrictedAdmin.connect();
     try {
-      const visible = await restrictedAdmin.query('SELECT count(*)::int AS count FROM "events"');
+      // The admin inherits the definer/runtime policies. Public event reads are
+      // therefore expected; an internal-only table proves FORCE RLS still applies.
+      await restrictedAdmin.query("SELECT set_config('app.is_internal', 'false', false)");
+      const visible = await restrictedAdmin.query('SELECT count(*)::int AS count FROM "audit_logs"');
       if (visible.rows[0].count !== 0) throw new Error('FORCE RLS did not constrain the non-superuser table owner');
     } finally {
       await restrictedAdmin.end();

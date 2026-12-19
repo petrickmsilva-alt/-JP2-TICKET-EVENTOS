@@ -1,4 +1,4 @@
-# JP2 TICKET-EVENTOS — Índice da especificação de engenharia
+# JP2K Ticket — Índice da especificação de engenharia
 
 ## Status
 
@@ -8,7 +8,9 @@
 | Foundation Fase 0 + Fase 1 | Executável, sem aceite formal | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados fictícios; fases não declaradas concluídas. |
 | Demonstração Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
 | Demais fluxos e operação | Planejado/bloqueado por gates | Não iniciar desenvolvimento dependente sem a especificação e as decisões correspondentes. |
-| Aplicações e vendas | Foundation sem comércio | Existem apps API e web; não há integração com PSP nem funcionalidade de venda. |
+| Vertical slice comercial | Implementado com provedor descartável; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online. |
+| Direção JP2K e piloto Pix | Direção registrada; operação real bloqueada | Marca JP2K, CNPJ, recebimento inicial pela JP2K, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
+| Fases 2 e 3 | Parciais, não concluídas | Não há visitante, transferência, offline, reembolso, ledger, repasse ou homologação real. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
 
@@ -20,9 +22,10 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [DATABASE_SCHEMA.md](architecture/DATABASE_SCHEMA.md) | Esquema lógico PostgreSQL, isolamento por organizador, estados, estoque, pagamentos, ingressos, check-in e ledger. | DB-001 a DB-010 |
 | [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 71 ações, quatro perfis humanos, entidades não humanas, SoD e 17 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T17 |
 | [ROADMAP.md](ROADMAP.md) | Ordem de construção, dependências, responsabilidades e definição de pronto. | Planejamento e gates de execução |
-| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, segurança, schemas e RFC 7807. | 31 paths e 38 operações implementadas |
+| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation e do slice comercial, segurança, schemas e RFC 7807. | 42 paths e 50 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
-| [RENDER_DEMO.md](../RENDER_DEMO.md) | Demonstração privada free, papel runtime, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
+| [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
+| [RENDER_DEMO.md](../RENDER_DEMO.md) | Demonstração privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
 
 ## Mapa de rastreabilidade
@@ -41,13 +44,13 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 
 ## Próximos documentos planejados
 
-Os arquivos abaixo ainda **não foram criados**:
+Os arquivos abaixo ainda **não foram criados**. O vertical slice existe como implementação experimental e não declara retroativamente que seus pré-requisitos normativos foram aceitos:
 
 | Arquivo planejado | Finalidade | Quando produzir |
 |---|---|---|
-| `architecture/PAYMENT_FLOW.md` | Checkout, PSP, webhooks, estornos e conciliação. | Antes da Fase 2, com as decisões financeiras aplicáveis. |
-| `architecture/TICKETING_FLOW.md` | Emissão, credencial, entrega, transferência, cancelamento e validação. | Antes da Fase 3. |
-| `security/SECURITY_LGPD.md` | Segurança, privacidade, retenção e governança. | Antes dos fluxos que tratam credenciais e dados pessoais; prazos definidos pelos responsáveis. |
+| `architecture/PAYMENT_FLOW.md` | Consolidar normativamente checkout, Orders/Pix, webhooks, conciliação, estornos e estados; registrar a dívida de especificação do slice. | Antes do aceite da Fase 2 e de qualquer sandbox com dados reais. |
+| `architecture/TICKETING_FLOW.md` | Consolidar emissão, credencial, entrega, transferência, cancelamento e validação; registrar o escopo parcial atual. | Antes do aceite da Fase 3. |
+| `security/SECURITY_LGPD.md` | Segurança, privacidade, retenção e governança. | Antes de dados pessoais reais; prazos definidos pelos responsáveis. |
 
 ## Regra de manutenção
 

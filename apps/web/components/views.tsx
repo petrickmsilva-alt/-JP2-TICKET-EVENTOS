@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 export interface PublicEventView {
   id: string;
   title: string;
@@ -25,7 +27,8 @@ export function PublicEventCard({ event }: { event: PublicEventView }) {
         <div><dt>Local</dt><dd>{event.venue.name} — {event.venue.city}/{event.venue.state}</dd></div>
         <div><dt>Fuso</dt><dd>{event.timezone}</dd></div>
       </dl>
-      <p className="muted">Consulta pública somente. Checkout e venda não fazem parte desta fase.</p>
+      <p><Link href={`/eventos/${encodeURIComponent(event.slug)}`}>Ver ingressos e disponibilidade</Link></p>
+      <p className="muted">A disponibilidade é informativa; a reserva e o pagamento são validados novamente pelo servidor.</p>
     </article>
   );
 }

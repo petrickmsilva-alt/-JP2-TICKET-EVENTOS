@@ -74,9 +74,11 @@ Sessões, MFA, rate limit e dados fictícios estão no PostgreSQL, não no files
 
 Referência: [projetos e ambientes](https://render.com/docs/projects) e [adoção de recursos](https://render.com/docs/infrastructure-as-code#adding-an-existing-resource).
 
-## 6. Provisionamento administrativo do banco e de `jp2_runtime`
+## 6. Provisionamento administrativo do banco e dos roles
 
-O owner do Render **não é presumido** ter `CREATEROLE`, e o Render não oferece superuser. O bootstrap somente verifica o papel; nunca o cria ou altera. Se o owner não tiver privilégio suficiente, é necessário um administrador PostgreSQL com esse privilégio ou o suporte do Render. Não contornar isso usando a credencial administradora na API. Roles PostgreSQL valem para o cluster inteiro: não executar esse provisionamento em uma instância compartilhada.
+O owner do Render **não é presumido** ter `CREATEROLE`, e o Render não oferece superuser. O bootstrap somente verifica `jp2_runtime`, `jp2_commerce_definer` e suas memberships; nunca os cria ou altera. Se o owner não tiver privilégio suficiente, é necessário um administrador PostgreSQL com esse privilégio ou o suporte do Render. Não contornar isso usando a credencial administradora na API. Roles PostgreSQL valem para o cluster inteiro: não executar esse provisionamento em uma instância compartilhada.
+
+O definer é `NOLOGIN` e owner do schema/funções `SECURITY DEFINER` do comércio. A herança é somente `jp2_commerce_definer → jp2_runtime` (o definer usa as policies do runtime) e `jp2_admin → jp2_commerce_definer` (o administrador de migrations pode alterar o owner). `jp2_runtime` **não** herda o definer, não recebe `CREATE` no schema `jp2_commerce` e não recebe INSERT direto em `users/user_roles`.
 
 ### 6.1 Criar o banco dedicado antes dos serviços
 
@@ -94,7 +96,7 @@ Criar manualmente no projeto/ambiente escolhido:
 
 Temporariamente permitir somente o IP administrativo atual para usar a **External Connection URL**. Não usar a internal URL fora do Render. Na URL externa, manter o hostname completo e acrescentar `sslmode=verify-full` (`?` antes, ou `&` se já houver query); o certificado é gerenciado pelo Render. Se a validação de certificado/hostname falhar, parar e contatar o suporte — não cair para `require` nem usar IP no lugar do hostname. O modo `require` sem validação é somente para a URL interna autoassinada. Não clicar em **New default credential** para criar `jp2_runtime`: isso troca a credencial default/admin, não configura o papel least-privilege e pode alterar referências do Blueprint.
 
-### 6.2 Criar o papel uma única vez
+### 6.2 Criar os roles uma única vez
 
 Em um shell Bash descartável, os valores são lidos sem echo e existem apenas transitoriamente no processo administrativo. Não salvá-los em `.env`, histórico, chat ou arquivo SQL. O armazenamento durável das senhas da aplicação deve ser somente nos segredos do Render.
 
@@ -106,11 +108,12 @@ read -rsp 'New runtime password (16-128 chars): ' RUNTIME_DATABASE_PASSWORD; ech
 psql "$DATABASE_URL" <<'SQL'
 SELECT current_user, current_database(),
   (SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user) AS can_create_role,
-  EXISTS (SELECT FROM pg_roles WHERE rolname = 'jp2_runtime') AS runtime_exists;
+  EXISTS (SELECT FROM pg_roles WHERE rolname = 'jp2_runtime') AS runtime_exists,
+  EXISTS (SELECT FROM pg_roles WHERE rolname = 'jp2_commerce_definer') AS definer_exists;
 SQL
 ```
 
-Continuar somente se a consulta mostrar `can_create_role = t` e `runtime_exists = f`, além do banco/usuário dedicados esperados. Se mostrar `f` em `can_create_role`, parar e envolver um administrador/suporte; se `runtime_exists = t`, não recriar nem alterar o papel. Confirmadas essas condições na instância nova, executar:
+Continuar somente se a consulta mostrar `can_create_role = t`, `runtime_exists = f` e `definer_exists = f`, além do banco/usuário dedicados esperados. Se mostrar `f` em `can_create_role`, parar e envolver um administrador/suporte; se algum role já existir, não recriar nem alterar: validar atributos/memberships com um administrador antes de prosseguir. Confirmadas essas condições na instância nova, executar:
 
 ```bash
 psql "$DATABASE_URL" <<'SQL'
@@ -118,8 +121,14 @@ psql "$DATABASE_URL" <<'SQL'
 CREATE ROLE jp2_runtime WITH
   LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS
   PASSWORD :'runtime_password';
+CREATE ROLE jp2_commerce_definer WITH
+  NOLOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB INHERIT NOBYPASSRLS;
+GRANT jp2_runtime TO jp2_commerce_definer;
+GRANT jp2_commerce_definer TO CURRENT_USER;
 SQL
 ```
+
+Se a criação for feita por um administrador diferente do owner `jp2_admin` que executará as migrations, esse administrador deve conceder explicitamente `GRANT jp2_commerce_definer TO jp2_admin`; não conceder o definer a `jp2_runtime`. O preflight comprova as três memberships e os atributos antes do deploy.
 
 Em uma rotação posterior, um administrador autorizado deve usar procedimento revisado de `ALTER ROLE ... PASSWORD` e atualizar o segredo do Render; o bootstrap deliberadamente não executa `ALTER ROLE`.
 
@@ -137,6 +146,7 @@ Não aplicar o Blueprint a menos que o JSON contenha `"ready": true` e comprove:
 
 - `schemaCreate`, `databaseConnect` e `databaseCreate` do administrador;
 - `runtimeRoleExists` e `runtimeRoleSafe`;
+- `commerceDefinerExists` e `commerceDefinerSafe` (NOLOGIN, heranças na direção correta e admin capaz de alterar o definer);
 - `runtimeAuthentication: true`;
 - `tlsActive` e `runtimeTlsActive: true`;
 - `administratorCertificateAuthorized`, `runtimeCertificateAuthorized` e `certificateVerified: true` no acesso externo com `verify-full`.
@@ -155,7 +165,7 @@ Se faltarem privilégios, autenticação ou TLS, parar e corrigir administrativa
    - `AUTH_ENCRYPTION_KEY`: manter `generateValue: true`, que gera o valor Base64 de 32 bytes exigido.
 4. Confirmar `DATABASE_SSL=require`, `DEMO_MODE=true`, `DEMO_SEED=true`, `SEED_DEV_USERS=false` e `ENABLE_REAL_APPROVALS=false`.
 5. Confirmar que `APP_ORIGINS` e `WEB_ORIGIN` são exatamente a URL HTTPS atribuída à Web, sem barra final. O valor inicial presumido é `https://jp2-demo-web.onrender.com`; se houver sufixo/domínio diferente, corrigir esses valores antes do login. `API_PROXY_URL` vem de `RENDER_EXTERNAL_URL` da API.
-6. Fazer deploy manual da API e inspecionar os logs na ordem: preflight interno `ready:true`, papel verificado, validação dedicada, quatro migrations, marcador inicializado/verificado **antes do seed**, base seed, demo seed e start de produção. Depois fazer deploy manual da Web.
+6. Fazer deploy manual da API e inspecionar os logs na ordem: preflight interno `ready:true`, roles verificados, validação dedicada, cinco migrations, marcador inicializado/verificado **antes do seed**, base seed, demo seed e start de produção. Depois fazer deploy manual da Web.
 7. Confirmar no build remoto que o install congelado preservou as devDependencies e que API/Web compilaram. Os testes limpos locais e seus resultados datados estão no relatório de estado; repeti-los após qualquer mudança não substitui os logs do Render, que são os únicos a comprovar a rede e o compute reais do build.
 
 O start executa `preflight -> bootstrap com advisory lock e validação dedicada -> start-api`. O wrapper da API remove `DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `DEMO_MASTER_PASSWORD`, `DEMO_TOTP_SECRET`, `DEMO_SEED` e `SEED_DEV_USERS` do processo filho. A API usa somente `RUNTIME_DATABASE_URL` derivada para `jp2_runtime`; `AUTH_ENCRYPTION_KEY` permanece necessária somente para criptografar/descriptografar MFA e campos sensíveis.
@@ -209,6 +219,7 @@ Exige procedimento administrativo PostgreSQL autorizado para alterar o papel e a
 | Sintoma | Ação |
 |---|---|
 | `runtimeRoleExists: false` | Executar o provisionamento administrativo do passo 6; se o owner não tiver privilégio, envolver administrador/suporte Render. |
+| `commerceDefinerExists: false` ou `commerceDefinerSafe: false` | Parar: criar/corrigir somente por procedimento administrativo o definer NOLOGIN e as memberships do passo 6; nunca conceder o definer ao runtime. |
 | `runtimeAuthentication: false` | Conferir senha do papel/segredo e modo TLS; rotacionar com procedimento autorizado. |
 | TLS inativo ou fallback plaintext | Na API interna, manter `DATABASE_SSL=require` e URL direta; no acesso externo administrativo, exigir `verify-full`. O start de produção recusa `disable`. |
 | `certificateVerified: false` no preflight externo | Parar: certificado/hostname não foi autenticado. Corrigir CA, hostname e `verify-full`; não usar `require` para contornar. |
@@ -225,7 +236,7 @@ Exige procedimento administrativo PostgreSQL autorizado para alterar o papel e a
 
 ### Recuperação e descarte
 
-Como o banco free não tem backups, a recuperação significa recriar a instância dedicada, o papel, os segredos e o MFA, e deixar o bootstrap aplicar migrations/seeds. Se uma interrupção ocorreu entre migrations e a gravação do marcador, ou aparecer schema parcial/sem marcador, não “consertar” com seed ou marcador manual: recriar a instância dedicada. Para encerrar, primeiro desvincular/remover o Blueprint para evitar recriação na sincronização; depois excluir somente os recursos dedicados confirmados. Remover uma definição do YAML não excluir o recurso remoto.
+Como o banco free não tem backups, a recuperação significa recriar a instância dedicada, os roles/memberships, os segredos e o MFA, e deixar o bootstrap aplicar migrations/seeds. Se uma interrupção ocorreu entre migrations e a gravação do marcador, ou aparecer schema parcial/sem marcador, não “consertar” com seed ou marcador manual: recriar a instância dedicada. Para encerrar, primeiro desvincular/remover o Blueprint para evitar recriação na sincronização; depois excluir somente os recursos dedicados confirmados. Remover uma definição do YAML não excluir o recurso remoto.
 
 ## 11. Verificação local reproduzível
 

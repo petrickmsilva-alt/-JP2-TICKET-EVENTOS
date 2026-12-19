@@ -50,6 +50,13 @@ assert(bootstrapPositions.every((position, index) => position >= 0
 
 const api = env(services['jp2-demo-api']);
 const web = env(services['jp2-demo-web']);
+// The private read-only demo must never carry configuration that can enable
+// checkout, live payments or commercial mutations. These keys are forbidden by
+// design; the commerce vertical slice stays mock-only in the demo.
+const forbiddenDemoKeys = /^(ENABLE_REAL_SALES|REAL_WORKFLOW_APPROVED|MERCADO_PAGO_[A-Z_]*|JP2K_PLATFORM_ORGANIZER_ID|TICKET_CREDENTIAL_ENCRYPTION_KEY|ORDER_RESERVATION_MINUTES)$/u;
+for (const [key, item] of Object.entries({...api, ...web})) {
+  assert(!forbiddenDemoKeys.test(key), `${key} must never be set in the read-only demo blueprint`);
+}
 for (const key of ['RUNTIME_DATABASE_PASSWORD', 'DEMO_MASTER_PASSWORD']) {
   assert(api[key]?.sync === false && !('value' in api[key]) && !api[key].generateValue, `${key} must be a prompt-only secret`);
 }
@@ -58,6 +65,7 @@ assert(api.DATABASE_URL?.fromDatabase?.property === 'connectionString', 'DATABAS
 assert(!api.RUNTIME_DATABASE_URL, 'RUNTIME_DATABASE_URL must be derived by the wrapper, not tied to the admin credential');
 assert(api.DEMO_MODE?.value === 'true' && api.DEMO_SEED?.value === 'true', 'explicit demo mode and seed are required');
 assert(api.SEED_DEV_USERS?.value === 'false' && api.ENABLE_REAL_APPROVALS?.value === 'false', 'development users and real approvals must remain disabled');
+assert(api.PAYMENT_RECONCILIATION_INTERVAL_MS?.value === '0', 'read-only demo must disable the payment reconciliation worker');
 assert(api.DATABASE_SSL?.value === 'require', 'free demo must require encrypted Postgres without claiming certificate verification');
 assert(api.APP_ORIGINS?.value === 'https://jp2-demo-web.onrender.com' && api.WEB_ORIGIN?.value === api.APP_ORIGINS.value,
   'API origins must exactly match the assigned Web origin and be reviewed after sync');

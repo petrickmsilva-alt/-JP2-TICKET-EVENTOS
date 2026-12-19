@@ -44,6 +44,17 @@ async function preflight() {
     const runtimeSafe = Boolean(runtimeRole && !runtimeRole.rolsuper && !runtimeRole.rolcreaterole
       && !runtimeRole.rolcreatedb && !runtimeRole.rolbypassrls && runtimeRole.rolcanlogin
       && !runtimeRole.rolinherit && !runtimeRole.schema_create && !runtimeRole.database_create);
+    const definerResult = await client.query(
+      `SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin, rolinherit,
+        pg_has_role('jp2_commerce_definer', 'jp2_runtime', 'MEMBER') AS inherits_runtime,
+        pg_has_role(current_user, 'jp2_commerce_definer', 'MEMBER') AS admin_can_alter,
+        pg_has_role('jp2_runtime', 'jp2_commerce_definer', 'MEMBER') AS runtime_can_alter
+       FROM pg_roles WHERE rolname = 'jp2_commerce_definer'`,
+    );
+    const definer = definerResult.rows[0] ?? null;
+    const definerSafe = Boolean(definer && !definer.rolsuper && !definer.rolcreaterole
+      && !definer.rolcreatedb && !definer.rolbypassrls && !definer.rolcanlogin && definer.rolinherit
+      && definer.inherits_runtime && definer.admin_can_alter && !definer.runtime_can_alter);
 
     let runtimeAuthentication = false;
     let runtimeTlsActive = false;
@@ -76,7 +87,7 @@ async function preflight() {
       && (sslMode !== 'verify-full' || runtimeCertificateAuthorized);
     const report = {
       ready: Boolean(current?.schema_create && current?.database_connect && current?.database_create
-        && runtimeSafe && runtimeAuthentication && tlsReady && runtimeTlsReady),
+        && runtimeSafe && definerSafe && runtimeAuthentication && tlsReady && runtimeTlsReady),
       administrator: current?.name,
       database: await client.query('SELECT current_database() AS name').then((result) => result.rows[0]?.name),
       checks: {
@@ -86,6 +97,8 @@ async function preflight() {
         administratorCanCreateRoles: Boolean(current?.rolsuper || current?.rolcreaterole),
         runtimeRoleExists: Boolean(runtimeRole),
         runtimeRoleSafe: runtimeSafe,
+        commerceDefinerExists: Boolean(definer),
+        commerceDefinerSafe: definerSafe,
         runtimeAuthentication,
         tlsActive,
         runtimeTlsActive,

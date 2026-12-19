@@ -2,6 +2,7 @@ export * from './auth';
 export * from './organizers';
 export * from './events';
 export * from './documents';
+export * from './commerce';
 
 export interface ApiProblem {
   type: string;

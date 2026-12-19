@@ -11,7 +11,7 @@ Este documento registra apenas resultados observados no workspace. Não represen
 | Fatia | Evidência no repositório |
 |---|---|
 | Monorepo e contratos | pnpm/Turborepo, TypeScript strict, packages `contracts`, `permissions` e `database`; apps `api` e `web`. |
-| PostgreSQL/Prisma | Quatro migrations versionadas, adapter Prisma/pg, patch OID 19, RLS habilitado/forçado, FKs compostas, triggers de transição e append-only. |
+| PostgreSQL/Prisma | Cinco migrations versionadas, adapter Prisma/pg, patch OID 19, RLS habilitado/forçado, FKs compostas, triggers de transição e append-only. |
 | RBAC | 71 ações derivadas da matriz, 11 papéis técnicos, negação por padrão, escopo efetivo por organizador e MFA por ação/perfil. |
 | Identidade | Argon2id, sessão opaca com hash, rotação/revogação, cookies HttpOnly, CSRF double-submit, TOTP com replay de step bloqueado e rate limit persistido. |
 | Organizadores/contratos | Cadastro, submissão, validação, aprovação independente, versões otimistas, contratos explicitamente fictícios e auditoria. |
@@ -34,12 +34,12 @@ A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, Corepack 0.34.6, 
 | `corepack pnpm lint` | Exit 0; **8 tasks** Turborepo. |
 | `corepack pnpm typecheck` | Exit 0; **8 tasks**, cinco projetos. |
 | `corepack pnpm build` | Exit 0; **5 tasks**, incluindo API e build Next de produção. |
-| `corepack pnpm test` | Exit 0; **55 testes unitários**: API 29, web 7, database 13, permissions 4, contracts 2. |
-| `corepack pnpm test:integration` | Exit 0; **5 testes de integração PostgreSQL** e **8 E2E em 3 arquivos**: auth 6, workflow 1, documents 1. |
-| `corepack pnpm docs:validate` | Exit 0; **31 paths, 38 operações, 199 refs locais e 56 links Markdown**. |
+| `corepack pnpm test` | Exit 0; **81 testes unitários**: API 55, web 7, database 13, permissions 4, contracts 2. |
+| `corepack pnpm test:integration` | Exit 0; **8 testes de integração PostgreSQL** e **9 E2E em 4 arquivos**: auth 6, workflow 1, documents 1, commerce 1. |
+| `corepack pnpm docs:validate` | Exit 0; **42 paths, 50 operações, 259 refs locais e 60 links Markdown**. |
 | `corepack pnpm render:validate` | Exit 0; invariantes do Blueprint e ordem lock → papel/dedicação → migrations → marcador → seeds. |
 | `node --check` nos scripts Render/harness e `git diff --check` | Exit 0. |
-| `corepack pnpm test:render` | Exit 0; PostgreSQL embarcado, TLS 1.3, quatro migrations, marcador antes dos seeds, builds/API/Web de produção, login+MFA, RLS, locks, rotações, reseed e recusas negativas. |
+| `corepack pnpm test:render` | Exit 0; PostgreSQL embarcado, TLS 1.3, cinco migrations, marcador antes dos seeds, builds/API/Web de produção, login+MFA, RLS, locks, rotações, reseed e recusas negativas. |
 
 Os logs de E2E contêm erros 4xx esperados e assertados (401, 403, 404, 409, 413 e 422); o exit code da suíte é zero. No harness, `require` criptografa sem autenticar o certificado autoassinado (`certificateVerified:false`, esperado no endpoint interno); plaintext e `verify-full` com esse certificado são recusados. O owner de teste não tem `CREATEROLE`, e os papéis são pré-criados pelo harness: isso não comprova provisionamento limpo nem privilégios do owner Render.
 
@@ -82,7 +82,7 @@ A primeira execução da CI do PR parou no install, mas os logs remotos não pud
 - Storage local é adequado somente ao demonstrável. Object Storage privado, retenção, backup consistente de bytes e metadados, antivírus e operação são decisões de infraestrutura/G7.
 - As verificações documentais falhas são transacionais com a operação; a trilha completa de todas as negações 422 e a retenção de auditoria precisam de revisão antes do aceite.
 - Redis/BullMQ e MinIO existem no Compose como infraestrutura planejada, mas **não estão integrados** a esta foundation. Rate limit e idempotência usam PostgreSQL; documentos usam filesystem local.
-- Não há checkout, PSP, pagamento, venda, split, repasse, reembolso, emissão de ingresso, visitante, check-in offline ou módulos especializados.
+- O vertical slice comercial (cadastro, catálogo, reserva, Orders/Pix, webhook, reconciliação, pedidos, ingressos e check-in) está implementado com provedor descartável; nenhum Mercado Pago real foi chamado e nenhuma venda real existe. Ver [PAYMENT_PROVIDERS.md](../operations/PAYMENT_PROVIDERS.md). Sem homologação real, split, repasse, reembolso, checkout para visitante, check-in offline ou módulos especializados.
 - Aprovações e contratos reais permanecem bloqueados. Seeds e demos usam somente registros fictícios; G2–G8 continuam como gates posteriores.
 - Não há registro de revisão humana, aceite da operação, deploy de produção, teste de restauração ou definição de metas de RPO/RTO.
 - A preparação Render é somente local: provisionamento do banco/papel, validação externa `verify-full`, privilégios reais do owner, sync do Blueprint, build remoto e smoke público permanecem pendentes. O plano free não oferece backups nem garantia de permanência dos dados.
