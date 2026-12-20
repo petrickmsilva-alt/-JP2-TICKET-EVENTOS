@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Status | Baseline técnica do Marco 1 da Fase 0 |
-| Produto | JP2K Ticket |
+| Produto | Masterplay |
 | Escopo | Arquitetura lógica, limites de módulos e regras transversais |
 | Natureza | Especificação; este marco não implementa funcionalidades de venda |
 | Documentos relacionados | [Modelo de dados](DATABASE_SCHEMA.md) · [Matriz RBAC](../security/RBAC_MATRIX.md) · [Roadmap](../ROADMAP.md) · [Índice da especificação](../README.md) |

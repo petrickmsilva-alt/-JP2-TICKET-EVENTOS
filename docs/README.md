@@ -1,15 +1,15 @@
-# JP2K Ticket — Índice da especificação de engenharia
+# Masterplay — Índice da especificação de engenharia
 
 ## Status
 
 | Entrega | Estado | Resultado |
 |---|---|---|
 | Marco 1 — Arquitetura, dados e RBAC | Baseline documentada | Arquitetura, modelo lógico e matriz de permissões relacionados entre si. |
-| Foundation Fase 0 + Fase 1 | Executável, sem aceite formal | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados fictícios; fases não declaradas concluídas. |
-| Demonstração Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
+| Foundation Fase 0 + Fase 1 | Executável, sem aceite formal | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados sínteticos da homologação; fases não declaradas concluídas. |
+| Homologação Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
 | Demais fluxos e operação | Planejado/bloqueado por gates | Não iniciar desenvolvimento dependente sem a especificação e as decisões correspondentes. |
 | Vertical slice comercial | Implementado com provedor descartável; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online. |
-| Direção JP2K e piloto Pix | Direção registrada; operação real bloqueada | Marca JP2K, CNPJ, recebimento inicial pela JP2K, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
+| Direção Masterplay e piloto Pix | Direção registrada; operação real bloqueada | Marca Masterplay, CNPJ, recebimento inicial pela BroBond em Banco Inter via Mercado Pago, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
 | Fases 2 e 3 | Parciais, não concluídas | Não há visitante, transferência, offline, reembolso, ledger, repasse ou homologação real. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
@@ -25,7 +25,7 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation e do slice comercial, segurança, schemas e RFC 7807. | 42 paths e 50 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
 | [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
-| [RENDER_DEMO.md](../RENDER_DEMO.md) | Demonstração privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
+| [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
 
 ## Mapa de rastreabilidade

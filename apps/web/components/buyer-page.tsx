@@ -34,7 +34,7 @@ export function BuyerPage({ title, children }: {
 
   return <main className="container">
     <nav className="actions" aria-label="Navegação"><Link href="/">Início</Link><Link href="/pedidos">Meus pedidos</Link><Link href="/ingressos">Meus ingressos</Link></nav>
-    <header className="hero"><p className="eyebrow">JP2K · ÁREA DO COMPRADOR</p><h1>{title}</h1></header>
+    <header className="hero"><p className="eyebrow">MASTERPLAY · ÁREA DO COMPRADOR</p><h1>{title}</h1></header>
     {error && <p className="alert" role="alert">{error}</p>}
     {checking ? <p className="card">Verificando sessão…</p> : session ? <>
       <section className="card"><div className="section-heading"><div><h2>{session.user.fullName}</h2><p>{session.user.email}</p></div><div className="actions">

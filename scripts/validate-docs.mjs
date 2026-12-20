@@ -105,7 +105,7 @@ async function markdownFiles(directory) {
 let linkCount = 0;
 for (const file of [
   path.join(root, 'README.md'),
-  path.join(root, 'RENDER_DEMO.md'),
+  path.join(root, 'RENDER_HOMOLOGACAO.md'),
   ...await markdownFiles(path.join(root, 'docs')),
 ]) {
   const markdown = await readFile(file, 'utf8');

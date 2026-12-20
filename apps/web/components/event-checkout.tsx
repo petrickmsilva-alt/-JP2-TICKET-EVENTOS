@@ -76,9 +76,9 @@ export function EventCheckout({ slug }: { slug: string }) {
 
   return <main className="container">
     <nav className="actions" aria-label="Navegação"><Link href="/">Início</Link><Link href="/pedidos">Meus pedidos</Link><Link href="/ingressos">Meus ingressos</Link></nav>
-    <header className="hero"><p className="eyebrow">JP2K · INGRESSOS</p><h1>{catalog?.title ?? 'Carregando evento…'}</h1>
+    <header className="hero"><p className="eyebrow">MASTERPLAY · INGRESSOS</p><h1>{catalog?.title ?? 'Carregando evento…'}</h1>
       {catalog && <p>{catalog.description ?? ''}<br />{new Date(catalog.startsAt).toLocaleString('pt-BR')} · {catalog.venue.name}, {catalog.venue.city}/{catalog.venue.state}</p>}
-      {catalog?.isFictitious && <p className="notice"><strong>Evento fictício:</strong> ambiente de teste, sem cobrança real.</p>}
+      {catalog?.isFictitious && <p className="notice"><strong>Evento homologação:</strong> ambiente de teste, sem cobrança real.</p>}
     </header>
     {error && <p className="alert" role="alert">{error}</p>}
     {!catalog ? <p className="card">Carregando disponibilidade…</p> : <>
@@ -99,7 +99,7 @@ export function EventCheckout({ slug }: { slug: string }) {
       {selected.length > 0 && <form className="card summary" onSubmit={submit}><h2>Resumo</h2>
         {selected.map((item) => <p key={item.ticketBatchId}>{item.quantity} × {item.title} / {item.batch} <strong>{money(item.priceCents * item.quantity)}</strong></p>)}
         <p className="total">Total: {money(totalCents)}</p>
-        {session ? <><p>Comprador: {session.user.email}</p><button disabled={busy || !catalog.onSale} type="submit">{catalog.isFictitious ? 'Reservar evento fictício' : 'Reservar e gerar Pix em TEST'}</button></> : <p className="notice">Entre ou crie sua conta abaixo para continuar. A reserva só é criada após a autenticação.</p>}
+        {session ? <><p>Comprador: {session.user.email}</p><button disabled={busy || !catalog.onSale} type="submit">{catalog.isFictitious ? 'Reservar evento homologação' : 'Reservar e gerar Pix em TEST'}</button></> : <p className="notice">Entre ou crie sua conta abaixo para continuar. A reserva só é criada após a autenticação.</p>}
       </form>}
     </>}
     {!checkingSession && (session ? <section className="card"><div className="section-heading"><div><h2>Sessão do comprador</h2><p>{session.user.email}</p></div><button className="secondary" disabled={busy} onClick={logout}>Sair</button></div></section>

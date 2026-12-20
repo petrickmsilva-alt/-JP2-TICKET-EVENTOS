@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Status | Baseline normativa do Marco 1 da Fase 0 |
-| Produto | JP2 TICKET-EVENTOS |
+| Produto | JP2 BUSINESS Holdings · PLATAFORMA MASTERPLAY |
 | Escopo | Quatro perfis humanos, entidades não humanas e segregação de funções |
 | Documentos relacionados | [Arquitetura](../architecture/ARCHITECTURE.md) · [Modelo de dados](../architecture/DATABASE_SCHEMA.md) · [Roadmap](../ROADMAP.md) · [Índice](../README.md) |
 

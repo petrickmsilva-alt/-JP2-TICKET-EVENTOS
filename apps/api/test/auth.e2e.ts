@@ -21,7 +21,7 @@ describe('identity HTTP controls', () => {
     const response = await client.request('GET', '/health');
     expect(response.status).toBe(200);
     expect(response.body.database).toBe('up');
-    expect(response.body.mode).toBe('fictitious-only');
+    expect(response.body.mode).toBe('homologacao-only');
     expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
   });
 

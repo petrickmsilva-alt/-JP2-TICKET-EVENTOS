@@ -731,12 +731,12 @@ model RateLimitBucket {
   @@map("auth_rate_limit_buckets")
 }
 
-model DemoRuntimeState {
+model HomologacaoRuntimeState {
   id             Int      @id @default(1)
   keyFingerprint String   @map("key_fingerprint") @db.Char(64)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  @@map("demo_runtime_state")
+  @@map("homologacao_runtime_state")
 }
 
 model AuditLog {

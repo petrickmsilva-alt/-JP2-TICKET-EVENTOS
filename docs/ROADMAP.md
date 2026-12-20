@@ -1,18 +1,18 @@
-# JP2K Ticket — Roadmap de construção
+# Masterplay — Roadmap de construção
 
 | Campo | Valor |
 |---|---|
-| Produto | JP2K Ticket |
+| Produto | Masterplay |
 | Status | Foundation e vertical slice comercial executável com mock; aceites das fases e comércio real pendentes |
 | Ponto de partida | Arquitetura, modelo de dados, RBAC, API, web, migrations e testes; slice Pix/ingresso/check-in implementado sem chamada real ao PSP |
-| Direcionamento do piloto | Plataforma própria; Mercado Pago + Pix comum + primeiro evento próprio da JP2K; recebimento inicial pela JP2K; [decisões e portas](operations/PAYMENT_PROVIDERS.md) |
+| Direcionamento do piloto | Plataforma própria; Mercado Pago + Pix comum + primeiro evento próprio da Masterplay; recebimento inicial pela BroBond em Banco Inter via Mercado Pago; [decisões e portas](operations/PAYMENT_PROVIDERS.md) |
 | Documentos relacionados | [Arquitetura](architecture/ARCHITECTURE.md) · [Dados](architecture/DATABASE_SCHEMA.md) · [RBAC](security/RBAC_MATRIX.md) · [Estado da foundation](implementation/PHASE_0_1_STATUS.md) · [Índice](README.md) |
 
 ## 1. Objetivo e estado atual
 
-Construir a ticketera independente **JP2K Ticket**, de operação centralizada, com núcleo comum para todos os tipos de evento. A Tixer serve apenas como referência de funcionalidades. O organizador não publica sozinho: a equipe interna cadastra, valida, configura, aprova e acompanha a operação.
+Construir a operação centralizada da **Masterplay**, de operação centralizada, com núcleo comum para todos os tipos de evento. A Tixer serve apenas como referência de funcionalidades. O organizador não publica sozinho: a equipe interna cadastra, valida, configura, aprova e acompanha a operação.
 
-O solicitante confirmou CNPJ/conta empresarial, recebimento inicial pela JP2K e escopo de **somente Pix** para o primeiro piloto. A direção posterior escolheu **Mercado Pago, Pix comum e primeiro evento próprio da JP2K**. Repasse a organizadores terceiros não faz parte deste slice e continua condicionado a contrato e aceite. As condições e fontes estão em [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md).
+O solicitante confirmou CNPJ/conta empresarial, recebimento inicial pela JP2K e escopo de **somente Pix** para o primeiro piloto. A direção posterior escolheu **Mercado Pago, Pix comum e primeiro evento próprio da Masterplay**. Repasse a organizadores terceiros não faz parte deste slice e continua condicionado a contrato e aceite. As condições e fontes estão em [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md).
 
 Já estão definidos os limites arquiteturais, as principais entidades, as regras de integridade e as permissões. Além da foundation, existe um vertical slice com checkout autenticado, reserva, adapter Orders/Pix, webhook, reconciliação, pedidos, ingressos e check-in online, testado contra um provedor descartável. **Não houve chamada ao sandbox/produção do Mercado Pago nem venda real**; as Fases 2 e 3 estão apenas parciais. O estado e as pendências estão no [relatório de estado](implementation/PHASE_0_1_STATUS.md).
 
@@ -40,10 +40,10 @@ Nem toda pendência bloqueia o início da programação. A tabela separa o traba
 
 | Porta | Decisão ou insumo | O que bloqueia | O que pode avançar em paralelo |
 |---|---|---|---|
-| G0 | Nome do produto | Resolvido para a marca: **JP2K Ticket**. Nome do repositório e pacotes técnicos preservados por compatibilidade. | Toda a fundação e a identidade visual. |
+| G0 | Nome do produto | Resolvido para a marca: **Masterplay**. Nome do repositório e pacotes técnicos preservados por compatibilidade. | Toda a fundação e a identidade visual. |
 | G1 | Stack e ambiente local | Nenhum código antes da confirmação da stack e do ambiente local. | Escolha de PSP, jurídico e operação. |
-| G2 | Vendedor formal, conta/taxas Mercado Pago e contrato de repasse | Checkout real, repasses e textos financeiros de produção. Mercado Pago/evento próprio e recebimento inicial pela JP2K estão definidos; habilitações e demais pontos pendentes. | Fundação, admin, reservas e validação no simulador/sandbox oficial com credenciais de teste autorizadas. |
-| G3 | Matriz documental por categoria/local/porte | Aprovação real de eventos em produção. | Cadastros e fluxo de revisão com dados fictícios. |
+| G2 | Vendedor formal, conta/taxas Mercado Pago e contrato de repasse | Checkout real, repasses e textos financeiros de produção. Mercado Pago/evento próprio e recebimento inicial pela BroBond em Banco Inter via Mercado Pago estão definidos; habilitações e demais pontos pendentes. | Fundação, admin, reservas e validação no simulador/sandbox oficial com credenciais de teste autorizadas. |
+| G3 | Matriz documental por categoria/local/porte | Aprovação real de eventos em produção. | Cadastros e fluxo de revisão com dados homologaçãos. |
 | G4 | Políticas de cancelamento, adiamento e reembolso | Reembolsos reais e textos contratuais definitivos. | Modelo transacional e testes em sandbox. |
 | G5 | Checkout para visitante | Compra sem conta. | Checkout autenticado, que é o padrão seguro atual. |
 | G6 | Procedimento de contingência offline | Modo offline do check-in. | Check-in online e desenho dos testes de contingência. |
@@ -58,7 +58,7 @@ Nem toda pendência bloqueia o início da programação. A tabela separa o traba
 - **Linguagem:** TypeScript strict no backend e na aplicação web.
 - **Dados:** PostgreSQL + Prisma, com migrations incrementais por fatia vertical e RLS.
 - **Apoio assíncrono:** Redis + BullMQ planejados; PostgreSQL continua sendo a autoridade e é usado atualmente por rate limit/idempotência.
-- **Arquivos:** filesystem local privado no demonstrável; Object Storage compatível com S3 permanece planejado.
+- **Arquivos:** filesystem local privado no homologação; Object Storage compatível com S3 permanece planejado.
 - **Ambiente local:** Docker Compose e harness com PostgreSQL embarcado descartável.
 - **CI:** GitHub Actions com lint, tipagem, build, testes, validação de migrations, permissões e documentação.
 - **Segredos:** gerenciador externo e variáveis secretas do CI/CD; nenhum segredo de produção versionado.
@@ -91,7 +91,7 @@ Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuai
 **Entregáveis**
 
 1. Login, sessões, revogação, Argon2id e MFA para perfis privilegiados.
-2. Cadastro e validação de organizadores, contratos e documentos privados, usando dados fictícios até G2/G3.
+2. Cadastro e validação de organizadores, contratos e documentos privados, usando dados homologaçãos até G2/G3.
 3. Categorias, locais, requisitos documentais e verificações de documentos.
 4. Eventos, setores, tipos, lotes, preços e capacidades.
 5. Fluxo de revisão, aprovação e publicação com segregação de funções.
@@ -100,7 +100,7 @@ Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuai
 **Critérios de saída**
 
 - Criador/último editor não aprova a própria versão.
-- A publicação é bloqueada sem versão aprovada, contrato ativo e documentos exigidos; os testes usam contrato fictício, sem efeito jurídico.
+- A publicação é bloqueada sem versão aprovada, contrato ativo e documentos exigidos; os testes usam contrato homologação, sem efeito jurídico.
 - Mudança sensível invalida a aprovação e preserva o histórico.
 - Os testes RBAC-T01, T05, T06, T08, T09, T15, T16 e T17 estão automatizados nos escopos disponíveis nesta fase; os demais entram com seus respectivos módulos.
 - Nenhum pagamento real é necessário nesta fase.
@@ -203,7 +203,7 @@ Ordem de pull requests, sem promessa de prazo:
 | PR-05 | Entregar eventos, catálogo e fluxo de aprovação no admin. | PR-04 |
 | PR-06 (branch atual, em revisão) | Entregar vertical slice Mercado Pago/Pix/ingresso/check-in com mock, sem vender de verdade. | PR-05 + direção Mercado Pago/evento próprio; aceite real continua em G2–G7 |
 
-**Primeiro demonstrável:** a operação cadastra dois organizadores, cria um evento em rascunho para um deles e tenta aprová-lo com o mesmo usuário. O sistema também bloqueia o acesso aos recursos do outro organizador. Assim, comprova isolamento, bloqueia autoaprovação e registra a trilha de auditoria. Ainda não haverá venda ou pagamento real.
+**Primeiro homologação:** a operação cadastra dois organizadores, cria um evento em rascunho para um deles e tenta aprová-lo com o mesmo usuário. O sistema também bloqueia o acesso aos recursos do outro organizador. Assim, comprova isolamento, bloqueia autoaprovação e registra a trilha de auditoria. Ainda não haverá venda ou pagamento real.
 
 ## 7. Definição de pronto para todas as fases
 
@@ -217,7 +217,7 @@ Uma fase só é considerada concluída quando:
 - [ ] Logs sem senhas, tokens, cartões ou QR Codes.
 - [ ] Contrato OpenAPI e documentos técnicos atualizados na mesma mudança.
 - [ ] Nenhuma pendência jurídica/operacional foi “resolvida” por suposição do programador.
-- [ ] Demonstração e aceite registrados pela operação responsável.
+- [ ] Homologaçãonstração e aceite registrados pela operação responsável.
 
 ## 8. Próximas decisões da direção
 

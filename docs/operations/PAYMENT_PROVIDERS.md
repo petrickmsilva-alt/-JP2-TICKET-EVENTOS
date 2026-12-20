@@ -1,13 +1,13 @@
-# JP2K Ticket — Mercado Pago no piloto Pix
+# Masterplay — Mercado Pago no piloto Pix
 
 ## 1. Direção registrada
 
-- A Tixer é somente referência; a operação será a plataforma própria **JP2K Ticket**.
+- A Tixer é somente referência; a operação será a plataforma própria **Masterplay**.
 - O solicitante informou possuir CNPJ e conta bancária empresarial. Nenhum dado fiscal real foi versionado neste repositório.
-- O primeiro piloto escolhido é **Mercado Pago + Pix comum (QR Code + Copia e Cola) + primeiro evento próprio da JP2K**.
-- No modelo inicial, o comprador paga à JP2K. Venda de terceiros, split e repasse ficam fora deste vertical slice e exigem contrato, revisão jurídica/contábil e aceite específico do provedor.
+- O primeiro piloto escolhido é **Mercado Pago + Pix comum (QR Code + Copia e Cola) + primeiro evento próprio da Masterplay**.
+- No modelo inicial, o comprador paga à BroBond (Banco Inter via Mercado Pago). Venda de terceiros, split e repasse ficam fora deste vertical slice e exigem contrato, revisão jurídica/contábil e aceite específico do provedor.
 - Cartão, parcelamento, Open Finance, checkout para visitante e contingência offline não fazem parte deste slice.
-- Sandbox serve para homologação técnica. Nenhuma simulação ou seed fictício pode ser apresentado como venda real.
+- Sandbox serve para homologação técnica. Nenhuma simulação ou seed homologação pode ser apresentado como venda real.
 
 ## 2. Estado atual e limite das evidências
 

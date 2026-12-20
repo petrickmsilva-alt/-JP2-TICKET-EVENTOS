@@ -1,12 +1,12 @@
-# Demonstração privada no Render — plano free
+# Homologação privada no Render — plano free
 
 ## 1. Estado e aceite
 
-Este guia prepara uma demonstração **somente com dados fictícios**, sem modernizar a interface e sem habilitar operação real. O harness `corepack pnpm test:render` cobre builds, migrations, seeds repetidos, API/Web de produção, TLS obrigatório, login+MFA, RLS, locks, rotação de sessão/senha, marcador dedicado e recusa de colisões/resíduos. Install limpo e as demais suites são registrados separadamente no [relatório de estado](docs/implementation/PHASE_0_1_STATUS.md).
+Este guia prepara uma homologação **somente dados sintéticos da homologação**, sem modernizar a interface e sem habilitar operação real. O harness `corepack pnpm test:render` cobre builds, migrations, seeds repetidos, API/Web de produção, TLS obrigatório, login+MFA, RLS, locks, rotação de sessão/senha, marcador dedicado e recusa de colisões/resíduos. Install limpo e as demais suites são registrados separadamente no [relatório de estado](docs/implementation/PHASE_0_1_STATUS.md).
 
 **Nenhum recurso remoto foi criado, alterado ou validado durante essa preparação.** Build remoto, rede do Render, privilégios do owner, URLs, TLS real do Render, Blueprint e smoke público ainda precisam ser verificados no Dashboard. O projeto de destino informado é `prj-dcio7e2vcj2c73c15hmg`; no início desta preparação ele estava sem recursos. Confirme esse destino antes de qualquer ação destrutiva ou adoção de recurso existente.
 
-A demonstração não representa aceite para banco compartilhado, dados reais, aprovação jurídica, contrato, venda ou produção G2–G8.
+A homologação não representa aceite para banco compartilhado, dados reais, aprovação jurídica, contrato, venda ou produção G2–G8.
 
 ## 2. Topologia e significado de “privada”
 
@@ -23,26 +23,26 @@ Browser ──HTTPS──> Web Next público ──proxy server-side HTTPS──
 - O browser chama somente `/api/v1` na origem da Web. `API_PROXY_URL` fica somente no servidor Next.
 - Web services free **não recebem tráfego da rede privada**, embora possam enviá-la a datastores na mesma região. Por isso a Web usa a URL HTTPS pública da API, e não `fromService.hostport`; a API, por sua vez, alcança o PostgreSQL pela URL interna.
 - A API usa `fromDatabase.connectionString`, que é a URL interna do PostgreSQL. Build não acessa o banco; preflight, migrations e seed ocorrem no start da instância, que pode enviar tráfego privado na mesma região/workspace.
-- **“Privada” significa controle da aplicação, não rede privada.** As URLs Web e API são públicas; health e login são alcançáveis anonimamente. Não há IP allowlist dos web services free. Quem não possui a conta fictícia, a senha e o MFA não consegue ler os dados.
+- **“Privada” significa controle da aplicação, não rede privada.** As URLs Web e API são públicas; health e login são alcançáveis anonimamente. Não há IP allowlist dos web services free. Quem não possui a conta da homologação, a senha e o MFA não consegue ler os dados.
 - Os guards valem também para chamadas diretas à API. CORS não é controle de acesso; CSRF, cookies, RBAC, MFA e RLS permanecem ativos. `NODE_ENV` não é rebaixado.
 
 Referências: [rede privada](https://render.com/docs/private-network), [limites free](https://render.com/docs/free), [Blueprint](https://render.com/docs/blueprint-spec) e [PostgreSQL no Render](https://render.com/docs/postgresql-creating-connecting).
 
-## 3. O que a demo permite e bloqueia
+## 3. O que a homologação permite e bloqueia
 
 ### Permitido
 
-- Login exclusivo de `master@jp2.local` com a senha definida em `DEMO_MASTER_PASSWORD`.
-- Enrollment e verificação TOTP; leitura dos dados fictícios depois do MFA.
+- Login exclusivo de `master@masterplay.local` com a senha definida em `HOMOLOGACAO_MASTER_PASSWORD`.
+- Enrollment e verificação TOTP; leitura dos dados sintéticos da homologação depois do MFA.
 - Rotação e logout de sessão, rate limit de autenticação e auditoria necessária à identidade.
-- Bootstrap administrativo idempotente de catálogos e dos registros fictícios, serializado por advisory lock e precedido por validação do marcador dedicado e dos resíduos.
+- Bootstrap administrativo idempotente de catálogos e dos registros sintéticos da homologação, serializado por advisory lock e precedido por validação do marcador dedicado e dos resíduos.
 
 ### Bloqueado
 
 - Qualquer outra identidade, inclusive uma sessão que já existisse em um banco reutilizado.
 - Leitura de dados sem sessão ou sem MFA verificada, inclusive a rota antes pública `/public/events/{slug}`.
 - Toda mutação HTTP de organizadores, eventos, contratos, documentos, requisitos, aprovações e vendas: `503 REAL_WORKFLOW_LOCKED`.
-- Downloads documentais no demo: embora usem `GET`, gravam auditoria de negócio; portanto também retornam `503 REAL_WORKFLOW_LOCKED` antes do serviço. Fora do demo, autorização e auditoria permanecem como antes.
+- Downloads documentais no homologação: embora usem `GET`, gravam auditoria de negócio; portanto também retornam `503 REAL_WORKFLOW_LOCKED` antes do serviço. Fora do homologação, autorização e auditoria permanecem como antes.
 - `SEED_DEV_USERS=true`, `ENABLE_REAL_APPROVALS=true`, plaintext PostgreSQL e uso da credencial administradora pela API.
 
 O lock ocorre antes dos serviços de negócio e não cria auditoria/idempotency dessas operações. Escritas de sessão, MFA, rate limit e auditoria de autenticação são deliberadamente separadas das mutações de negócio.
@@ -51,16 +51,16 @@ O lock ocorre antes dos serviços de negócio e não cria auditoria/idempotency 
 
 “Custo zero” vale somente dentro das cotas e sem recursos pagos. Monitorar **Billing → Monthly Included Usage** e configurar limite de gastos na workspace.
 
-| Recurso | Limitação que afeta a demo |
+| Recurso | Limitação que afeta a homologação |
 |---|---|
 | Web free | Spin-down após 15 minutos sem tráfego; wake pode levar cerca de um minuto. filesystem efêmero perdido em restart/redeploy/spin-down; sem disco persistente, SSH ou one-off jobs. |
 | Horas | 750 horas free por workspace/mês, compartilhadas pelos dois serviços; ao esgotar, a workspace pode suspender os serviços. |
 | Tráfego/build | Bandwidth e pipeline minutes contam para as cotas da workspace; excesso pode gerar cobrança ou suspensão/bloqueio de builds. |
 | PostgreSQL free | Somente uma instância free ativa por workspace; 1 GB de storage fixo; sem backups e sem pooling gerenciado; manutenção/restart podem ocorrer. |
 | Expiração | O banco free expira 30 dias após criação. Há 14 dias de graça para upgrade pago; depois disso o banco e os dados são excluídos. |
-| Documentos | `STORAGE_LOCAL_DIR=/tmp/jp2-demo-documents` é efêmero. A demo não permite upload/download de negócio; não usar esse storage para arquivos reais ou duráveis. |
+| Documentos | `STORAGE_LOCAL_DIR=/tmp/jp2-homologacao-documents` é efêmero. A homologação não permite upload/download de negócio; não usar esse storage para arquivos reais ou duráveis. |
 
-Sessões, MFA, rate limit e dados fictícios estão no PostgreSQL, não no filesystem da Web. Ainda assim, expiram com o banco free. Não há RPO/RTO nem restauração gerenciada nesta demo.
+Sessões, MFA, rate limit e dados sintéticos da homologação estão no PostgreSQL, não no filesystem da Web. Ainda assim, expiram com o banco free. Não há RPO/RTO nem restauração gerenciada nesta homologação.
 
 ## 5. Pré-requisitos e seleção do projeto
 
@@ -86,8 +86,8 @@ Criar manualmente no projeto/ambiente escolhido:
 
 | Campo | Valor |
 |---|---|
-| Name | `jp2-demo-db` |
-| Database | `jp2_demo` |
+| Name | `jp2-homologacao-db` |
+| Database | `jp2_homologacao` |
 | User | `jp2_admin` |
 | PostgreSQL | 17 |
 | Region | `ohio`, mesma região dos serviços |
@@ -101,7 +101,7 @@ Temporariamente permitir somente o IP administrativo atual para usar a **Externa
 Em um shell Bash descartável, os valores são lidos sem echo e existem apenas transitoriamente no processo administrativo. Não salvá-los em `.env`, histórico, chat ou arquivo SQL. O armazenamento durável das senhas da aplicação deve ser somente nos segredos do Render.
 
 ```bash
-trap 'unset DATABASE_URL RUNTIME_DATABASE_PASSWORD DEMO_MASTER_PASSWORD DEMO_TOTP_SECRET' EXIT
+trap 'unset DATABASE_URL RUNTIME_DATABASE_PASSWORD HOMOLOGACAO_MASTER_PASSWORD HOMOLOGACAO_TOTP_SECRET' EXIT
 read -rsp 'External admin URL with sslmode=verify-full: ' DATABASE_URL; echo; export DATABASE_URL
 read -rsp 'New runtime password (16-128 chars): ' RUNTIME_DATABASE_PASSWORD; echo; export RUNTIME_DATABASE_PASSWORD
 
@@ -157,25 +157,25 @@ Se faltarem privilégios, autenticação ou TLS, parar e corrigir administrativa
 
 ## 7. Aplicar o Blueprint e os segredos
 
-1. Revisar o plano: exatamente `jp2-demo-api`, `jp2-demo-web` e o banco dedicado `jp2-demo-db`, na branch/região/planos corretos, sem sufixos inesperados e sem disco/scaling/pre-deploy pago.
+1. Revisar o plano: exatamente `jp2-homologacao-api`, `jp2-homologacao-web` e o banco dedicado `jp2-homologacao-db`, na branch/região/planos corretos, sem sufixos inesperados e sem disco/scaling/pre-deploy pago.
 2. Vincular somente o banco dedicado recém-criado e deixar a criação dos dois web services para o Blueprint. Nomes existentes são correspondidos e têm a configuração aplicada. Revisar o plano antes de sincronizar; se houver qualquer colisão ou ambiguidade, parar em vez de duplicar ou alterar um recurso existente.
 3. Fornecer nos segredos da API:
    - `RUNTIME_DATABASE_PASSWORD`: exatamente a senha administrativa do passo 6, com 16–128 caracteres;
-   - `DEMO_MASTER_PASSWORD`: senha nova da conta demo, com 12–128 caracteres, diferente das senhas públicas de development;
+   - `HOMOLOGACAO_MASTER_PASSWORD`: senha nova da conta da homologação, com 12–128 caracteres, diferente das senhas públicas de development;
    - `AUTH_ENCRYPTION_KEY`: manter `generateValue: true`, que gera o valor Base64 de 32 bytes exigido.
-4. Confirmar `DATABASE_SSL=require`, `DEMO_MODE=true`, `DEMO_SEED=true`, `SEED_DEV_USERS=false` e `ENABLE_REAL_APPROVALS=false`.
-5. Confirmar que `APP_ORIGINS` e `WEB_ORIGIN` são exatamente a URL HTTPS atribuída à Web, sem barra final. O valor inicial presumido é `https://jp2-demo-web.onrender.com`; se houver sufixo/domínio diferente, corrigir esses valores antes do login. `API_PROXY_URL` vem de `RENDER_EXTERNAL_URL` da API.
-6. Fazer deploy manual da API e inspecionar os logs na ordem: preflight interno `ready:true`, roles verificados, validação dedicada, cinco migrations, marcador inicializado/verificado **antes do seed**, base seed, demo seed e start de produção. Depois fazer deploy manual da Web.
+4. Confirmar `DATABASE_SSL=require`, `HOMOLOGACAO_MODE=true`, `HOMOLOGACAO_SEED=true`, `SEED_DEV_USERS=false` e `ENABLE_REAL_APPROVALS=false`.
+5. Confirmar que `APP_ORIGINS` e `WEB_ORIGIN` são exatamente a URL HTTPS atribuída à Web, sem barra final. O valor inicial presumido é `https://jp2-homologacao-web.onrender.com`; se houver sufixo/domínio diferente, corrigir esses valores antes do login. `API_PROXY_URL` vem de `RENDER_EXTERNAL_URL` da API.
+6. Fazer deploy manual da API e inspecionar os logs na ordem: preflight interno `ready:true`, roles verificados, validação dedicada, cinco migrations, marcador inicializado/verificado **antes do seed**, base seed, homologação seed e start de produção. Depois fazer deploy manual da Web.
 7. Confirmar no build remoto que o install congelado preservou as devDependencies e que API/Web compilaram. Os testes limpos locais e seus resultados datados estão no relatório de estado; repeti-los após qualquer mudança não substitui os logs do Render, que são os únicos a comprovar a rede e o compute reais do build.
 
-O start executa `preflight -> bootstrap com advisory lock e validação dedicada -> start-api`. O wrapper da API remove `DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `DEMO_MASTER_PASSWORD`, `DEMO_TOTP_SECRET`, `DEMO_SEED` e `SEED_DEV_USERS` do processo filho. A API usa somente `RUNTIME_DATABASE_URL` derivada para `jp2_runtime`; `AUTH_ENCRYPTION_KEY` permanece necessária somente para criptografar/descriptografar MFA e campos sensíveis.
+O start executa `preflight -> bootstrap com advisory lock e validação dedicada -> start-api`. O wrapper da API remove `DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `HOMOLOGACAO_MASTER_PASSWORD`, `HOMOLOGACAO_TOTP_SECRET`, `HOMOLOGACAO_SEED` e `SEED_DEV_USERS` do processo filho. A API usa somente `RUNTIME_DATABASE_URL` derivada para `jp2_runtime`; `AUTH_ENCRYPTION_KEY` permanece necessária somente para criptografar/descriptografar MFA e campos sensíveis.
 
 ## 8. Primeiro acesso e MFA
 
-1. Abrir a URL HTTPS da Web e entrar com `master@jp2.local` e o segredo de `DEMO_MASTER_PASSWORD`.
+1. Abrir a URL HTTPS da Web e entrar com `master@masterplay.local` e o segredo de `HOMOLOGACAO_MASTER_PASSWORD`.
 2. Selecionar **Configurar TOTP**, registrar a URI em um authenticator e confirmar o código de seis dígitos.
-3. Somente depois disso os painéis de leitura e a consulta do evento fictício são liberados.
-4. As contas `operator@jp2.local`, `approver@jp2.local` e `publisher@jp2.local` existem apenas para segregação de funções em dados sintéticos; estão inativas, sem senha e sem papéis, sessões ou MFA ativos.
+3. Somente depois disso os painéis de leitura e a consulta do evento homologação são liberados.
+4. As contas `operator@masterplay.local`, `approver@masterplay.local` e `publisher@masterplay.local` existem apenas para segregação de funções em dados sintéticos; estão inativas, sem senha e sem papéis, sessões ou MFA ativos.
 
 Não enviar senha, URI de provisionamento ou seed TOTP pelo chat. A interface não persiste a senha.
 
@@ -185,26 +185,26 @@ O smoke mínimo exige health, negação anônima e login:
 
 ```bash
 export WEB_URL='https://URL-ATRIBUIDA-DA-WEB.onrender.com'
-read -rsp 'Demo master password: ' DEMO_MASTER_PASSWORD; echo; export DEMO_MASTER_PASSWORD
+read -rsp 'Homologação master password: ' HOMOLOGACAO_MASTER_PASSWORD; echo; export HOMOLOGACAO_MASTER_PASSWORD
 corepack pnpm render:smoke
-unset DEMO_MASTER_PASSWORD
+unset HOMOLOGACAO_MASTER_PASSWORD
 ```
 
 No primeiro acesso, antes do enrollment, o smoke para explicitamente após health/negação/login e pede para concluir o MFA na UI. Após enrollment, para cobrir também leitura autenticada e locks, fornecer transitoriamente o seed Base32 do authenticator **somente no processo local do smoke**:
 
 ```bash
-read -rsp 'Demo TOTP Base32 secret: ' DEMO_TOTP_SECRET; echo; export DEMO_TOTP_SECRET
+read -rsp 'Homologação TOTP Base32 secret: ' HOMOLOGACAO_TOTP_SECRET; echo; export HOMOLOGACAO_TOTP_SECRET
 corepack pnpm render:smoke
-unset DEMO_TOTP_SECRET
+unset HOMOLOGACAO_TOTP_SECRET
 ```
 
-Não colocar `DEMO_TOTP_SECRET` nas variáveis da Web/API nem no repositório. O smoke completo verifica cookie `Secure`/`HttpOnly`/`SameSite=Strict`, leitura fictícia, rejeição de outra conta e `503 REAL_WORKFLOW_LOCKED` em mutação e download. Cada passo TOTP só pode ser usado uma vez: se o código acabou de ser confirmado na UI, aguardar a próxima janela de 30 segundos antes do smoke para evitar `401 MFA_INVALID` por replay.
+Não colocar `HOMOLOGACAO_TOTP_SECRET` nas variáveis da Web/API nem no repositório. O smoke completo verifica cookie `Secure`/`HttpOnly`/`SameSite=Strict`, leitura da homologação, rejeição de outra conta e `503 REAL_WORKFLOW_LOCKED` em mutação e download. Cada passo TOTP só pode ser usado uma vez: se o código acabou de ser confirmado na UI, aguardar a próxima janela de 30 segundos antes do smoke para evitar `401 MFA_INVALID` por replay.
 
 ## 10. Rotação, recuperação e resolução de problemas
 
-### Senha da conta demo
+### Senha da conta da homologação
 
-Alterar somente o segredo `DEMO_MASTER_PASSWORD` no Render e fazer deploy manual da API. Se o hash mudar, o seed revoga todas as sessões e enrollments MFA da conta master; será necessário configurar TOTP novamente. Repetir o bootstrap com a mesma senha preserva o MFA. A rotação não deve ser testada em banco compartilhado.
+Alterar somente o segredo `HOMOLOGACAO_MASTER_PASSWORD` no Render e fazer deploy manual da API. Se o hash mudar, o seed revoga todas as sessões e enrollments MFA da conta master; será necessário configurar TOTP novamente. Repetir o bootstrap com a mesma senha preserva o MFA. A rotação não deve ser testada em banco compartilhado.
 
 ### Senha de `jp2_runtime`
 
@@ -212,7 +212,7 @@ Exige procedimento administrativo PostgreSQL autorizado para alterar o papel e a
 
 ### `AUTH_ENCRYPTION_KEY`
 
-**Não trocar isoladamente.** MFA e campos sensíveis já criptografados precisam de recriptografia controlada. O marcador HMAC vinculado à chave faz o bootstrap recusar essa troca antes de migrations/seeds; não editar o marcador para contornar. Na demo descartável, o procedimento seguro é recriar a instância dedicada, provisionar o papel/segredos e configurar MFA novamente. Perda da chave pode tornar dados ilegíveis.
+**Não trocar isoladamente.** MFA e campos sensíveis já criptografados precisam de recriptografia controlada. O marcador HMAC vinculado à chave faz o bootstrap recusar essa troca antes de migrations/seeds; não editar o marcador para contornar. Na homologação descartável, o procedimento seguro é recriar a instância dedicada, provisionar o papel/segredos e configurar MFA novamente. Perda da chave pode tornar dados ilegíveis.
 
 ### Erros comuns
 
@@ -223,9 +223,9 @@ Exige procedimento administrativo PostgreSQL autorizado para alterar o papel e a
 | `runtimeAuthentication: false` | Conferir senha do papel/segredo e modo TLS; rotacionar com procedimento autorizado. |
 | TLS inativo ou fallback plaintext | Na API interna, manter `DATABASE_SSL=require` e URL direta; no acesso externo administrativo, exigir `verify-full`. O start de produção recusa `disable`. |
 | `certificateVerified: false` no preflight externo | Parar: certificado/hostname não foi autenticado. Corrigir CA, hostname e `verify-full`; não usar `require` para contornar. |
-| `Demo bootstrap requires a new, dedicated database` | Confirmar instância nova, marcador e chave; inspecionar o detalhe sem apagar dados. Não executar seed manual nem marcar uma base compartilhada. |
+| `Homologação bootstrap requires a new, dedicated database` | Confirmar instância nova, marcador e chave; inspecionar o detalhe sem apagar dados. Não executar seed manual nem marcar uma base compartilhada. |
 | `ORIGIN_DENIED`/`CSRF_INVALID` | Conferir origin HTTPS exata em `APP_ORIGINS`/`WEB_ORIGIN`, cookies e header CSRF. |
-| `401 SESSION_REQUIRED` anônimo | Resultado esperado no demo. |
+| `401 SESSION_REQUIRED` anônimo | Resultado esperado no homologação. |
 | `403 MFA_REQUIRED` | Concluir enrollment ou verificar TOTP; esperado antes do MFA. |
 | `401 MFA_INVALID` no smoke | Aguardar a próxima janela de 30 segundos; o mesmo passo TOTP não pode ser reutilizado. |
 | `503 REAL_WORKFLOW_LOCKED` | Lock esperado para negócio/download; não é falha do banco. |

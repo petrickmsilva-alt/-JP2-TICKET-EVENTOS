@@ -7,8 +7,8 @@ const services = Object.fromEntries((blueprint.services ?? []).map((service) => 
 const databases = Object.fromEntries((blueprint.databases ?? []).map((database) => [database.name, database]));
 const env = (service) => Object.fromEntries((service.envVars ?? []).map((item) => [item.key, item]));
 
-assert(Object.keys(services).sort().join(',') === 'jp2-demo-api,jp2-demo-web', 'expected exactly API and Web services');
-assert(Object.keys(databases).join(',') === 'jp2-demo-db', 'expected exactly one Postgres database');
+assert(Object.keys(services).sort().join(',') === 'jp2-homologacao-api,jp2-homologacao-web', 'expected exactly API and Web services');
+assert(Object.keys(databases).join(',') === 'jp2-homologacao-db', 'expected exactly one Postgres database');
 for (const [name, service] of Object.entries(services)) {
   assert(service.type === 'web' && service.runtime === 'node', `${name} must be a Node web service in the free topology`);
   assert(service.plan === 'free' && service.region === 'ohio' && service.numInstances === 1, `${name} plan/region/instance mismatch`);
@@ -17,7 +17,7 @@ for (const [name, service] of Object.entries(services)) {
   assert(service.autoDeployTrigger === 'off', `${name} must not deploy automatically before manual preflight`);
   assert(service.buildCommand.includes('npm install --global corepack@0.34.6 && corepack enable'), `${name} must pin a Corepack version compatible with pnpm 12`);
   assert(service.buildCommand.includes('install --frozen-lockfile --config.production=false'), `${name} must install locked devDependencies for build`);
-  assert(service.buildCommand.includes(`corepack pnpm --filter @jp2/${name === 'jp2-demo-api' ? 'api' : 'web'}... run build`), `${name} must build only its dependency graph without Turbo`);
+  assert(service.buildCommand.includes(`corepack pnpm --filter @jp2/${name === 'jp2-homologacao-api' ? 'api' : 'web'}... run build`), `${name} must build only its dependency graph without Turbo`);
   assert(!service.buildCommand.includes('scripts/render/bootstrap.mjs'), `${name} build must not presume private database connectivity`);
   assert(!service.preDeployCommand, `${name} must not use the paid pre-deploy feature`);
   assert(!service.disk && !service.scaling, `${name} must not request paid disk or scaling`);
@@ -25,60 +25,60 @@ for (const [name, service] of Object.entries(services)) {
   assert(service.envVars.some((item) => item.key === 'NPM_CONFIG_PRODUCTION' && item.value === 'false'), `${name} must preserve build devDependencies`);
   assert(service.envVars.some((item) => item.key === 'NODE_ENV' && item.value === 'production'), `${name} must explicitly preserve production guards`);
 }
-const apiStart = services['jp2-demo-api'].startCommand;
+const apiStart = services['jp2-homologacao-api'].startCommand;
 const preflightAt = apiStart.indexOf('node scripts/render/preflight.mjs');
 const bootstrapAt = apiStart.indexOf('node scripts/render/bootstrap.mjs');
 const apiAt = apiStart.indexOf('node scripts/render/start-api.mjs');
 assert(preflightAt >= 0 && preflightAt < bootstrapAt && bootstrapAt < apiAt,
   'API start must run preflight, then locked bootstrap, then the production server');
-assert(services['jp2-demo-web'].startCommand === 'node scripts/render/start-web.mjs', 'Web start wrapper mismatch');
+assert(services['jp2-homologacao-web'].startCommand === 'node scripts/render/start-web.mjs', 'Web start wrapper mismatch');
 
 const bootstrap = readFileSync(new URL('../scripts/render/bootstrap.mjs', import.meta.url), 'utf8');
 const bootstrapSteps = [
   'SELECT pg_advisory_lock(841917231)',
   'await ensureRuntimeRole(adminUrl',
-  'await assertDedicatedDemoDatabase(adminUrl, runtimeUrl',
+  'await assertDedicatedHomologacaoDatabase(adminUrl, runtimeUrl',
   "'migrate', 'deploy'",
-  'await initializeDemoDatabaseMarker(adminUrl, runtimeUrl',
+  'await initializeHomologacaoDatabaseMarker(adminUrl, runtimeUrl',
   "packages/database/dist/seed.js",
-  "packages/database/dist/demo-seed.js",
+  "packages/database/dist/homologacao-seed.js",
 ];
 const bootstrapPositions = bootstrapSteps.map((step) => bootstrap.indexOf(step));
 assert(bootstrapPositions.every((position, index) => position >= 0
   && (index === 0 || position > bootstrapPositions[index - 1])),
-'bootstrap must lock, verify role/dedication, migrate, mark, then run base/demo seeds in that order');
+'bootstrap must lock, verify role/dedication, migrate, mark, then run base/homologação seeds in that order');
 
-const api = env(services['jp2-demo-api']);
-const web = env(services['jp2-demo-web']);
-// The private read-only demo must never carry configuration that can enable
+const api = env(services['jp2-homologacao-api']);
+const web = env(services['jp2-homologacao-web']);
+// The private homologação read-only must never carry configuration that can enable
 // checkout, live payments or commercial mutations. These keys are forbidden by
-// design; the commerce vertical slice stays mock-only in the demo.
-const forbiddenDemoKeys = /^(ENABLE_REAL_SALES|REAL_WORKFLOW_APPROVED|MERCADO_PAGO_[A-Z_]*|JP2K_PLATFORM_ORGANIZER_ID|TICKET_CREDENTIAL_ENCRYPTION_KEY|ORDER_RESERVATION_MINUTES)$/u;
+// design; the commerce vertical slice stays mock-only in a homologação.
+const forbiddenHomologacaoKeys = /^(ENABLE_REAL_SALES|REAL_WORKFLOW_APPROVED|MERCADO_PAGO_[A-Z_]*|JP2K_PLATFORM_ORGANIZER_ID|TICKET_CREDENTIAL_ENCRYPTION_KEY|ORDER_RESERVATION_MINUTES)$/u;
 for (const [key, item] of Object.entries({...api, ...web})) {
-  assert(!forbiddenDemoKeys.test(key), `${key} must never be set in the read-only demo blueprint`);
+  assert(!forbiddenHomologacaoKeys.test(key), `${key} must never be set in the homologacao read-only blueprint`);
 }
-for (const key of ['RUNTIME_DATABASE_PASSWORD', 'DEMO_MASTER_PASSWORD']) {
+for (const key of ['RUNTIME_DATABASE_PASSWORD', 'HOMOLOGACAO_MASTER_PASSWORD']) {
   assert(api[key]?.sync === false && !('value' in api[key]) && !api[key].generateValue, `${key} must be a prompt-only secret`);
 }
 assert(api.AUTH_ENCRYPTION_KEY?.generateValue === true, 'AUTH_ENCRYPTION_KEY must be generated by Render');
 assert(api.DATABASE_URL?.fromDatabase?.property === 'connectionString', 'DATABASE_URL must come from the Blueprint database');
 assert(!api.RUNTIME_DATABASE_URL, 'RUNTIME_DATABASE_URL must be derived by the wrapper, not tied to the admin credential');
-assert(api.DEMO_MODE?.value === 'true' && api.DEMO_SEED?.value === 'true', 'explicit demo mode and seed are required');
+assert(api.HOMOLOGACAO_MODE?.value === 'true' && api.HOMOLOGACAO_SEED?.value === 'true', 'explicit homologação mode and seed are required');
 assert(api.SEED_DEV_USERS?.value === 'false' && api.ENABLE_REAL_APPROVALS?.value === 'false', 'development users and real approvals must remain disabled');
-assert(api.PAYMENT_RECONCILIATION_INTERVAL_MS?.value === '0', 'read-only demo must disable the payment reconciliation worker');
-assert(api.DATABASE_SSL?.value === 'require', 'free demo must require encrypted Postgres without claiming certificate verification');
-assert(api.APP_ORIGINS?.value === 'https://jp2-demo-web.onrender.com' && api.WEB_ORIGIN?.value === api.APP_ORIGINS.value,
+assert(api.PAYMENT_RECONCILIATION_INTERVAL_MS?.value === '0', 'homologação read-only must disable the payment reconciliation worker');
+assert(api.DATABASE_SSL?.value === 'require', 'homologação free must require encrypted Postgres without claiming certificate verification');
+assert(api.APP_ORIGINS?.value === 'https://jp2-homologacao-web.onrender.com' && api.WEB_ORIGIN?.value === api.APP_ORIGINS.value,
   'API origins must exactly match the assigned Web origin and be reviewed after sync');
 assert(web.API_PROXY_URL?.fromService?.envVarKey === 'RENDER_EXTERNAL_URL', 'free Web proxy must use the public HTTPS API URL');
-assert(web.NEXT_PUBLIC_DEMO_MODE?.value === 'true', 'Web must hide data panels until demo login+MFA');
+assert(web.NEXT_PUBLIC_HOMOLOGACAO_MODE?.value === 'true', 'Web must hide data panels until login na homologação+MFA');
 for (const [key, item] of Object.entries({...api, ...web})) {
   if (/PASSWORD|SECRET|TOKEN|PRIVATE_KEY/u.test(key)) {
     assert(item.sync === false || item.generateValue === true, `${key} contains a hardcoded secret`);
   }
-  assert(!(key === 'NODE_ENV' && item.value === 'development'), 'NODE_ENV must never be lowered for the demo');
+  assert(!(key === 'NODE_ENV' && item.value === 'development'), 'NODE_ENV must never be lowered for a homologação');
 }
 
-const database = databases['jp2-demo-db'];
+const database = databases['jp2-homologacao-db'];
 assert(database.plan === 'free' && database.region === 'ohio', 'database plan/region mismatch');
 assert(database.postgresMajorVersion === '17' && database.connectionPool === 'none', 'database version/direct connection mismatch');
 assert(Array.isArray(database.ipAllowList) && database.ipAllowList.length === 0, 'Postgres must be private-network only after preflight');

@@ -7,11 +7,11 @@ async function bootstrap() {
   if (process.env.SEED_DEV_USERS === 'true') {
     throw new Error('SEED_DEV_USERS=true is forbidden in the Render bootstrap');
   }
-  if (process.env.DEMO_SEED === 'true' && process.env.DEMO_MODE !== 'true') {
-    throw new Error('DEMO_SEED=true requires DEMO_MODE=true');
+  if (process.env.HOMOLOGACAO_SEED === 'true' && process.env.HOMOLOGACAO_MODE !== 'true') {
+    throw new Error('HOMOLOGACAO_SEED=true requires HOMOLOGACAO_MODE=true');
   }
-  if (process.env.DEMO_MODE === 'true' && process.env.ENABLE_REAL_APPROVALS === 'true') {
-    throw new Error('DEMO_MODE=true requires ENABLE_REAL_APPROVALS=false');
+  if (process.env.HOMOLOGACAO_MODE === 'true' && process.env.ENABLE_REAL_APPROVALS === 'true') {
+    throw new Error('HOMOLOGACAO_MODE=true requires ENABLE_REAL_APPROVALS=false');
   }
 
   const sslMode = requiredEnv('DATABASE_SSL');
@@ -28,8 +28,8 @@ async function bootstrap() {
   const { runtimeConnectionString } = databaseModule('connection');
   const { ensureRuntimeRole } = databaseModule('runtime-role');
   const {
-    assertDedicatedDemoDatabase, initializeDemoDatabaseMarker,
-  } = process.env.DEMO_SEED === 'true' ? databaseModule('demo-preflight') : {};
+    assertDedicatedHomologacaoDatabase, initializeHomologacaoDatabaseMarker,
+  } = process.env.HOMOLOGACAO_SEED === 'true' ? databaseModule('homologacao-preflight') : {};
   const runtimeUrl = runtimeConnectionString(adminUrl, runtimePassword);
   const env = {
     ...process.env,
@@ -49,19 +49,19 @@ async function bootstrap() {
     await ensureRuntimeRole(adminUrl, runtimePassword);
     console.log('Runtime role jp2_runtime verified with RLS-compatible attributes and explicit TLS.');
     // Fail closed before Prisma or the base seed can write to a shared/partial DB.
-    if (assertDedicatedDemoDatabase) {
-      await assertDedicatedDemoDatabase(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
+    if (assertDedicatedHomologacaoDatabase) {
+      await assertDedicatedHomologacaoDatabase(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
     }
     await run(process.execPath, [path.join(root, 'scripts/prisma-offline.mjs'), 'migrate', 'deploy'], { env });
-    if (initializeDemoDatabaseMarker) {
-      const created = await initializeDemoDatabaseMarker(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
-      console.log(created ? 'Dedicated demo database marker initialized before any seed.' : 'Dedicated demo database marker verified.');
+    if (initializeHomologacaoDatabaseMarker) {
+      const created = await initializeHomologacaoDatabaseMarker(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
+      console.log(created ? 'Dedicated homologação database marker initialized before any seed.' : 'Dedicated homologação database marker verified.');
     }
     await run(process.execPath, [path.join(root, 'packages/database/dist/seed.js')], { env });
-    if (process.env.DEMO_SEED === 'true') {
-      await run(process.execPath, [path.join(root, 'packages/database/dist/demo-seed.js')], { env });
+    if (process.env.HOMOLOGACAO_SEED === 'true') {
+      await run(process.execPath, [path.join(root, 'packages/database/dist/homologacao-seed.js')], { env });
     }
-    console.log('Render bootstrap completed: migrations and additive fictitious seed are current.');
+    console.log('Render bootstrap completed: migrations and additive homologação seed are current.');
   } finally {
     if (locked) await lockClient.query('SELECT pg_advisory_unlock(841917231)').catch(() => {});
     await lockClient.end();

@@ -25,7 +25,7 @@ async function attributes(client: Client, role: string): Promise<RoleAttributes 
 function assertRuntimeAttributes(role: RoleAttributes | null): void {
   if (!role) {
     throw new Error(
-      'Runtime role jp2_runtime is missing; create it with a PostgreSQL role administrator using RENDER_DEMO.md before deploying',
+      'Runtime role jp2_runtime is missing; create it with a PostgreSQL role administrator using RENDER_HOMOLOGACAO.md before deploying',
     );
   }
   if (role.rolsuper || role.rolcreaterole || role.rolcreatedb || role.rolbypassrls) {
@@ -64,7 +64,7 @@ async function assertRuntimeLogin(adminConnectionString: string, password: strin
 /**
  * Verifies the separately administered least-privilege login. Render's default
  * database owner is not assumed to have CREATEROLE, so bootstrap never creates
- * or alters this role. See RENDER_DEMO.md for the one-time administrative SQL.
+ * or alters this role. See RENDER_HOMOLOGACAO.md for the one-time administrative SQL.
  */
 export async function ensureRuntimeRole(adminConnectionString: string, password: string): Promise<void> {
   if (password.length < 16 || password.length > 128) {
@@ -92,7 +92,7 @@ export async function ensureRuntimeRole(adminConnectionString: string, password:
     assertRuntimeAttributes(await attributes(client, runtimeRole));
     const definer = await attributes(client, commerceDefinerRole);
     if (!definer) {
-      throw new Error('Definer role jp2_commerce_definer is missing; apply the one-time role SQL in RENDER_DEMO.md');
+      throw new Error('Definer role jp2_commerce_definer is missing; apply the one-time role SQL in RENDER_HOMOLOGACAO.md');
     }
     if (definer.rolsuper || definer.rolcreaterole || definer.rolcreatedb
       || definer.rolbypassrls || definer.rolcanlogin || !definer.rolinherit) {

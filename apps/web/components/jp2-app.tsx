@@ -21,16 +21,16 @@ function errorMessage(error: unknown): string {
 }
 
 export function Jp2App() {
-  const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+  const homologacaoMode = process.env.NEXT_PUBLIC_HOMOLOGACAO_MODE === 'true';
   const [session, setSession] = useState<SessionResponse | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
-  const [email, setEmail] = useState('master@jp2.local');
+  const [email, setEmail] = useState('master@masterplay.local');
   const [password, setPassword] = useState('');
   const [mfaCode, setMfaCode] = useState('');
   const [enrollment, setEnrollment] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [slug, setSlug] = useState(demoMode ? 'festival-ficticio-jp2-2027' : '');
+  const [slug, setSlug] = useState(homologacaoMode ? 'festival-masterplay-2027' : '');
   const [publicEvent, setPublicEvent] = useState<PublicEventView | null>(null);
   const [organizers, setOrganizers] = useState<OrganizerView[]>([]);
   const [events, setEvents] = useState<EventView[]>([]);
@@ -142,7 +142,7 @@ export function Jp2App() {
   return (
     <main className="container">
       <header className="hero">
-        <p className="eyebrow">JP2 TICKET-EVENTOS · FOUNDATION FICTÍCIA</p>
+        <p className="eyebrow">JP2 BUSINESS HOLDINGS · MASTERPLAY · HOMOLOGAÇÃO</p>
         <h1>Operação centralizada, com controles verificáveis.</h1>
         <p>Identidade, MFA, RBAC, organizadores, documentos e eventos. Nenhuma venda ou aprovação jurídica real está habilitada.</p>
       </header>
@@ -156,9 +156,9 @@ export function Jp2App() {
             <label>Senha<input type="password" autoComplete="current-password" required minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
             <button disabled={busy} type="submit">Entrar com cookie HttpOnly</button>
           </form>
-          <p className="muted">{demoMode
-            ? 'Acesso privado por conta fictícia e MFA. A senha é fornecida pelo administrador da demonstração e nunca é persistida pela web.'
-            : 'Use somente as personas fictícias do seed local. A senha nunca é persistida pela web.'}</p>
+          <p className="muted">{homologacaoMode
+            ? 'Acesso privado por conta da homologação e MFA. A senha é fornecida pelo administrador da homologação e nunca é persistida pela web.'
+            : 'Use somente as personas de desenvolvimento do seed local. A senha nunca é persistida pela web.'}</p>
         </section>
       ) : (
         <section className="card" aria-labelledby="session-title">
@@ -179,11 +179,11 @@ export function Jp2App() {
         </section>
       )}
 
-      {(!demoMode || panelReady) && <section className="card" aria-labelledby="public-title">
+      {(!homologacaoMode || panelReady) && <section className="card" aria-labelledby="public-title">
         <h2 id="public-title">Consultar evento publicado</h2>
         <form onSubmit={findPublicEvent} className="form-grid inline">
-          <label>Slug<input required maxLength={120} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="evento-ficticio" value={slug} onChange={(e) => setSlug(e.target.value)} /></label>
-          <button disabled={busy} type="submit">{demoMode ? 'Consultar evento' : 'Consultar sem sessão'}</button>
+          <label>Slug<input required maxLength={120} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="evento-homologacao" value={slug} onChange={(e) => setSlug(e.target.value)} /></label>
+          <button disabled={busy} type="submit">{homologacaoMode ? 'Consultar evento' : 'Consultar sem sessão'}</button>
         </form>
         {publicEvent && <PublicEventCard event={publicEvent} />}
       </section>}
@@ -192,7 +192,7 @@ export function Jp2App() {
         <section className="card" aria-labelledby="organizers-title">
           <h2 id="organizers-title">Organizadores no escopo</h2>
           {organizers.length ? <div className="table-wrap"><table><thead><tr><th>Organizador</th><th>Status</th><th>Versão</th></tr></thead><tbody>
-            {organizers.map((item) => <tr key={item.id}><td>{item.tradeName ?? item.legalName}{item.isFictitious && <span className="badge">fictício</span>}</td><td>{item.status}</td><td>{item.version}</td></tr>)}
+            {organizers.map((item) => <tr key={item.id}><td>{item.tradeName ?? item.legalName}{item.isFictitious && <span className="badge">homologação</span>}</td><td>{item.status}</td><td>{item.version}</td></tr>)}
           </tbody></table></div> : <p className="muted">Nenhum registro ou permissão de leitura.</p>}
         </section>
         <section className="card" aria-labelledby="events-title">

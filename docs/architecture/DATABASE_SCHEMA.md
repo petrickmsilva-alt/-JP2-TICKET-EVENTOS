@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Status | Baseline lógica do Marco 1 da Fase 0 |
-| Produto | JP2 TICKET-EVENTOS |
+| Produto | JP2 BUSINESS Holdings · PLATAFORMA MASTERPLAY |
 | Banco-alvo | PostgreSQL, com Prisma e migrações versionadas |
 | Escopo | Entidades, relacionamentos, estados e invariantes; não é migração executável |
 | Documentos relacionados | [Arquitetura](ARCHITECTURE.md) · [Matriz RBAC](../security/RBAC_MATRIX.md) · [Roadmap](../ROADMAP.md) · [Índice](../README.md) |

@@ -22,7 +22,7 @@
     "render:validate": "node scripts/validate-render.mjs",
     "render:preflight": "node scripts/render/preflight.mjs",
     "render:smoke": "node scripts/render/smoke.mjs",
-    "test:render": "node scripts/test-render-demo.mjs"
+    "test:render": "node scripts/test-homologacao-render.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

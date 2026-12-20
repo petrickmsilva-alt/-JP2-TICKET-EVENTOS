@@ -18,7 +18,7 @@ export function PublicEventCard({ event }: { event: PublicEventView }) {
     <article className="card event-card" data-testid="public-event">
       <div className="badges">
         <span className="badge">{event.category.name}</span>
-        {event.isFictitious && <span className="badge warning">Registro fictício</span>}
+        {event.isFictitious && <span className="badge warning">Registro de homologação</span>}
       </div>
       <h3>{event.title}</h3>
       <p>{event.description ?? 'Sem descrição.'}</p>

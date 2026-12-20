@@ -53,8 +53,8 @@ export function secrets(env = process.env) {
     env.DATABASE_URL,
     env.RUNTIME_DATABASE_URL,
     env.RUNTIME_DATABASE_PASSWORD,
-    env.DEMO_MASTER_PASSWORD,
-    env.DEMO_TOTP_SECRET,
+    env.HOMOLOGACAO_MASTER_PASSWORD,
+    env.HOMOLOGACAO_TOTP_SECRET,
     env.AUTH_ENCRYPTION_KEY,
   ].filter(Boolean);
   for (const key of ['DATABASE_URL', 'RUNTIME_DATABASE_URL']) {

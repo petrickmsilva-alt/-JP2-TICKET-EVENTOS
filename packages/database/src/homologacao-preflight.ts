@@ -2,8 +2,8 @@ import { createHmac } from 'node:crypto';
 import { Client } from 'pg';
 import { initialPermissionCodes, permissionCatalog } from '@jp2/permissions';
 import {
-  demoEmail, demoEventSlug, demoEventTitle, demoExpectedUsers, demoOrganizerName,
-} from './demo-config';
+  homologacaoEmail, homologacaoEventSlug, homologacaoEventTitle, homologacaoExpectedUsers, homologacaoOrganizerName,
+} from './homologacao-config';
 import { withDatabaseSsl } from './connection';
 import { roleDefinitions, seedCategories } from './seed-catalog';
 
@@ -14,7 +14,7 @@ const foundationTables = [
   'venues', 'events', 'event_revisions', 'sectors', 'sector_inventories', 'ticket_types',
   'ticket_batches', 'ticket_inventories', 'document_requirements', 'organizer_documents',
   'event_documents', 'event_document_checks', 'idempotency_keys', 'auth_rate_limit_buckets',
-  'audit_logs', 'demo_runtime_state',
+  'audit_logs', 'homologacao_runtime_state',
   'orders', 'order_items', 'payments', 'payment_events', 'payment_webhook_events', 'tickets', 'checkins',
 ] as const;
 // Update with schema migrations. Identity arguments also reject unexpected overloads.
@@ -36,7 +36,7 @@ const businessTablesThatMustBeEmpty = [
   'idempotency_keys', 'orders', 'order_items', 'payments', 'payment_events',
   'payment_webhook_events', 'tickets', 'checkins',
 ] as const;
-const expectedUsers = new Map<string, string>(demoExpectedUsers.map((user) => [user.email, user.fullName]));
+const expectedUsers = new Map<string, string>(homologacaoExpectedUsers.map((user) => [user.email, user.fullName]));
 const expectedRoles = new Set(roleDefinitions.map((role) => role.code));
 const expectedPermissions = new Set(permissionCatalog.map((permission) => permission.code));
 const expectedCategories = new Set(seedCategories.map(([code]) => code));
@@ -49,21 +49,21 @@ interface SchemaObject { name: string; kind: string; identity?: string }
 interface CountRow { table_name: string; count: number }
 interface MarkerRow { fingerprint: string }
 
-function dedicatedDatabaseError(detail: string): Error {
+function dedicatedHomologacaoDatabaseError(detail: string): Error {
   return new Error(
-    `Demo bootstrap requires a new, dedicated database; ${detail} `
+    `Homologação bootstrap requires a new, dedicated database; ${detail} `
     + 'No migration, seed or identity was changed. Use a new Render PostgreSQL instance, not a shared/development database.',
   );
 }
 
 /** A keyed, non-reversible marker; knowledge of the fingerprint does not reveal the key. */
-export function demoDatabaseFingerprint(encryptionKey: string): string {
+export function homologacaoDatabaseFingerprint(encryptionKey: string): string {
   const key = Buffer.from(encryptionKey, 'base64');
   if (key.length !== 32) throw new Error('AUTH_ENCRYPTION_KEY must decode to exactly 32 bytes');
-  return createHmac('sha256', key).update('jp2-demo-database-v1').digest('hex');
+  return createHmac('sha256', key).update('jp2-homologacao-database-v1').digest('hex');
 }
 
-async function withDemoClients<T>(
+async function withHomologacaoClients<T>(
   adminConnectionString: string,
   runtimeConnectionString: string,
   callback: (admin: Client, runtime: Client) => Promise<T>,
@@ -92,7 +92,7 @@ async function readSchema(client: Client): Promise<SchemaObject[]> {
   const unexpectedSchemas = schemas.rows.map((row) => row.schema_name)
     .filter((schema) => !['public', 'jp2_commerce'].includes(schema));
   if (unexpectedSchemas.length > 0) {
-    throw dedicatedDatabaseError(`found unexpected schema(s): ${unexpectedSchemas.join(', ')}`);
+    throw dedicatedHomologacaoDatabaseError(`found unexpected schema(s): ${unexpectedSchemas.join(', ')}`);
   }
   const objects = await client.query<SchemaObject>(
     `SELECT CASE WHEN n.nspname = 'public' THEN c.relname ELSE n.nspname || '.' || c.relname END AS name,
@@ -138,7 +138,7 @@ function assertCompleteSchema(objects: SchemaObject[]): void {
       : object.kind !== 'table' || !(foundationTables as readonly string[]).includes(object.name)
   ));
   if (unexpected.length > 0) {
-    throw dedicatedDatabaseError(
+    throw dedicatedHomologacaoDatabaseError(
       `found unexpected object(s): ${unexpected.map((object) => (
         `${object.name}${object.identity ? `(${object.identity})` : ''} (${object.kind})`
       )).join(', ')}`,
@@ -147,11 +147,11 @@ function assertCompleteSchema(objects: SchemaObject[]): void {
   const routineNames = new Set(objects.filter((object) => object.kind === 'routine').map((object) => object.name));
   if (routineNames.size !== foundationRoutines.size
     || [...foundationRoutines.keys()].some((name) => !routineNames.has(name))) {
-    throw dedicatedDatabaseError('found a partial or unknown application routine schema');
+    throw dedicatedHomologacaoDatabaseError('found a partial or unknown application routine schema');
   }
   const expected = new Set(foundationTables);
   if (tableNames.size !== expected.size || [...expected].some((table) => !tableNames.has(table))) {
-    throw dedicatedDatabaseError('found a partial or unknown application schema');
+    throw dedicatedHomologacaoDatabaseError('found a partial or unknown application schema');
   }
 }
 
@@ -162,7 +162,7 @@ async function assertNoRows(client: Client, tables: readonly string[], detail: s
   )).join('\nUNION ALL\n');
   const result = await client.query<CountRow>(sql);
   const nonEmpty = result.rows.filter((row) => row.count !== 0).map((row) => row.table_name);
-  if (nonEmpty.length > 0) throw dedicatedDatabaseError(`${detail}: ${nonEmpty.join(', ')}`);
+  if (nonEmpty.length > 0) throw dedicatedHomologacaoDatabaseError(`${detail}: ${nonEmpty.join(', ')}`);
 }
 
 async function assertNoApplicationRows(
@@ -173,7 +173,7 @@ async function assertNoApplicationRows(
   await assertNoRows(client, tables.filter((table) => table !== 'idempotency_keys'), detail);
   if (!tables.includes('idempotency_keys')) return;
   // This table's SELECT policy is own-principal only even for internal context.
-  // Users are restricted to the four demo identities and FK prevents other principals.
+  // Users are restricted to the four identidades da homologação and FK prevents other principals.
   const users = await client.query<{ id: string }>('SELECT id FROM public.users');
   try {
     for (const user of users.rows) {
@@ -182,7 +182,7 @@ async function assertNoApplicationRows(
         'SELECT count(*)::int AS count FROM public.idempotency_keys',
       );
       if (result.rows[0]?.count !== 0) {
-        throw dedicatedDatabaseError(`${detail}: idempotency_keys`);
+        throw dedicatedHomologacaoDatabaseError(`${detail}: idempotency_keys`);
       }
     }
   } finally {
@@ -197,30 +197,30 @@ async function assertKnownCodes(
 ): Promise<void> {
   const result = await client.query<{ code: string }>(`SELECT code FROM public."${table}"`);
   if (result.rows.some((row) => !expected.has(row.code))) {
-    throw dedicatedDatabaseError(`found unexpected catalog entries in ${table}`);
+    throw dedicatedHomologacaoDatabaseError(`found unexpected catalog entries in ${table}`);
   }
 }
 
 function assertMarker(rows: MarkerRow[], fingerprint: string): void {
   if (rows.length !== 1 || rows[0]?.fingerprint !== fingerprint) {
-    throw dedicatedDatabaseError('found a missing, duplicate or mismatched demo database marker');
+    throw dedicatedHomologacaoDatabaseError('found a missing, duplicate or mismatched homologação database marker');
   }
 }
 
 async function readMarker(client: Client): Promise<MarkerRow[]> {
   const result = await client.query<MarkerRow>(
-    'SELECT key_fingerprint AS fingerprint FROM public.demo_runtime_state',
+    'SELECT key_fingerprint AS fingerprint FROM public.homologacao_runtime_state',
   );
   return result.rows;
 }
 
 /** Validates residual data without requiring a partially seeded known catalog to be complete. */
-async function assertDemoData(client: Client): Promise<void> {
+async function assertHomologacaoData(client: Client): Promise<void> {
   const users = await client.query<{ email: string; name: string }>(
     'SELECT email_normalized AS email, full_name AS name FROM public.users',
   );
   if (users.rows.some((user) => expectedUsers.get(user.email) !== user.name)) {
-    throw dedicatedDatabaseError('found unexpected user identities or profile collisions');
+    throw dedicatedHomologacaoDatabaseError('found unexpected user identities or profile collisions');
   }
 
   await assertKnownCodes(client, 'roles', expectedRoles);
@@ -233,7 +233,7 @@ async function assertDemoData(client: Client): Promise<void> {
      JOIN public.permissions permission ON permission.id = rp.permission_id`,
   );
   if (grants.rows.some((row) => !expectedRolePermissions.has(`${row.role_code}\n${row.permission_code}`))) {
-    throw dedicatedDatabaseError('found unexpected role/permission grants');
+    throw dedicatedHomologacaoDatabaseError('found unexpected role/permission grants');
   }
 
   const userRoles = await client.query<{
@@ -245,23 +245,23 @@ async function assertDemoData(client: Client): Promise<void> {
      JOIN public.users u ON u.id = ur.user_id
      JOIN public.roles role ON role.id = ur.role_id`,
   );
-  const activeMasterGrants = userRoles.rows.filter((row) => !row.revoked_at && row.email === demoEmail);
+  const activeMasterGrants = userRoles.rows.filter((row) => !row.revoked_at && row.email === homologacaoEmail);
   if (activeMasterGrants.length > 1 || activeMasterGrants.some((row) => (
     row.role_code !== 'master_global' || row.organizer_id !== null
   ))) {
-    throw dedicatedDatabaseError('found unexpected active master role grants');
+    throw dedicatedHomologacaoDatabaseError('found unexpected active master role grants');
   }
-  if (userRoles.rows.some((row) => !row.revoked_at && row.email !== demoEmail && row.organizer_id !== null)) {
-    throw dedicatedDatabaseError('found unexpected active synthetic-user role grants');
+  if (userRoles.rows.some((row) => !row.revoked_at && row.email !== homologacaoEmail && row.organizer_id !== null)) {
+    throw dedicatedHomologacaoDatabaseError('found unexpected active synthetic-user role grants');
   }
 
   const organizers = await client.query<{ id: string; name: string; fictitious: boolean }>(
     'SELECT id, legal_name AS name, is_fictitious AS fictitious FROM public.organizers',
   );
   if (organizers.rows.length > 1 || organizers.rows.some((row) => (
-    row.name !== demoOrganizerName || !row.fictitious
+    row.name !== homologacaoOrganizerName || !row.fictitious
   ))) {
-    throw dedicatedDatabaseError('found an organizer collision');
+    throw dedicatedHomologacaoDatabaseError('found an organizer collision');
   }
   const organizerId = organizers.rows[0]?.id ?? null;
 
@@ -273,10 +273,10 @@ async function assertDemoData(client: Client): Promise<void> {
      FROM public.organizer_contracts`,
   );
   if (contracts.rows.length > 1 || contracts.rows.some((row) => (
-    row.organizer_id !== organizerId || row.number !== 'FICT-DEMO-001' || row.version !== 1
+    row.organizer_id !== organizerId || row.number !== 'HOMOLOGACAO-JP2-001' || row.version !== 1
     || !row.fictitious || !row.synthetic
   ))) {
-    throw dedicatedDatabaseError('found residual or conflicting organizer contracts');
+    throw dedicatedHomologacaoDatabaseError('found residual or conflicting organizer contracts');
   }
 
   const venues = await client.query<{ organizer_id: string; name: string; synthetic: boolean }>(
@@ -284,9 +284,9 @@ async function assertDemoData(client: Client): Promise<void> {
      FROM public.venues`,
   );
   if (venues.rows.length > 1 || venues.rows.some((row) => (
-    row.organizer_id !== organizerId || row.name !== 'Espaço Fictício JP2' || !row.synthetic
+    row.organizer_id !== organizerId || row.name !== 'Espaço da Homologação Masterplay' || !row.synthetic
   ))) {
-    throw dedicatedDatabaseError('found residual or conflicting venues');
+    throw dedicatedHomologacaoDatabaseError('found residual or conflicting venues');
   }
 
   const events = await client.query<{
@@ -295,10 +295,10 @@ async function assertDemoData(client: Client): Promise<void> {
     `SELECT id, organizer_id, slug, title, is_fictitious AS fictitious FROM public.events`,
   );
   if (events.rows.length > 1 || events.rows.some((row) => (
-    row.organizer_id !== organizerId || row.slug !== demoEventSlug
-    || row.title !== demoEventTitle || !row.fictitious
+    row.organizer_id !== organizerId || row.slug !== homologacaoEventSlug
+    || row.title !== homologacaoEventTitle || !row.fictitious
   ))) {
-    throw dedicatedDatabaseError('found an event collision');
+    throw dedicatedHomologacaoDatabaseError('found an event collision');
   }
   const eventId = events.rows[0]?.id ?? null;
 
@@ -312,7 +312,7 @@ async function assertDemoData(client: Client): Promise<void> {
   if (revisions.rows.length > 1 || revisions.rows.some((row) => (
     row.event_id !== eventId || row.organizer_id !== organizerId || row.revision !== 1 || !row.synthetic
   ))) {
-    throw dedicatedDatabaseError('found residual or conflicting event revisions');
+    throw dedicatedHomologacaoDatabaseError('found residual or conflicting event revisions');
   }
 
   await assertNoApplicationRows(client, businessTablesThatMustBeEmpty, 'found residual business/configuration data in');
@@ -320,54 +320,54 @@ async function assertDemoData(client: Client): Promise<void> {
     'SELECT action, organizer_id FROM public.audit_logs',
   );
   if (audits.rows.some((row) => !row.action.startsWith('identity.') || row.organizer_id !== null)) {
-    throw dedicatedDatabaseError('found residual non-identity audit entries');
+    throw dedicatedHomologacaoDatabaseError('found residual non-identity audit entries');
   }
 }
 
 /**
  * Runs before migrations/seeds. Empty databases are accepted; every nonempty
- * database must have the complete schema, the keyed marker and only known demo
+ * database must have the complete schema, the keyed marker and only known homologação
  * residues. This prevents the base seed from writing to a shared database.
  */
-export async function assertDedicatedDemoDatabase(
+export async function assertDedicatedHomologacaoDatabase(
   adminConnectionString: string,
   runtimeConnectionString: string,
   encryptionKey: string,
 ): Promise<'empty' | 'ready'> {
-  const fingerprint = demoDatabaseFingerprint(encryptionKey);
-  return withDemoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
+  const fingerprint = homologacaoDatabaseFingerprint(encryptionKey);
+  return withHomologacaoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
     const objects = await readSchema(admin);
     if (objects.length === 0) return 'empty';
     assertCompleteSchema(objects);
     assertMarker(await readMarker(admin), fingerprint);
-    await assertDemoData(runtime);
+    await assertHomologacaoData(runtime);
     return 'ready';
   });
 }
 
 /** Runs after migrations and before the base seed. Returns true only on first marking. */
-export async function initializeDemoDatabaseMarker(
+export async function initializeHomologacaoDatabaseMarker(
   adminConnectionString: string,
   runtimeConnectionString: string,
   encryptionKey: string,
 ): Promise<boolean> {
-  const fingerprint = demoDatabaseFingerprint(encryptionKey);
-  return withDemoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
+  const fingerprint = homologacaoDatabaseFingerprint(encryptionKey);
+  return withHomologacaoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
     const objects = await readSchema(admin);
-    if (objects.length === 0) throw dedicatedDatabaseError('migrations did not create the application schema');
+    if (objects.length === 0) throw dedicatedHomologacaoDatabaseError('migrations did not create the application schema');
     assertCompleteSchema(objects);
     const marker = await readMarker(admin);
     if (marker.length > 0) {
       assertMarker(marker, fingerprint);
-      await assertDemoData(runtime);
+      await assertHomologacaoData(runtime);
       return false;
     }
     const dataTables = foundationTables.filter((table) => (
-      table !== '_prisma_migrations' && table !== 'demo_runtime_state'
+      table !== '_prisma_migrations' && table !== 'homologacao_runtime_state'
     ));
     await assertNoApplicationRows(runtime, dataTables, 'found application data before marker initialization in');
     await admin.query(
-      'INSERT INTO public.demo_runtime_state (id, key_fingerprint) VALUES (1, $1)',
+      'INSERT INTO public.homologacao_runtime_state (id, key_fingerprint) VALUES (1, $1)',
       [fingerprint],
     );
     return true;

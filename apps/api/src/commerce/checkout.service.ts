@@ -137,7 +137,7 @@ export class CheckoutService {
         idempotencyKey: payment.idempotencyKey,
         amount: payment.amount,
         expiresAt: payment.expiresAt!,
-        description: `JP2K Ticket: ${existing.event!.title}`.slice(0, 150),
+        description: `Masterplay · ${existing.event!.title}`.slice(0, 150),
         payer: { email: existing.buyer.email, fullName: existing.buyer.fullName },
       });
       const pix = this.validateCreateResponse(remote, existing, settings);
@@ -258,7 +258,7 @@ export class CheckoutService {
     if (!preliminary.isFictitious) {
       settings = mercadoPagoSettings();
       if (!settings.platformOrganizerId || settings.platformOrganizerId !== preliminary.organizerId) {
-        throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, 'THIRD_PARTY_SALES_LOCKED', 'Only the configured JP2K own event can use this pilot');
+        throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, 'THIRD_PARTY_SALES_LOCKED', 'Only the configured Masterplay own event can use this pilot');
       }
     }
 

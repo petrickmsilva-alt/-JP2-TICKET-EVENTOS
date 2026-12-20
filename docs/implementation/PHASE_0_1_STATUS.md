@@ -14,18 +14,18 @@ Este documento registra apenas resultados observados no workspace. Não represen
 | PostgreSQL/Prisma | Cinco migrations versionadas, adapter Prisma/pg, patch OID 19, RLS habilitado/forçado, FKs compostas, triggers de transição e append-only. |
 | RBAC | 71 ações derivadas da matriz, 11 papéis técnicos, negação por padrão, escopo efetivo por organizador e MFA por ação/perfil. |
 | Identidade | Argon2id, sessão opaca com hash, rotação/revogação, cookies HttpOnly, CSRF double-submit, TOTP com replay de step bloqueado e rate limit persistido. |
-| Organizadores/contratos | Cadastro, submissão, validação, aprovação independente, versões otimistas, contratos explicitamente fictícios e auditoria. |
+| Organizadores/contratos | Cadastro, submissão, validação, aprovação independente, versões otimistas, contratos explicitamente homologaçãos e auditoria. |
 | Documentos | Requisitos versionados, upload PDF/PNG/JPEG até 5 MiB, validação de assinatura, SHA-256, storage local privado, revisão independente, download autorizado/auditado e paginação por cursor. |
 | Eventos | Local, setores, tipos, lotes e inventários; revisão append-only; submissão, aprovação/rejeição, publicação e suspensão; SoD de criador/último editor. |
 | Publicação/leitura pública | Bloqueio sem revisão aprovada, contrato ativo e documentos vigentes; migration de RLS e query pública sem relações internas. |
 | Idempotência/auditoria | Lock transacional, hash canônico, replay e divergência de payload; INSERT de auditoria sem `RETURNING` para preservar a policy SELECT interna. |
 | Web | Next.js com login/MFA, rotação/logout, busca pública e painel de leitura por permissão. Browser usa `/api/v1` relativo; Next proxia no servidor. |
 | Contrato/CI | `docs/api/API_SPEC.yaml`, validador de refs/rotas/links e workflow `.github/workflows/ci.yml`. |
-| Demonstração Render, somente local | `render.yaml`, `RENDER_DEMO.md`, papel runtime separado, TLS explícito, marcador HMAC, guarda de banco dedicado/resíduos, conta única+MFA, locks de negócio e harness produção-like. Nenhum recurso remoto aplicado. |
+| Homologação Render, somente local | `render.yaml`, `RENDER_HOMOLOGACAO.md`, papel runtime separado, TLS explícito, marcador HMAC, guarda de banco dedicado/resíduos, conta única+MFA, locks de negócio e harness produção-like. Nenhum recurso remoto aplicado. |
 
 ## 2. Verificações executadas
 
-A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, Corepack 0.34.6, pnpm 12.30.1, `PRISMA_OFFLINE_STRICT=1` e `DATABASE_URL` fictícia para geração offline. Para o Turbo localizar o package manager neste sandbox, foi usado um shim Corepack temporário em `.data/corepack-bin`, ignorado pelo Git; sem esse shim e sem o placeholder de `DATABASE_URL`, o lint para antes da análise. Os resultados abaixo são da árvore de trabalho, não de um deploy remoto.
+A cadeia final foi executada em 2026-12-19 (UTC), com Node 22, Corepack 0.34.6, pnpm 12.30.1, `PRISMA_OFFLINE_STRICT=1` e `DATABASE_URL` homologação para geração offline. Para o Turbo localizar o package manager neste sandbox, foi usado um shim Corepack temporário em `.data/corepack-bin`, ignorado pelo Git; sem esse shim e sem o placeholder de `DATABASE_URL`, o lint para antes da análise. Os resultados abaixo são da árvore de trabalho, não de um deploy remoto.
 
 | Comando | Resultado observado |
 |---|---|
@@ -49,7 +49,7 @@ A primeira execução da CI do PR parou no install, mas os logs remotos não pud
 
 **Nenhum smoke público, preflight externo ou provisionamento remoto foi executado.**
 
-## 3. Cenários demonstrados por HTTP/banco
+## 3. Cenários homologados por HTTP/banco
 
 - Organizador A recebe 404 ao alterar ID para evento/documento de B; upload cross-tenant também é oculto pelo RLS.
 - Organizador recebe 403 ao chamar aprovação/publicação diretamente.
@@ -79,14 +79,14 @@ A primeira execução da CI do PR parou no install, mas os logs remotos não pud
 ## 5. Limites e trabalho restante
 
 - O painel web atual é de **leitura**; as mutações administrativas são exercitadas pela API e pelo contrato OpenAPI.
-- Storage local é adequado somente ao demonstrável. Object Storage privado, retenção, backup consistente de bytes e metadados, antivírus e operação são decisões de infraestrutura/G7.
+- Storage local é adequado somente ao homologação. Object Storage privado, retenção, backup consistente de bytes e metadados, antivírus e operação são decisões de infraestrutura/G7.
 - As verificações documentais falhas são transacionais com a operação; a trilha completa de todas as negações 422 e a retenção de auditoria precisam de revisão antes do aceite.
 - Redis/BullMQ e MinIO existem no Compose como infraestrutura planejada, mas **não estão integrados** a esta foundation. Rate limit e idempotência usam PostgreSQL; documentos usam filesystem local.
 - O vertical slice comercial (cadastro, catálogo, reserva, Orders/Pix, webhook, reconciliação, pedidos, ingressos e check-in) está implementado com provedor descartável; nenhum Mercado Pago real foi chamado e nenhuma venda real existe. Ver [PAYMENT_PROVIDERS.md](../operations/PAYMENT_PROVIDERS.md). Sem homologação real, split, repasse, reembolso, checkout para visitante, check-in offline ou módulos especializados.
-- Aprovações e contratos reais permanecem bloqueados. Seeds e demos usam somente registros fictícios; G2–G8 continuam como gates posteriores.
+- Aprovações e contratos reais permanecem bloqueados. Seeds e homologaçãos usam somente registros homologaçãos; G2–G8 continuam como gates posteriores.
 - Não há registro de revisão humana, aceite da operação, deploy de produção, teste de restauração ou definição de metas de RPO/RTO.
 - A preparação Render é somente local: provisionamento do banco/papel, validação externa `verify-full`, privilégios reais do owner, sync do Blueprint, build remoto e smoke público permanecem pendentes. O plano free não oferece backups nem garantia de permanência dos dados.
 
 ## 6. Como reproduzir
 
-Consulte [DEPLOYMENT.md](../operations/DEPLOYMENT.md) para ambiente local descartável, Docker, variáveis, migrations e limites de produção; [RENDER_DEMO.md](../../RENDER_DEMO.md) para a preparação free separada; e [API_SPEC.yaml](../api/API_SPEC.yaml) para o contrato HTTP.
+Consulte [DEPLOYMENT.md](../operations/DEPLOYMENT.md) para ambiente local descartável, Docker, variáveis, migrations e limites de produção; [RENDER_HOMOLOGACAO.md](../../RENDER_HOMOLOGACAO.md) para a preparação free separada; e [API_SPEC.yaml](../api/API_SPEC.yaml) para o contrato HTTP.

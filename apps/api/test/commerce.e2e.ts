@@ -14,7 +14,7 @@ const envKeys = [
   'MERCADO_PAGO_ACCESS_TOKEN', 'MERCADO_PAGO_SELLER_ID', 'MERCADO_PAGO_WEBHOOK_SECRET',
   'MERCADO_PAGO_LIVE_MODE', 'MERCADO_PAGO_API_URL', 'JP2K_PLATFORM_ORGANIZER_ID',
   'TICKET_CREDENTIAL_ENCRYPTION_KEY', 'PAYMENT_RECONCILIATION_INTERVAL_MS',
-  'ENABLE_REAL_SALES', 'REAL_WORKFLOW_APPROVED', 'DEMO_MODE',
+  'ENABLE_REAL_SALES', 'REAL_WORKFLOW_APPROVED', 'HOMOLOGACAO_MODE',
 ] as const;
 const savedEnv = new Map<string, string | undefined>();
 
@@ -36,7 +36,7 @@ beforeAll(async () => {
   process.env.PAYMENT_RECONCILIATION_INTERVAL_MS = '0';
   process.env.ENABLE_REAL_SALES = 'false';
   process.env.REAL_WORKFLOW_APPROVED = 'false';
-  process.env.DEMO_MODE = 'false';
+  process.env.HOMOLOGACAO_MODE = 'false';
   const env = inject('databaseEnv');
   admin = createDatabaseClient(env.adminUrl);
   const testApp = await createTestApplication(env.runtimeUrl);
@@ -66,7 +66,7 @@ async function createFixture() {
   const crypto = new FieldCrypto(encryptionKey);
   const taxId = `DISPOSABLE-TEST-${suffix}`;
   const organizer = await admin.organizer.create({ data: {
-    legalName: 'JP2K Disposable Integration Test Ltda.', tradeName: 'JP2K Disposable Test',
+    legalName: 'Masterplay Disposable Integration Test Ltda.', tradeName: 'Masterplay Disposable Test',
     taxIdEncrypted: crypto.encrypt(taxId), taxIdHash: crypto.hash(taxId), status: 'APPROVED',
     primaryContactUserId: staff.id, validationNotes: 'Disposable synthetic fixture',
     validatedBy: approver.id, validatedAt: now, approvedBy: approver.id, approvedAt: now,
@@ -92,7 +92,7 @@ async function createFixture() {
   } });
   const event = await admin.event.create({ data: {
     organizerId: organizer.id, categoryId: category.id, venueId: venue.id,
-    currencyCode: 'BRL', title: `JP2K Disposable Test ${suffix}`, slug: `jp2k-test-${suffix}`,
+    currencyCode: 'BRL', title: `Masterplay Disposable Test ${suffix}`, slug: `masterplay-test-${suffix}`,
     description: 'Synthetic disposable integration fixture; no real sale',
     startsAt: new Date(now.getTime() + 30 * 86_400_000),
     endsAt: new Date(now.getTime() + 30 * 86_400_000 + 3 * 3_600_000),

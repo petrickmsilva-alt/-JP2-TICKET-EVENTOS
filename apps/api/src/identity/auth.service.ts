@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash, verify } from 'argon2';
 import { registerBuyerSchema, type LoginInput, type RegisterBuyerInput, type SessionResponse } from '@jp2/contracts';
-import { demoEmail, FieldCrypto, Prisma } from '@jp2/database';
+import { homologacaoEmail, FieldCrypto, Prisma } from '@jp2/database';
 import { profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
 import { AuditService } from '../audit/audit.service';
 import { ApiException } from '../common/api-exception';
@@ -111,8 +111,8 @@ export class AuthService {
 
   async register(input: RegisterBuyerInput, metadata: RequestMetadata): Promise<{ id: string; email: string; status: string }> {
     const parsed = registerBuyerSchema.parse(input);
-    if (process.env.DEMO_MODE === 'true') {
-      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, 'REAL_WORKFLOW_LOCKED', 'Buyer registration is disabled in the read-only demo');
+    if (process.env.HOMOLOGACAO_MODE === 'true') {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, 'REAL_WORKFLOW_LOCKED', 'Buyer registration is disabled in the homologação read-only');
     }
     await this.rateLimit.consume(`register:ip:${metadata.ip}`, 10, 60 * 60);
     const passwordHash = await hash(parsed.password, {
@@ -147,7 +147,7 @@ export class AuthService {
   async login(input: LoginInput, metadata: RequestMetadata): Promise<AuthResult> {
     await this.rateLimit.consume(`login:ip:${metadata.ip}`, 30, 15 * 60);
     await this.rateLimit.consume(`login:account:${input.email}`, 5, 15 * 60);
-    if (process.env.DEMO_MODE === 'true' && input.email !== demoEmail) {
+    if (process.env.HOMOLOGACAO_MODE === 'true' && input.email !== homologacaoEmail) {
       this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
     }
     const created = await this.database.withAnonymous(async (tx) => {

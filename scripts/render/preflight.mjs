@@ -121,7 +121,7 @@ async function preflight() {
       console.warn('WARNING: TLS encrypts without authenticating the Postgres certificate; use only for the documented Render internal endpoint.');
     }
     if (!runtimeRole) {
-      console.error('Create jp2_runtime first with a PostgreSQL role administrator; see RENDER_DEMO.md.');
+      console.error('Create jp2_runtime first with a PostgreSQL role administrator; see RENDER_HOMOLOGACAO.md.');
     }
     if (!report.ready) process.exitCode = 1;
   } finally {

@@ -61,7 +61,7 @@ export function BuyerAuth({ onSession, busy, setBusy }: {
 
   return <section className="card" aria-labelledby="buyer-auth-title">
     <h2 id="buyer-auth-title">{registering ? 'Criar conta de comprador' : 'Entrar como comprador'}</h2>
-    <p className="muted">Ambiente de teste: use somente dados fictícios. A senha não fica salva no navegador.</p>
+    <p className="muted">Ambiente de teste: use somente dados sintéticos. A senha não fica salva no navegador.</p>
     {error && <p className="alert" role="alert">{error}</p>}
     <form className="form-grid" onSubmit={submit}>
       {registering && <label>Nome completo<input autoComplete="name" required maxLength={120} value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>}

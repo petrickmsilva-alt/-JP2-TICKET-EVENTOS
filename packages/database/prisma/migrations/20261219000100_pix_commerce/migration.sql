@@ -1,4 +1,4 @@
--- JP2K Ticket pilot: authenticated Pix checkout for the platform's own event.
+-- Masterplay pilot: authenticated Pix checkout for the platform's own event.
 -- No split, payout, card, guest checkout or third-party sale is enabled here.
 
 -- The definer is provisioned by a role administrator, never by the runtime.

@@ -1,12 +1,12 @@
-# JP2K Ticket
+# Masterplay — operação centralizada de eventos
 
-Repositório da **ticketera independente JP2K Ticket**. O nome do repositório e os pacotes técnicos são mantidos por compatibilidade. A direção de negócio é uma operação centralizada: a equipe da ticketera cadastra produtores, valida documentos, configura e aprova eventos, acompanha vendas e pagamentos e administra o suporte. Não será um marketplace aberto de autopublicação.
+Plataforma da **JP2 BUSINESS Holdings** (holding). A plataforma usa a Tixer apenas como referência de funcionalidades; a operação é centralizada: a equipe da Masterplay cadastra organizadores, valida documentos, configura e aprova eventos, acompanha vendas e pagamentos e administra o suporte. Não será um marketplace aberto de autopublicação.
 
-> **Direção registrada:** plataforma própria, usando a Tixer apenas como referência. O primeiro piloto é **Mercado Pago + Pix comum + evento próprio da JP2K**, com recebimento inicial na conta empresarial da JP2K. Repasse a terceiros fica fora deste slice e depende de contrato e aceite específicos. As decisões e portas estão em [PAYMENT_PROVIDERS.md](docs/operations/PAYMENT_PROVIDERS.md).
+> **Direção registrada:** plataforma própria, Mercado Pago + Pix comum. O CNPJ, o recebimento inicial (conta da BroBond em Banco Inter via Mercado Pago) e a plataforma da Masterplay estão em [PAYMENT_PROVIDERS.md](docs/operations/PAYMENT_PROVIDERS.md). Repasse a terceiros e venda de terceiros ficam fora deste slice e dependem de contrato e aceite específicos.
 
-> **Status atual:** foundation Fase 0 + Fase 1 e um **vertical slice comercial executável com provedor descartável**: cadastro de comprador, catálogo, reserva atômica, Orders/Pix, webhook HMAC, reconciliação server-to-server, pedidos, QR de ingresso e check-in online concorrente. API NestJS, PostgreSQL/Prisma/RLS, Web Next.js, OpenAPI e testes estão no repositório. **Nenhuma fase foi declarada concluída e nenhum Mercado Pago real foi chamado.** Sandbox/oficial, habilitação da conta, revisão humana e aceites jurídico, fiscal, operacional e de segurança continuam pendentes; não há venda ou dinheiro real.
+> **Status atual:** foundation Fase 0 + Fase 1 e um **vertical slice comercial executável com provedor descartável**: cadastro de comprador, catálogo, reserva atômica, Orders/Pix, webhook HMAC, reconciliação server-to-server, pedidos, QR de ingresso e check-in online concorrente. API NestJS, PostgreSQL/Prisma/RLS, Web Next.js, OpenAPI e testes estão no repositório. **Nenhum Mercado Pago real foi chamado.** Sandbox/oficial, habilitação da conta, revisão humana e aceites jurídico, fiscal, operacional e de segurança continuam pendentes; não há venda ou dinheiro real.
 
-## Executar o demonstrável descartável
+## Executar a homologação descartável
 
 Requisitos: Node.js >= 22.14.0 e Corepack 0.34.6. O Corepack 0.31.0 incluído no Node 22.14.0 não é compatível com o formato atual do pnpm 12.30.1.
 
@@ -17,7 +17,7 @@ corepack pnpm install --frozen-lockfile
 node scripts/with-embedded-postgres.mjs bash -c 'set -e; corepack pnpm build && corepack pnpm db:migrate && corepack pnpm db:seed && corepack pnpm dev'
 ```
 
-Acesse `http://localhost:3000`. O comando cria um PostgreSQL embarcado descartável, aplica migrations e seed, compila os projetos e sobe API + web; ao encerrar, remove o banco temporário. As personas e senhas fictícias estão em [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md). Perfis privilegiados configuram TOTP na tela.
+Acesse `http://localhost:3000`. O comando cria um PostgreSQL embarcado descartável, aplica migrations e seed, compila os projetos e sobe API + web; ao encerrar, remove o banco temporário. As personas e senhas de desenvolvimento estão em [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md). Perfis privilegiados configuram TOTP na tela.
 
 ### Vertical slice Mercado Pago + Pix
 
@@ -31,11 +31,11 @@ corepack pnpm --filter @jp2/database build
 cd apps/api && corepack pnpm exec vitest run --project e2e test/commerce.e2e.ts
 ```
 
-Esse teste comprova somente o comportamento local contra o mock, incluindo estoque, propriedade, resultado ambíguo, recovery, deduplicação e dois check-ins simultâneos. **Ele não é homologação do Mercado Pago.** O simulador/sandbox oficial, a rota e os campos reais de Orders, BRL, `live_mode`, query/assinatura do webhook e a conta empresarial ainda precisam ser validados sem usar credenciais de produção. Vendas LIVE exige `NODE_ENV=production`, HTTPS, seller/plataforma, webhook, `ENABLE_REAL_SALES=true`, `REAL_WORKFLOW_APPROVED=true` e os aceites externos aplicáveis; as flags sozinhas não autorizam operação.
+Esse teste comprova somente o comportamento local contra o mock, incluindo estoque, propriedade, resultado ambíguo, recovery, deduplicação e dois check-ins simultâneos. **Ele não é homologação do Mercado Pago.** O simulador/sandbox oficial, a rota e os campos reais de Orders, BRL, `live_mode`, query/assinatura do webhook e a conta empresarial ainda precisa ser validada sem usar credenciais de produção. Vendas LIVE exige `NODE_ENV=production`, HTTPS, seller/plataforma, webhook, `ENABLE_REAL_SALES=true`, `REAL_WORKFLOW_APPROVED=true` e os aceites externos aplicáveis; as flags sozinhas não autorizam operação.
 
-### Demonstração privada no Render free
+### Homologação privada no Render free
 
-O [guia Render](RENDER_DEMO.md) documenta a topologia pública com proxy same-origin, PostgreSQL privado, provisionamento administrativo de `jp2_runtime`/`jp2_commerce_definer`, segredos, MFA, smoke e limites do plano free. “Privada” significa controle por login+MFA, não rede privada. Dados de negócio ficam somente leitura; não há aprovação jurídica, contrato ou venda real.
+O [guia da homologação](RENDER_HOMOLOGACAO.md) documenta a topologia pública com proxy same-origin, PostgreSQL privado, provisionamento administrativo de `jp2_runtime`/`jp2_commerce_definer`, segredos, MFA, smoke e limites do plano free. “Privada” significa controle por login+MFA, não rede privada. Dados de negócio ficam somente leitura; não há aprovação jurídica, contrato ou venda real.
 
 ```bash
 corepack pnpm render:validate
@@ -53,11 +53,12 @@ Para Docker Compose, variáveis, migrations, recovery e bloqueios de produção,
 3. [Matriz de permissões e controle de acesso](docs/security/RBAC_MATRIX.md): quatro perfis humanos, permissões por ação, escopo por organizador/comprador, dispositivos, serviços e segregação de funções.
 4. [Roadmap de construção](docs/ROADMAP.md): fases, portas de decisão, responsabilidades e critérios de aceite.
 5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 42 paths e 50 operações da foundation e do slice comercial, com cookie opaco, CSRF, idempotência e RFC 7807.
-6. [Demonstração privada no Render](RENDER_DEMO.md): Blueprint free, papel runtime, TLS, segredos, MFA, smoke, rotação e limites remoto/local.
+6. [Homologação privada no Render](RENDER_HOMOLOGACAO.md): Blueprint free, papel runtime, TLS, segredos, MFA, smoke, rotação e limites remoto/local.
 7. [Deployment e operação local](docs/operations/DEPLOYMENT.md): versões, comandos, variáveis, migrations e pendências de produção.
 8. [Estado e evidências da Fase 0 + Fase 1](docs/implementation/PHASE_0_1_STATUS.md): implementado, testes executados, cobertura RBAC e limites.
 9. [Workflow de CI](.github/workflows/ci.yml): install congelado, permissions/docs, lint, typecheck, build, unitários, integração PostgreSQL, E2E e harness Render.
 10. [Decisão e portas do piloto Pix](docs/operations/PAYMENT_PROVIDERS.md): Mercado Pago/evento próprio, contrato Orders documentado, validações pendentes e bloqueios antes de dinheiro real.
+11. [Ativação real do Pix/Mercado Pago](docs/operations/MERCADO_PAGO_ACTIVATION.md): plano ordenado, gates G2–G8 e o que precisamos do dono do negócio antes de ativar.
 
 O [índice da especificação](docs/README.md) apresenta a rastreabilidade e os documentos ainda planejados.
 
@@ -88,15 +89,15 @@ A URL é um placeholder para geração Prisma offline; os testes de banco criam 
 - Webhook é autenticado e idempotente; o navegador nunca confirma pagamento por si só.
 - Cada ingresso possui credencial protegida e no máximo uma validação bem-sucedida registrada no servidor; a contingência offline é reconciliada.
 - Ledger e auditoria são append-only; correções usam lançamentos compensatórios.
-- GMV, receita da ticketera, valores do organizador, taxas e repasses são indicadores distintos.
-- A ticketera possui repositório, banco, credenciais, sessões, ambientes e deploy próprios.
+- GMV, receita da plataforma, valores do organizador, taxas e repasses são indicadores distintos.
+- A holding possui repositório, banco, credenciais, sessões, ambientes e deploy próprios.
 
 ## Decisões que ainda bloqueiam a operação real
 
 A documentação não presume respostas para pontos que exigem validação competente:
 
 - domínios definitivos;
-- vendedor formal perante o comprador e titular do recebimento;
+- vendedor formal perante o comprador e titular do recebimento (conta da BroBond em Banco Inter via Mercado Pago);
 - habilitação da conta Mercado Pago, taxas efetivas, split/repasse, tributação e enquadramento jurídico-contábil;
 - tabela comercial de taxas e comissões;
 - documentos exigidos por categoria, local e porte;
@@ -110,7 +111,7 @@ Essas pendências bloqueiam somente a implementação ou operação dependente; 
 ## Limites da foundation atual
 
 - O painel administrativo web é de leitura; mutações administrativas são exercitadas pela API/OpenAPI. A área do comprador possui cadastro/login, checkout, pedidos, Pix e ingressos.
-- Documentos usam storage local privado apenas no demonstrável; Object Storage durável e backup consistente ficam para a infraestrutura de produção.
+- Documentos usam storage local privado apenas na homologação; Object Storage durável e backup consistente ficam para a infraestrutura de produção.
 - Redis/BullMQ e MinIO estão no Compose como planejamento, mas não integrados ao código atual.
 - RBAC-T08 e a complementação de T09 dependem de rotas administrativas/financeiras ainda não implementadas; por isso não há declaração de fase concluída.
 - Existe somente o vertical slice de checkout autenticado/Pix/ingresso/check-in online com provedor descartável. Não há homologação real, venda de terceiros, split, repasse, reembolso, ledger contábil, checkout para visitante, contingência offline ou módulos especializados.
