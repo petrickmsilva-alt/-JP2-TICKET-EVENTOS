@@ -28,6 +28,7 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
 | [PAYMENT_FLOW.md](architecture/PAYMENT_FLOW.md) | Fluxo de pagamento normativo (Fase 2): reserva, Pix, estados, webhook, reconciliação, concorrência, segurança. | Rascunho normativo produzido em 2026-12-22; não aceito; Fase 2 iniciada |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
+| [PRODUCT_READINESS_AUDIT.md](implementation/PRODUCT_READINESS_AUDIT.md) | Auditoria de prontidão para produção (Fase 0): matriz de módulos, lacunas, riscos e plano de implementação. | Diagnóstico de 2026-12-22; não aceito; não autoriza produção |
 
 ## Mapa de rastreabilidade
 
