@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { createDatabaseClient, type PrismaClient } from '@jp2/database';
 import { totp } from '../dist/identity/totp';
 import { createTestApplication } from './app';
 import { HttpClient } from './http-client';
+import { resetRateLimitBuckets } from './rate-limit-reset';
 
 let app: INestApplication;
 let admin: PrismaClient;
 let baseUrl: string;
 let adminUrl: string;
+
+beforeEach(async () => { await resetRateLimitBuckets(admin); });
 
 beforeAll(async () => {
   const env = inject('databaseEnv');

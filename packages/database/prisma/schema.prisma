@@ -47,6 +47,8 @@ model User {
   coupons           Coupon[] @relation("CouponCreator")
   heldTickets       Ticket[] @relation("TicketHolder")
   checkins          Checkin[] @relation("CheckinActor")
+  refundRequests    Refund[] @relation("RefundRequester")
+  refundDecisions   Refund[] @relation("RefundDecider")
 
   @@map("users")
 }
@@ -173,6 +175,8 @@ model Organizer {
   orders               Order[]
   tickets              Ticket[]
   coupons              Coupon[]
+  ledgerEntries        LedgerEntry[] @relation("LedgerOrganizer")
+  refunds              Refund[] @relation("RefundOrganizer")
 
   @@map("organizers")
 }
@@ -285,6 +289,7 @@ model Event {
   orders           Order[]
   tickets          Ticket[]
   checkins         Checkin[]
+  ledgerEntries    LedgerEntry[] @relation("EventLedgerEntries")
 
   @@unique([id, organizerId])
   @@index([organizerId, status])
@@ -431,6 +436,8 @@ model Order {
   payment          Payment?
   tickets          Ticket[]
   paymentEvents    PaymentEvent[]
+  ledgerEntries    LedgerEntry[] @relation("OrderLedgerEntries")
+  refunds          Refund[] @relation("OrderRefunds")
 
   @@unique([id, organizerId])
   @@unique([id, organizerId, eventId])
@@ -515,6 +522,7 @@ model Payment {
   version               Int       @default(1)
   order                 Order     @relation(fields: [orderId, organizerId], references: [id, organizerId], onDelete: Restrict)
   events                PaymentEvent[]
+  refunds               Refund[] @relation("RefundPayments")
 
   @@unique([id, organizerId])
   @@unique([orderId, organizerId])
@@ -783,4 +791,55 @@ model AuditLog {
   @@index([entityType, entityId, createdAt])
   @@index([organizerId, createdAt])
   @@map("audit_logs")
+}
+
+model LedgerEntry {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId   String   @map("organizer_id") @db.Uuid
+  orderId       String?  @map("order_id") @db.Uuid
+  eventId       String?  @map("event_id") @db.Uuid
+  kind          String
+  amount        BigInt
+  currencyCode  String   @default("BRL") @map("currency_code") @db.Char(3)
+  correlationId String   @map("correlation_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organizer Organizer  @relation("LedgerOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+  order     Order?     @relation("OrderLedgerEntries", fields: [orderId], references: [id], onDelete: Restrict)
+  event     Event?     @relation("EventLedgerEntries", fields: [eventId], references: [id], onDelete: Restrict)
+
+  @@index([organizerId, createdAt])
+  @@index([kind])
+  @@index([orderId])
+  @@map("ledger_entries")
+}
+
+model Refund {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId   String    @map("organizer_id") @db.Uuid
+  orderId       String    @map("order_id") @db.Uuid
+  paymentId     String?   @map("payment_id") @db.Uuid
+  requestedBy   String    @map("requested_by") @db.Uuid
+  amount        BigInt
+  currencyCode  String    @default("BRL") @map("currency_code") @db.Char(3)
+  reason        String
+  status        String    @default("REQUESTED")
+  correlationId String    @map("correlation_id") @db.Uuid
+  decidedBy     String?   @map("decided_by") @db.Uuid
+  decidedAt     DateTime? @map("decided_at") @db.Timestamptz(6)
+  version       Int       @default(1)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organizer Organizer @relation("RefundOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+  order     Order     @relation("OrderRefunds", fields: [orderId], references: [id], onDelete: Restrict)
+  payment   Payment?  @relation("RefundPayments", fields: [paymentId], references: [id], onDelete: Restrict)
+  requester User      @relation("RefundRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
+  decider   User?     @relation("RefundDecider", fields: [decidedBy], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, correlationId], name: "refunds_order_correlation_idx")
+  @@index([organizerId, status])
+  @@index([paymentId])
+  @@index([requestedBy])
+  @@map("refunds")
 }

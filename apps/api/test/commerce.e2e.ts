@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, injec
 import { createDatabaseClient, FieldCrypto, type PrismaClient } from '@jp2/database';
 import { totp } from '../dist/identity/totp';
 import { createTestApplication } from './app';
+import { resetRateLimitBuckets } from './rate-limit-reset';
 import { HttpClient } from './http-client';
 import { startMercadoPagoMock, type MercadoPagoMock } from './mercado-pago-mock';
 
@@ -150,6 +151,8 @@ async function enroll(client: HttpClient): Promise<void> {
 }
 
 describe('Pix commerce vertical slice with disposable provider', () => {
+  beforeEach(async () => { await resetRateLimitBuckets(admin); });
+
   it('preserves stock, ownership, reconciliation, tickets, webhook dedupe and check-in', async () => {
     const anonymous = new HttpClient(baseUrl);
     const initialCatalog = await anonymous.request('GET', `/public/events/${fixture.slug}/checkout`);
@@ -431,6 +434,7 @@ describe('coupons', () => {
   });
 
   beforeEach(async () => {
+    await resetRateLimitBuckets(admin);
     mgmt = new HttpClient(baseUrl);
     const login = await mgmt.request('POST', '/auth/login', { email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!' });
     expect(login.status).toBe(200);

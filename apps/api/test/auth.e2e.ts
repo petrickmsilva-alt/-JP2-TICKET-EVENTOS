@@ -1,20 +1,26 @@
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { totp } from '../dist/identity/totp';
+import { createDatabaseClient, type PrismaClient } from '@jp2/database';
 import { createTestApplication } from './app';
 import { HttpClient } from './http-client';
+import { resetRateLimitBuckets } from './rate-limit-reset';
 
 let app: INestApplication;
 let client: HttpClient;
+let admin: PrismaClient;
 
 beforeAll(async () => {
   const env = inject('databaseEnv');
+  admin = createDatabaseClient(env.adminUrl);
   const testApp = await createTestApplication(env.runtimeUrl);
   app = testApp.app;
   client = new HttpClient(testApp.baseUrl);
 });
 
-afterAll(async () => { await app?.close(); });
+beforeEach(async () => { await resetRateLimitBuckets(admin); });
+
+afterAll(async () => { await app?.close(); await admin?.$disconnect(); });
 
 describe('identity HTTP controls', () => {
   it('serves public health without a session', async () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 
 export type MockBehavior = 'pending' | 'approved' | 'regressed' | 'amount_mismatch' | 'currency_missing';
@@ -23,6 +24,9 @@ export interface MercadoPagoMock {
 }
 
 export async function startMercadoPagoMock(): Promise<MercadoPagoMock> {
+  // Every instance gets its own prefix so owned rows never collide with another
+  // mock instance in the shared test database (provider ids are unique columns).
+  const instancePrefix = `mk_${randomUUID().slice(0, 8)}`;
   const byId = new Map<string, RemoteRecord>();
   const byKey = new Map<string, RemoteRecord>();
   let sequence = 0;
@@ -87,8 +91,8 @@ export async function startMercadoPagoMock(): Promise<MercadoPagoMock> {
         }
         const existing = byKey.get(key);
         if (existing) { send(201, projected(existing)); return; }
-        const id = `order_${++sequence}`;
-        const paymentId = `payment_${sequence}`;
+        const id = `${instancePrefix}_order_${++sequence}`;
+        const paymentId = `${instancePrefix}_payment_${sequence}`;
         const amount = body.transactions.payments[0].amount;
         const record: RemoteRecord = { id, behavior: 'pending', order: {
           id, type: 'online', processing_mode: 'automatic',
@@ -162,7 +166,7 @@ export async function startMercadoPagoMock(): Promise<MercadoPagoMock> {
     get createCalls() { return createCalls; },
     get getCalls() { return getCalls; },
     get searchCalls() { return searchCalls; },
-    get latestOrderId() { return sequence > 0 ? `order_${sequence}` : null; },
+    get latestOrderId() { return sequence > 0 ? `${instancePrefix}_order_${sequence}` : null; },
     dropNextCreate() { dropNextCreate = true; },
     malformedNextCreate() { malformedNextCreate = true; },
     failNextCreate() { failNextCreate = true; },

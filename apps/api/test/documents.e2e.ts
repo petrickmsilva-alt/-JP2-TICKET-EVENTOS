@@ -2,18 +2,21 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { DOCUMENT_MAX_BYTES } from '@jp2/contracts';
 import { createDatabaseClient, type PrismaClient } from '@jp2/database';
 import { totp } from '../dist/identity/totp';
 import { createTestApplication } from './app';
 import { HttpClient, type TestResponse } from './http-client';
+import { resetRateLimitBuckets } from './rate-limit-reset';
 
 let app: INestApplication;
 let admin: PrismaClient;
 let baseUrl: string;
 let storageDir: string;
 let previousStorageDir: string | undefined;
+
+beforeEach(async () => { await resetRateLimitBuckets(admin); });
 let master: HttpClient;
 let reviewer: HttpClient;
 let publisher: HttpClient;

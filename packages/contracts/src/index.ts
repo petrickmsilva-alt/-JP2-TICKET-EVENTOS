@@ -4,6 +4,7 @@ export * from './events';
 export * from './documents';
 export * from './commerce';
 export * from './coupons';
+export * from './finance';
 
 export interface ApiProblem {
   type: string;

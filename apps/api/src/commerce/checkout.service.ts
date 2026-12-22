@@ -7,6 +7,7 @@ import { DatabaseService } from '../database/database.service';
 import { IdempotencyService } from '../idempotency/idempotency.service';
 import type { Principal } from '../identity/principal';
 import { CommerceCryptoService } from './crypto.service';
+import { buyerEventMaxQuantity } from '../finance/finance.config';
 import { MercadoPagoClient, MercadoPagoClientError } from './mercado-pago.client';
 import { mercadoPagoSettings, reservationMinutes, type MercadoPagoSettings } from './mercado-pago.config';
 import { decimalToCents } from './mercado-pago.types';
@@ -248,6 +249,26 @@ export class CheckoutService {
     input: CreateOrderInput,
     minutes: number,
   ): Promise<Reservation> {
+    const maxQuantity = buyerEventMaxQuantity();
+    const activeOrders = await tx.order.findMany({
+      where: {
+        eventId: input.eventId,
+        buyerUserId: principal.id,
+        status: { in: ['PENDING_PAYMENT', 'PAID'] },
+        inventoryStatus: { in: ['RESERVED', 'CONFIRMED'] },
+      },
+      select: { items: { select: { quantity: true } } },
+    });
+    const usedQuantity = activeOrders.reduce(
+      (sum, order) => sum + order.items.reduce((s, item) => s + item.quantity, 0), 0,
+    );
+    const requestedQuantity = input.items.reduce((sum, item) => sum + item.quantity, 0);
+    if (usedQuantity + requestedQuantity > maxQuantity) {
+      throw new ApiException(
+        HttpStatus.CONFLICT, 'BUYER_LIMIT_EXCEEDED',
+        `The per-event buyer quantity limit is ${maxQuantity}`,
+      );
+    }
     const preliminary = await tx.event.findFirst({ where: { id: input.eventId, status: 'PUBLISHED' }, select: {
       id: true, organizerId: true, isFictitious: true,
     } });

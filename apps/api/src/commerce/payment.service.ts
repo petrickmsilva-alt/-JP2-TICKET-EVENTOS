@@ -6,6 +6,7 @@ import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthorizationService } from '../identity/authorization.service';
 import type { Principal } from '../identity/principal';
+import { recordPaymentConfirmation } from '../finance/ledger';
 import { CommerceCryptoService } from './crypto.service';
 import { MercadoPagoClient } from './mercado-pago.client';
 import { mercadoPagoSettings } from './mercado-pago.config';
@@ -317,6 +318,11 @@ export class PaymentService {
       };
     }));
     await tx.ticket.createMany({ data: tickets });
+    await recordPaymentConfirmation(tx, {
+      orderId: order.id, eventId: order.eventId, organizerId: order.organizerId,
+      totalAmount: order.totalAmount, currencyCode: order.currencyCode,
+      correlationId: options.correlationId,
+    });
     await this.appendObservation(tx, payment, remote, verification, options);
     return this.result(order.id, 'PAID', 'APPROVED', verification.detailCode);
   }
