@@ -1,5 +1,5 @@
-import { Jp2App } from '../components/jp2-app';
+import { PublicCatalog } from '../components/public-catalog';
 
 export default function HomePage() {
-  return <Jp2App />;
+  return <PublicCatalog />;
 }

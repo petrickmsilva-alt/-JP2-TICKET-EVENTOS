@@ -17,7 +17,10 @@ export function isHomologacaoBusinessWrite(method: string, path: string): boolea
 export function classifyHomologacaoRoute(method: string, path: string): HomologacaoRouteClass {
   const normalized = path.replace(/^\/api\/v1(?=\/|$)/u, '') || '/';
   if ((method === 'GET' && (normalized === '/health' || normalized === '/health/live'))
-    || (method === 'POST' && normalized === '/auth/login')) return 'public';
+    || (method === 'POST' && normalized === '/auth/login')
+    // Public storefront reads (event detail, checkout, catalog) stay public in homologação too.
+    || (method === 'GET' && normalized.startsWith('/public/events/'))
+    || (method === 'GET' && normalized === '/public/events')) return 'public';
   if (normalized === '/auth' || normalized.startsWith('/auth/')) return 'auth';
   return 'protected';
 }

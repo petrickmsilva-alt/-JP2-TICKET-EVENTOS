@@ -93,12 +93,12 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 |---|---:|---:|---:|---:|---|
 | Ler conteúdo público — `events.read.public` | A | A | A | A | Somente campos públicos de evento `PUBLISHED`; anônimo possui a mesma restrição. |
 | Ler dados internos — `events.read.internal` | A | A | S | — | Organizador vê próprios eventos, sem notas internas restritas. |
-| Criar evento — `events.create` | A | A | — | — | Sempre vinculado a organizador cadastrado pela operação. |
-| Editar configuração — `events.update.configuration` | A+ | A | — | — | Mudança sensível invalida aprovação; pedidos existentes não são reescritos. |
-| Submeter à aprovação — `events.submit` | A | A | — | — | Valida versão, documentos e configuração mínima. |
+| Criar evento — `events.create` | A | A | S | — | Vinculado ao próprio organizador do perfil (`S`, `organizer_id`); nunca cria para outro organizador. |
+| Editar configuração — `events.update.configuration` | A+ | A | S | — | Organizador edita próprios eventos em `DRAFT`/`SUSPENDED`; mudança sensível invalida aprovação; pedidos existentes não são reescritos. |
+| Submeter à aprovação — `events.submit` | A | A | S | — | Organizador submete próprio evento a revisão interna; valida versão, documentos e configuração mínima. |
 | Aprovar evento — `events.approve` | A+ | C | — | — | Aprovador diferente de criador/último editor; requisitos obrigatórios satisfeitos. |
-| Publicar — `events.publish` | A+ | C | — | — | Versão atual `APPROVED`, contrato ativo e permissão específica. |
-| Suspender/reativar — `events.suspend` | A+ | C | — | — | Motivo obrigatório; reativação após edição sensível exige nova aprovação. |
+| Publicar — `events.publish` | A+ | C | S | — | Organizador publica próprio evento a partir de `DRAFT`/`SUSPENDED`; exige contrato ativo, documentos exigidos e `approved_revision = revision`; quem publica não pode ser quem criou/editou a versão (segregação de funções); não substitui a aprovação interna do fluxo `PENDING_APPROVAL → APPROVED`. |
+| Suspender/reativar — `events.suspend` | A+ | C | S | — | Organizador suspende próprio evento; motivo obrigatório; reativação após edição sensível exige nova aprovação. |
 | Cancelar evento — `events.cancel` | A+ | C | — | — | Organizador/comprador podem solicitar suporte, não executar a transição. |
 | Ler configuração interna — `catalog.read.internal` | A | A | S | — | Comprador usa somente disponibilidade pública. |
 | Gerenciar setores/tipos/lotes — `catalog.manage` | A+ | A | — | — | Operação interna; redução abaixo de vendido + reservado é bloqueada. |
@@ -174,7 +174,7 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 | Aprovação de organizador | `created_by != approved_by`; documentos obrigatórios aprovados; decisão e motivo auditados. |
 | Aprovação de documento | `uploaded_by != reviewed_by`; decisão e motivo auditados. |
 | Aprovação de evento | Aprovador diferente de `created_by` e `last_modified_by` da versão; organizador nunca aprova. |
-| Publicação | `approved_revision = revision` e a versão aprovada deve estar vigente; contrato ativo; documentos vigentes; permissão `events.publish`. |
+| Publicação | `approved_revision = revision` e a versão aprovada deve estar vigente; contrato ativo; documentos vigentes; permissão `events.publish`. No fluxo interno a aprovação é obrigatória (`PENDING_APPROVAL → APPROVED`); no fluxo organizador a partir de `DRAFT`/`SUSPENDED` quem publica não pode ser quem criou/editou a versão. |
 | Edição sensível | Preço, capacidade, status, condição financeira ou conteúdo relevante incrementa `revision` e zera `approved_revision`; evento publicado deve ser suspenso antes da nova submissão. |
 | Reembolso | `requested_by != approved_by`; execução somente após aprovação; nova tentativa não cria novo reembolso. |
 | Repasse | `created_by != approved_by`; liquidação fechada e conciliada, ledger balanceado e modelo de venda aprovado. |
@@ -244,7 +244,9 @@ A interface pode ocultar ações negadas para melhorar a usabilidade, mas o mesm
 | RBAC-T02 | Organizador A exporta pedidos B ou muda filtro de `organizer_id`. | `403` ou `404`, conforme a rota; nenhum registro de B. |
 | RBAC-T03 | Comprador consulta pedido de outro usuário pelo número do pedido. | `404`; número do pedido não é credencial. |
 | RBAC-T04 | Ex-titular acessa QR/ingresso após transferência aceita. | Acesso negado; credencial antiga revogada. |
-| RBAC-T05 | Organizador chama diretamente `events.approve` ou `events.publish`. | `403`, mesmo se o botão estiver oculto. |
+| RBAC-T05 | Organizador chama diretamente `events.approve`. | `403`, mesmo se o botão estiver oculto. |
+| RBAC-T05b | Organizador publica o próprio evento que criou ou editou (`events.publish`). | `403`; nenhuma transição. |
+| RBAC-T05c | Organizador publica evento de próprio escopo criado por outro agente (`events.publish` a partir de `DRAFT`/`SUSPENDED`). | `200`; contrato ativo e documentos exigidos satisfeitos. |
 | RBAC-T06 | Criador/último editor tenta aprovar a própria versão. | `403`; nenhuma transição. |
 | RBAC-T07 | Solicitante aprova o próprio reembolso/repasse. | Bloqueado por segregação de funções. |
 | RBAC-T08 | Operador sem permissão C tenta alterar papel, ledger ou configuração financeira. | `403`; tentativa relevante auditada. |

@@ -36,7 +36,7 @@ describe('homologação access guard', () => {
     expect(classifyHomologacaoRoute('GET', '/api/v1/health')).toBe('public');
     expect(classifyHomologacaoRoute('POST', '/api/v1/auth/login')).toBe('public');
     expect(classifyHomologacaoRoute('GET', '/api/v1/auth/session')).toBe('auth');
-    expect(classifyHomologacaoRoute('GET', '/api/v1/public/events/evento-homologacao')).toBe('protected');
+    expect(classifyHomologacaoRoute('GET', '/api/v1/public/events/evento-homologacao')).toBe('public');
   });
 
   it('keeps existing public routes unchanged outside homologação mode', async () => {
@@ -53,18 +53,18 @@ describe('homologação access guard', () => {
     await expect(instance.canActivate(context('POST', '/api/v1/auth/login'))).resolves.toBe(true);
   });
 
-  it('requires a session for a normally public event in homologação mode', async () => {
+  it('keeps public storefront reads public in homologação mode', async () => {
     process.env.HOMOLOGACAO_MODE = 'true';
-    const { instance } = guard(true);
-    await expect(instance.canActivate(context('GET', '/api/v1/public/events/evento-homologacao'))).rejects.toMatchObject({
-      code: 'SESSION_REQUIRED',
-    });
+    const { instance, auth } = guard(true);
+    await expect(instance.canActivate(context('GET', '/api/v1/public/events/evento-homologacao'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('GET', '/api/v1/public/events'))).resolves.toBe(true);
+    expect(auth.resolvePrincipal).not.toHaveBeenCalled();
   });
 
   it('requires verified MFA for homologação data but not for auth flows', async () => {
     process.env.HOMOLOGACAO_MODE = 'true';
-    const pending = guard(true, principal(false));
-    await expect(pending.instance.canActivate(context('GET', '/api/v1/public/events/evento-homologacao', 'token'))).rejects.toMatchObject({
+    const pending = guard(false, principal(false));
+    await expect(pending.instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
       code: 'MFA_REQUIRED',
     });
     const authFlow = guard(false, principal(false));
@@ -73,8 +73,8 @@ describe('homologação access guard', () => {
 
   it('allows protected homologação reads after verified MFA', async () => {
     process.env.HOMOLOGACAO_MODE = 'true';
-    const { instance } = guard(true, principal(true));
-    await expect(instance.canActivate(context('GET', '/api/v1/public/events/evento-homologacao', 'token'))).resolves.toBe(true);
+    const { instance } = guard(false, principal(true));
+    await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).resolves.toBe(true);
   });
 
   it('rejects a pre-existing session for any non-homologação identity', async () => {

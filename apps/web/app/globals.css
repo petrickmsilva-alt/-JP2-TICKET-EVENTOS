@@ -58,3 +58,14 @@ td small, .audit-list small { display: block; color: var(--muted); overflow-wrap
 .audit-list li { border-left: 3px solid var(--accent); background: #f7f9fc; padding: 10px 12px; display: grid; gap: 3px; }
 .audit-list span { font-size: .86rem; }
 @media (max-width: 640px) { .container { width: min(100% - 20px, 1120px); padding-top: 16px; } .card { padding: 18px; } .hero h1 { font-size: 2.25rem; } .batch { align-items: stretch; flex-direction: column; } .batch label { width: 100%; flex-basis: auto; } }
+
+.catalog-grid, .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.catalog-grid .event-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; text-decoration: none; color: inherit; transition: transform .15s ease, box-shadow .15s ease; }
+.catalog-grid .event-card:hover { transform: translateY(-2px); box-shadow: 0 12px 36px rgb(23 35 60 / 12%); }
+.event-card h2 { font-size: 1.25rem; margin: 4px 0 2px; }
+.event-card .eyebrow { font-size: .68rem; }
+.badge.active { background: var(--accent); color: #fff; }
+.badge { display: inline-flex; align-items: center; gap: 6px; }
+
+.create-form { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.create-form label:last-of-type { grid-column: 1 / -1; }

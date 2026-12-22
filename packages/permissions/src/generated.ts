@@ -217,7 +217,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A",
       "INTERNAL_OPERATOR": "A",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": false
@@ -228,7 +228,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "A",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -239,7 +239,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A",
       "INTERNAL_OPERATOR": "A",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": false
@@ -261,7 +261,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -272,7 +272,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true

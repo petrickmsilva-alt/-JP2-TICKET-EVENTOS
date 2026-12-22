@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type {
-  CreateEventInput, EventDecisionInput, EventSuspendInput, UpdateEventInput,
+  CreateEventInput, EventDecisionInput, EventSuspendInput, PublicEventListQuery, UpdateEventInput,
 } from '@jp2/contracts';
 import { Prisma } from '@jp2/database';
 import { AuditService } from '../audit/audit.service';
@@ -23,6 +23,7 @@ interface MutationOptions {
   action: string;
   permission: string;
   request: unknown;
+  allowOrganizer?: boolean;
 }
 
 @Injectable()
@@ -40,8 +41,7 @@ export class EventsService {
     return this.audit.captureDenial(principal, {
       action: 'events.create', entityType: 'event', correlationId: context.correlationId,
     }, async () => {
-      this.authorization.assertInternal(principal);
-      this.authorization.assert(principal, 'events.create');
+      this.authorization.assert(principal, 'events.create', input.organizerId);
       assertFictitiousWorkflow();
       this.assertUniqueConfiguration(input);
       return this.database.withPrincipal(principal, async (tx) => {
@@ -164,7 +164,7 @@ export class EventsService {
 
   async update(context: RequestContext, id: string, input: UpdateEventInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.update', permission: 'events.update.configuration', request: { id, ...input },
+      id, key, action: 'events.update', permission: 'events.update.configuration', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
       if (!['DRAFT', 'SUSPENDED'].includes(event.status)) conflict('EVENT_LOCKED', 'Suspend the event before editing this version');
       this.assertDecisionVersion(event, input.version, event.revision);
@@ -199,7 +199,7 @@ export class EventsService {
 
   async submit(context: RequestContext, id: string, input: EventDecisionInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.submit', permission: 'events.submit', request: { id, ...input },
+      id, key, action: 'events.submit', permission: 'events.submit', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
       if (!['DRAFT', 'SUSPENDED'].includes(event.status)) conflict('INVALID_EVENT_STATE', 'Only DRAFT or SUSPENDED events can be submitted');
       this.assertDecisionVersion(event, input.version, input.revision);
@@ -252,11 +252,24 @@ export class EventsService {
 
   async publish(context: RequestContext, id: string, input: EventDecisionInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.publish', permission: 'events.publish', request: { id, ...input },
+      id, key, action: 'events.publish', permission: 'events.publish', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
-      if (!['APPROVED', 'SUSPENDED'].includes(event.status)) conflict('INVALID_EVENT_STATE', 'Event is not approved for publication');
+      // Organizer self-service: the organizer publishes their own DRAFT/SUSPENDED event
+      // without an internal approval step. The internal flow keeps the APPROVED gate.
+      const isOrganizerSelf = !principal.isInternal
+        && principal.profileTypes.includes('ORGANIZER');
+      const selfApproveDraft = isOrganizerSelf
+        && ['DRAFT', 'SUSPENDED'].includes(event.status);
+      if (!selfApproveDraft && !['APPROVED', 'SUSPENDED'].includes(event.status)) {
+        conflict('INVALID_EVENT_STATE', 'Event is not approved for publication');
+      }
       this.assertDecisionVersion(event, input.version, input.revision);
-      if (event.approvedRevision !== event.revision) conflict('APPROVAL_REQUIRED', 'The current revision is not approved');
+      if (!selfApproveDraft && event.approvedRevision !== event.revision) conflict('APPROVAL_REQUIRED', 'The current revision is not approved');
+      if (selfApproveDraft) {
+        // Organizer self-service publication records the organizer as the revision
+        // approver; the SoD rule applies exactly as in the internal approval path.
+        this.assertIndependentApprover(event, principal);
+      }
       const organizer = await tx.organizer.findUnique({ where: { id: event.organizerId } });
       if (!organizer || organizer.status !== 'APPROVED') unprocessable('ORGANIZER_NOT_APPROVED', 'Organizer is not approved');
       const now = new Date();
@@ -269,6 +282,9 @@ export class EventsService {
       await this.documentPolicy.assertEventRequirements(tx, event, principal.id);
       const updated = await tx.event.updateMany({ where: { id, version: input.version }, data: {
         status: 'PUBLISHED', publishedBy: principal.id, publishedAt: now, version: { increment: 1 },
+        ...(selfApproveDraft
+          ? { approvedRevision: event.revision, approvedBy: principal.id, approvedAt: now }
+          : {}),
       } });
       if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Event changed concurrently');
       return this.present(tx, id, principal);
@@ -277,7 +293,7 @@ export class EventsService {
 
   async suspend(context: RequestContext, id: string, input: EventSuspendInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.suspend', permission: 'events.suspend', request: { id, ...input },
+      id, key, action: 'events.suspend', permission: 'events.suspend', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
       if (!['APPROVED', 'PUBLISHED'].includes(event.status)) conflict('INVALID_EVENT_STATE', 'Only approved or published events can be suspended');
       if (event.version !== input.version) conflict('VERSION_CONFLICT', 'The supplied version is stale');
@@ -286,6 +302,47 @@ export class EventsService {
       } });
       if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Event changed concurrently');
       return this.present(tx, id, principal);
+    });
+  }
+
+  async publicList(query: PublicEventListQuery): Promise<Record<string, unknown>> {
+    return this.database.withAnonymous(async (tx) => {
+      const where: Prisma.EventWhereInput = { status: 'PUBLISHED' };
+      if (query.q) {
+        const term = query.q;
+        where.OR = [
+          { title: { contains: term, mode: 'insensitive' } },
+          { description: { contains: term, mode: 'insensitive' } },
+          { category: { is: { name: { contains: term, mode: 'insensitive' } } } },
+          { venue: { is: { name: { contains: term, mode: 'insensitive' } } } },
+          { venue: { is: { city: { contains: term, mode: 'insensitive' } } } },
+        ];
+      }
+      if (query.categoryCode) where.category = { is: { code: query.categoryCode.toUpperCase() } };
+      if (query.state) where.venue = { is: { state: { equals: query.state, mode: 'insensitive' } } };
+      if (query.startsAfter || query.startsBefore) {
+        const startsAt: Prisma.DateTimeFilter = {};
+        if (query.startsAfter) startsAt.gte = new Date(query.startsAfter);
+        if (query.startsBefore) startsAt.lte = new Date(query.startsBefore);
+        where.startsAt = startsAt;
+      }
+      const events = (await tx.event.findMany({
+        where, select: publicEventSelect,
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        take: query.limit + 1,
+        ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      })) as Prisma.EventGetPayload<{ select: typeof publicEventSelect }>[];
+      const page = events.slice(0, query.limit);
+      const categories = await tx.eventCategory.findMany({
+        where: { active: true, events: { some: { status: 'PUBLISHED' } } },
+        select: { code: true, name: true },
+        orderBy: { name: 'asc' },
+      });
+      return {
+        items: page.map((event) => presentPublicEvent(event)),
+        nextCursor: events.length > query.limit ? page[page.length - 1]?.id ?? null : null,
+        categories,
+      };
     });
   }
 
@@ -318,7 +375,7 @@ export class EventsService {
     return this.audit.captureDenial(principal, {
       action: options.action, entityType: 'event', entityId: options.id, correlationId: context.correlationId,
     }, async () => {
-      this.authorization.assertInternal(principal);
+      if (!options.allowOrganizer) this.authorization.assertInternal(principal);
       this.authorization.assert(principal, options.permission);
       assertFictitiousWorkflow();
       return this.database.withPrincipal(principal, async (tx) => {

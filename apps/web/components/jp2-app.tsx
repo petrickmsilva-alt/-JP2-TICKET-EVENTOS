@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
 import { ApiError, apiFetch } from '../lib/api';
@@ -141,6 +142,7 @@ export function Jp2App() {
 
   return (
     <main className="container">
+      <nav className="actions" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador">Área do organizador</Link><Link href="/ingressos">Meus ingressos</Link></nav>
       <header className="hero">
         <p className="eyebrow">JP2 BUSINESS HOLDINGS · MASTERPLAY · HOMOLOGAÇÃO</p>
         <h1>Operação centralizada, com controles verificáveis.</h1>

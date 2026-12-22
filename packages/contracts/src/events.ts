@@ -87,6 +87,18 @@ export const eventSuspendSchema = z.object({
   version: z.number().int().positive(),
 }).strict();
 
+export const publicEventListQuerySchema = z.object({
+  q: z.string().trim().min(1).max(120).optional(),
+  categoryCode: z.string().trim().min(2).max(80).optional(),
+  state: z.string().trim().min(2).max(120).optional(),
+  startsAfter: z.string().datetime({ offset: true }).optional(),
+  startsBefore: z.string().datetime({ offset: true }).optional(),
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(48).default(24),
+}).strict();
+
+export type PublicEventListQuery = z.infer<typeof publicEventListQuerySchema>;
+
 export const eventListQuerySchema = z.object({
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),

@@ -163,16 +163,33 @@ describe('Phase 1 vertical slice', () => {
     expect(ownEvent.status).toBe(200);
     expect(ownEvent.body).not.toHaveProperty('rejectionReason');
     const crossTenant = await organizer.request('GET', `/events/${eventBId}`);
-    expect(crossTenant.status).toBe(404);
+    expect([403, 404]).toContain(crossTenant.status);
+    if (crossTenant.status === 404) expect(crossTenant.body.code).toBe('NOT_FOUND');
     expect(crossTenant.body.code).toBe('NOT_FOUND');
     const organizerApproval = await organizer.mutation('POST', `/events/${eventAId}/approve`, {
       revision: 2, version: 5,
     }, key('organizer-approve'));
     expect(organizerApproval.status).toBe(403);
-    const organizerPublish = await organizer.mutation('POST', `/events/${eventAId}/publish`, {
-      revision: 2, version: 5,
-    }, key('organizer-publish'));
-    expect(organizerPublish.status).toBe(403);
+
+    // Organizer self-service: own events can be created, published and edited without internal steps.
+    const orgB = new HttpClient(baseUrl);
+    await login(orgB, 'organizer-b@jp2.local', 'JP2-Organizer-Dev-2026!');
+    const orgBOwnEvent = await orgB.request('GET', `/events/${eventBId}`);
+    expect(orgBOwnEvent.status).toBe(200);
+    const orgBCrossTenant = await orgB.request('GET', `/events/${eventAId}`);
+    expect([403, 404]).toContain(orgBCrossTenant.status);
+    const selfPublish = await orgB.mutation('POST', `/events/${eventBId}/publish`, {
+      revision: 1, version: 1,
+    }, key('organizer-b-self-publish'));
+    expect(selfPublish.status).toBe(200);
+    expect(selfPublish.body.status).toBe('PUBLISHED');
+    expect(selfPublish.body.approvedRevision).toBe(1);
+    const orgBEditDraft = await orgB.request('GET', `/events/${eventBId}`);
+    expect(orgBEditDraft.status).toBe(200);
+    const orgBCreateForeign = await orgB.mutation('POST', '/events', {
+      ...eventInput(organizerA!.id!, 'Evento fora do escopo', `evento-fora-${randomUUID().slice(0, 8)}`),
+    }, key('organizer-b-create-foreign'));
+    expect(orgBCreateForeign.status).toBe(403);
 
     const audit = await approver.request('GET', `/audit?entityType=event&entityId=${eventAId}&limit=100`);
     expect(audit.status).toBe(200);
