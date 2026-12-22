@@ -10,7 +10,7 @@
 | Demais fluxos e operação | Planejado/bloqueado por gates | Não iniciar desenvolvimento dependente sem a especificação e as decisões correspondentes. |
 | Vertical slice comercial | Implementado com provedor descartável; Fases 2/3 parcial; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online; PAYMENT_FLOW.md produzido em 2026-12-22 para a Fase 2 (não aceito). |
 | Direção Masterplay e piloto Pix | Direção registrada; operação real bloqueada | Marca Masterplay, CNPJ, recebimento inicial pela BroBond em Banco Inter via Mercado Pago, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
-| Fases 2 e 3 | Parciais, iniciadas | Fases 2/3 em andamento; cupons, sandbox real e visitante pendentes; transferência, offline, reembolso, ledger e repasse fora do slice. |
+| Fases 2 e 3 | Parciais, iniciadas | Fases 2/3 em andamento; cupons entregues no repo; sandbox real e visitante pendentes; transferência, offline, reembolso, ledger e repasse fora do slice. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
 

@@ -3,7 +3,7 @@
 **Status:** Rascunho normativo — produzido para Fase 2. **Não aceito.** Nenhuma conta, credencial, webhook ou transação real foi usado nesta fase.
 **Fase de implementação:** 2 — Comércio eletrônico em sandbox (Fase 3 — Emissão permanece parcial).
 **Escopo:** checkout, reserva atômica, Orders/Pix, webhook autenticado, reconciliação, pedidos, pagamentos e ingressos.
-**Fontes de verdade:** `docs/api/API_SPEC.yaml` (contrato OpenAPI), `packages/database/prisma/migrations/20261219000100_pix_commerce/migration.sql` (schema comercial e funções), `apps/api/src/commerce/*` (implementação), `apps/api/test/commerce.e2e.ts` (evidência) e `docs/operations/PAYMENT_PROVIDERS.md` (direção e portas de dinheiro real).
+**Fontes de verdade:** `docs/api/API_SPEC.yaml` (contrato OpenAPI), `packages/database/prisma/migrations/20261219000100_pix_commerce/migration.sql` (schema comercial e funções), `packages/database/prisma/migrations/20261222130000_coupons/migration.sql` (cupons), `apps/api/src/commerce/*` e `apps/api/src/coupons/*` (implementação), `apps/api/test/commerce.e2e.ts` (evidência) e `docs/operations/PAYMENT_PROVIDERS.md` (direção e portas de dinheiro real).
 
 > **Este documento consolida o que a implementação faz e exige, não o que foi aceito.** Itens marcados **PENDENTE** não estão implementados ou não foram aceitos; nenhum deles autoriza produção.
 
@@ -15,7 +15,7 @@
 2. O provedor **nunca confirma pagamento pela resposta de criação nem pelo retorno do navegador**. Pagamento aprovado somente após verificação server-to-server de referência externa, vendedor, valor exato, BRL, método Pix, status nos dois níveis e valores pagos.
 3. Dados de homologação: toda venda registrada nesta fase é **fictícia** (`is_fictitious`) e usa evento fictício. Nenhum Mercado Pago real foi chamado; nenhuma credencial, conta ou recurso remoto foi criado.
 4. Real sales (`ENABLE_REAL_SALES` e `REAL_WORKFLOW_APPROVED`) permanecem bloqueados por gates **G2–G8**. A flag é controle técnico, não aceite jurídico/financeiro/operacional.
-5. Cupons, reembolsos, estornos, chargebacks, split e repasse **não estão implementados** (Fase 2 parcial sem cupons; Fase 4 para financeiro).
+5. Reembolsos, estornos, chargebacks, split e repasse **não estão implementados** (Fase 4 para financeiro). **Cupons estão implementados** no slice comercial: migration `20261222130000_coupons`, desconto aplicado de forma atômica na reserva (nunca na confirmação de pagamento), declarável pela equipe interna (plataforma ou organizador APPROVED), com versionamento otimista e auditoria.
 
 ## 2. Ator, escopo e permissões
 
@@ -162,7 +162,6 @@ Regras do release (`releaseLocked`):
 
 | Item | Status | Fase/gate |
 |---|---|---|
-| Cupons e descontos | Nao implementado | Fase 2 (após aceite desta spec) |
 | Cartão / parcelamento | Fora do piloto | G2 |
 | Repasse/split/subconta | Fora do piloto | G2 |
 | Reembolso/estorno/chargeback | Nao implementado | Fase 4/G4 |
@@ -174,10 +173,11 @@ Regras do release (`releaseLocked`):
 
 ## 12. Evidências
 
-- `apps/api/test/commerce.e2e.ts`: concorrência de reserva, webhook replay/dedupe, release/re-claim de estoque, emissão de ingressos, check-in lock e duplicate.
+- `apps/api/test/commerce.e2e.ts`: concorrência de reserva, webhook replay/dedupe, release/re-claim de estoque, emissão de ingressos, check-in lock e duplicate, além do slice de cupons (concorrência, idempotência, clamp de desconto).
 - `apps/api/test/mercado-pago-mock.ts`: provedor descartável.
 - `apps/api/src/commerce/checkout.service.ts`, `payment.service.ts`, `webhook.service.ts`, `order.service.ts`, `ticket.service.ts`, `checkin.service.ts`: implementação.
 - Migration `20261219000100_pix_commerce`: funções `jp2_reserve_order`, schema `jp2_commerce`, grants de coluna, `SECURITY DEFINER`.
+- Migration `20261222130000_coupons`: tabela `coupons`, colunas de desconto em pedidos e `jp2_reserve_order` com 6 argumentos (inclui cupom).
 
 ## 13. Condições para aceite desta spec
 
