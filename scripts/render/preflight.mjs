@@ -31,6 +31,7 @@ async function preflight() {
   // advisory path: the approved Neon topology must match the blueprint, not
   // merely connect. This is the same offline validator the bootstrap runs.
   const { assertNeonTargetUrlIdentity } = databaseModule('homologacao-preflight');
+  const { evaluateHomologacaoApproval } = databaseModule('tls-approval');
   const runtimeUrl = runtimeConnectionString(connectionString, runtimePassword);
   assertNeonTargetUrlIdentity(connectionString, runtimeUrl);
   console.log('Neon homologação target verified: direct .neon.tech host, neondb/neondb_owner/jp2_runtime, verify-full.');
@@ -114,13 +115,24 @@ async function preflight() {
       }
     }
 
-    const tlsReady = sslMode === 'disable' ? !production : tlsActive
-      && (sslMode !== 'verify-full' || administratorCertificateAuthorized);
-    const runtimeTlsReady = sslMode === 'disable' ? !production : runtimeTlsActive
-      && (sslMode !== 'verify-full' || runtimeCertificateAuthorized);
+    // Client-side TLS approval: Neon's proxy terminates TLS, so pg_stat_ssl
+    // always reports ssl=false on this topology and must never block readiness.
+    // The client-side handshake (sslmode=verify-full) is the documented truth;
+    // administratorCertificateAuthorized/runtimeCertificateAuthorized carry it.
+    const approval = evaluateHomologacaoApproval({
+      schemaCreate: Boolean(current?.schema_create),
+      databaseConnect: Boolean(current?.database_connect),
+      databaseCreate: Boolean(current?.database_create),
+      runtimeSafe,
+      runtimeDatabaseConnect: Boolean(runtimeRole?.database_connect),
+      definerSafe,
+      runtimeAuthentication,
+      sslMode,
+      administratorCertificateAuthorized,
+      runtimeCertificateAuthorized,
+    });
     const report = {
-      ready: Boolean(current?.schema_create && current?.database_connect && current?.database_create
-        && runtimeSafe && definerSafe && runtimeAuthentication && tlsReady && runtimeTlsReady),
+      ready: approval.ready,
       administrator: current?.name,
       database: await client.query('SELECT current_database() AS name').then((result) => result.rows[0]?.name),
       checks: {
@@ -134,15 +146,22 @@ async function preflight() {
         commerceDefinerSafe: definerSafe,
         runtimeDatabaseConnect: Boolean(runtimeRole?.database_connect),
         runtimeAuthentication,
+        administratorCertificateAuthorized,
+        runtimeCertificateAuthorized,
+        runtimeError,
+        certificateVerified: approval.certificateVerified,
+        tlsReady: approval.tlsReady,
+        runtimeTlsReady: approval.runtimeTlsReady,
+        // Diagnostic only: server-side pg_stat_ssl view, NOT client-side TLS validation.
         tlsActive,
         runtimeTlsActive,
         tlsVersion: tls.rows[0]?.version ?? null,
         runtimeTlsVersion,
-        administratorCertificateAuthorized,
-        runtimeCertificateAuthorized,
-        runtimeError,
-        certificateVerified: sslMode === 'verify-full' && administratorCertificateAuthorized
-          && runtimeCertificateAuthorized && tlsActive && runtimeTlsActive,
+        tlsDiagnostics: {
+          source: 'pg_stat_ssl',
+          scope: 'server-side diagnostic only; does not represent client-side TLS validation',
+          note: 'Neon terminates TLS at its proxy and reports the connection as unencrypted server-side; sslmode=verify-full handshake success is reported by administratorCertificateAuthorized and runtimeCertificateAuthorized.',
+        },
       },
     };
     console.log(JSON.stringify(report, null, 2));

@@ -266,6 +266,43 @@ async function runSuite() {
   });
 
   // --- Structural: validate Neon identity before any lock, migrate, marker or seed.
+  // --- Structural: the preflight gates readiness on client-side certificate
+  // validation, never on the server-side pg_stat_ssl view (Neon proxy-specific).
+  check('preflight gates ready on the client-side approval function, not pg_stat_ssl', () => {
+    const source = readFileSync(path.join(root, 'scripts/render/preflight.mjs'), 'utf8');
+    if (!source.includes("databaseModule('tls-approval')")) {
+      throw new Error('preflight.mjs must load the client-side approval module');
+    }
+    if (!/const approval = evaluateHomologacaoApproval\(/.test(source)) {
+      throw new Error('preflight.mjs must evaluate readiness via evaluateHomologacaoApproval');
+    }
+    if (/const tlsReady\s*=/.test(source) || /const runtimeTlsReady\s*=/.test(source)) {
+      throw new Error('preflight.mjs must not compute tlsReady/runtimeTlsReady inline');
+    }
+    if (!/ready: approval\.ready/.test(source)) {
+      throw new Error('preflight.mjs ready must come from approval.ready');
+    }
+    if (!/certificateVerified: approval\.certificateVerified/.test(source)) {
+      throw new Error('preflight.mjs certificateVerified must come from approval.certificateVerified');
+    }
+    for (const key of ['tlsActive', 'runtimeTlsActive', 'tlsVersion', 'runtimeTlsVersion']) {
+      if (!source.includes(key)) throw new Error(`report must preserve ${key} as a diagnostic`);
+    }
+    if (!source.includes('tlsDiagnostics')) {
+      throw new Error('report must mark tlsActive/runtimeTlsActive/tlsVersion/runtimeTlsVersion as server-side diagnostics only');
+    }
+    if (/ready: Boolean\([^\)]*tlsActive/s.test(source) || /certificateVerified: sslMode === 'verify-full' &&[^\n]*tlsActive/.test(source)) {
+      throw new Error('server-side pg_stat_ssl must not appear in the approval criteria');
+    }
+    const testSource = readFileSync(path.join(root, 'packages/database/src/tls-approval.ts'), 'utf8');
+    if (!testSource.includes('administratorCertificateAuthorized') || !testSource.includes('runtimeCertificateAuthorized')) {
+      throw new Error('approval module must require both clients\' certificate verification');
+    }
+    if (!testSource.includes("sslMode === 'verify-full'")) {
+      throw new Error('approval module must require sslmode=verify-full');
+    }
+  });
+
   check('bootstrap validates the Neon target before lock/migrate/seed', () => {
     const source = readFileSync(path.join(root, 'scripts/render/bootstrap.mjs'), 'utf8');
     const neonAt = source.indexOf('assertNeonHomologacaoTarget');
