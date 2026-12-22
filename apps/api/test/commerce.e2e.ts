@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { createDatabaseClient, FieldCrypto, type PrismaClient } from '@jp2/database';
 import { totp } from '../dist/identity/totp';
 import { createTestApplication } from './app';
@@ -423,19 +423,32 @@ describe('Pix commerce vertical slice with disposable provider', () => {
 
 describe('coupons', () => {
   let couponFixture: Awaited<ReturnType<typeof createFixture>>;
+  let mgmt: HttpClient;
 
   beforeAll(async () => {
     couponFixture = await createFixture(8);
     process.env.JP2K_PLATFORM_ORGANIZER_ID = couponFixture.organizerId;
   });
 
-  it('applies a coupon atomically at reservation, enforces scope/currency/usage and stores no discount at confirmation', async () => {
-    try {
-    const mgmt = new HttpClient(baseUrl);
+  beforeEach(async () => {
+    mgmt = new HttpClient(baseUrl);
     const login = await mgmt.request('POST', '/auth/login', { email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!' });
     expect(login.status).toBe(200);
     await enroll(mgmt);
+  });
 
+  afterEach(async () => {
+    // Restore the seeded master's MFA state so the workflow test (which enrolls
+    // master@jp2.local itself) sees the same state as before this suite ran.
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const now = new Date();
+    await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: false } });
+    await admin.mfaEnrollment.updateMany({
+      where: { userId: master.id, status: 'ACTIVE', revokedAt: null }, data: { status: 'REVOKED', revokedAt: now },
+    });
+  });
+
+  it('applies a coupon atomically at reservation, enforces scope/currency/usage and stores no discount at confirmation', async () => {
     const couponCode = `E2E-${randomUUID().slice(0, 10).toUpperCase()}`;
     const createKey = `coupon-${randomUUID()}`;
     const coupon = await mgmt.mutation('POST', '/coupons', {
@@ -533,15 +546,89 @@ describe('coupons', () => {
     }, `checkout-${randomUUID()}`);
     expect(deactivatedUse.status).toBe(422);
     expect(deactivatedUse.body.code).toBe('COUPON_INVALID');
-  } finally {
-    // Restore the seeded master's MFA state so the workflow test (which enrolls
-    // master@jp2.local itself) sees the same state as before this test ran.
-    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
-    const now = new Date();
-    await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: false } });
-    await admin.mfaEnrollment.updateMany({
-      where: { userId: master.id, status: 'ACTIVE', revokedAt: null }, data: { status: 'REVOKED', revokedAt: now },
-    });
-  }
+  }, 180_000);
+
+  it('replays the idempotency key without consuming an extra use and stops at maxUses under concurrency', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const raceCode = `E2E-RACE-${suffix.toUpperCase()}`;
+    const created = await mgmt.mutation('POST', '/coupons', {
+      code: raceCode, discountType: 'PERCENTAGE', discountValue: 10, maxUses: 1,
+    }, `coupon-${randomUUID()}`);
+    expect(created.status).toBe(201);
+
+    const buyerOne = await registerBuyer(`coupon-race-1-${suffix}@example.test`);
+    const buyerTwo = await registerBuyer(`coupon-race-2-${suffix}@example.test`);
+    const raceInput = { eventId: couponFixture.eventId, items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }], couponCode: raceCode };
+
+    const keyOne = `checkout-${randomUUID()}`;
+    const keyTwo = `checkout-${randomUUID()}`;
+    const [resultOne, resultTwo] = await Promise.all([
+      buyerOne.mutation('POST', '/orders', raceInput, keyOne),
+      buyerTwo.mutation('POST', '/orders', raceInput, keyTwo),
+    ]);
+    expect([resultOne.status, resultTwo.status].sort()).toEqual([201, 422]);
+    const winnerBuyer = resultOne.status === 201 ? buyerOne : buyerTwo;
+    const winnerKey = resultOne.status === 201 ? keyOne : keyTwo;
+    const winnerBody = resultOne.status === 201 ? resultOne.body : resultTwo.body;
+    const rejected = resultOne.status === 201 ? resultTwo : resultOne;
+    expect(rejected.body.code).toBe('COUPON_EXHAUSTED');
+
+    // An idempotency replay of the winning order must return the same order without consuming another use.
+    const replay = await winnerBuyer.mutation('POST', '/orders', raceInput, winnerKey);
+    expect(replay.status).toBe(201);
+    expect(replay.body.order.id).toBe(winnerBody.order.id);
+
+    const usage = await admin.coupon.findFirstOrThrow({ where: { code: raceCode } });
+    expect(usage.currentUses).toBe(1);
+    expect(winnerBody.order.couponCode).toBe(raceCode);
+    expect(winnerBody.order.totalCents).toBe(4_500);
+  }, 180_000);
+
+  it('clamps the discount to the subtotal and refuses a non-positive total', async () => {
+    const clampSuffix = randomUUID().slice(0, 8);
+    const buyer = await registerBuyer(`coupon-clamp-${clampSuffix}@example.test`);
+
+    const clampCode = `E2E-CLAMP-${clampSuffix.toUpperCase()}`;
+    const fixed = await mgmt.mutation('POST', '/coupons', {
+      code: clampCode, discountType: 'FIXED_AMOUNT', discountValue: 9_999,
+    }, `coupon-${randomUUID()}`);
+    expect(fixed.status).toBe(201);
+    const oversized = await buyer.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode: clampCode,
+    }, `checkout-${randomUUID()}`);
+    expect(oversized.status).toBe(409);
+    expect(oversized.body.code).toBe('INVALID_ORDER_AMOUNT');
+
+    // A 100% discount never reduces the order to zero either.
+    const hundredCode = `E2E-100-${clampSuffix.toUpperCase()}`;
+    const hundred = await mgmt.mutation('POST', '/coupons', {
+      code: hundredCode, discountType: 'PERCENTAGE', discountValue: 100,
+    }, `coupon-${randomUUID()}`);
+    expect(hundred.status).toBe(201);
+    const hundredth = await buyer.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode: hundredCode,
+    }, `checkout-${randomUUID()}`);
+    expect(hundredth.status).toBe(409);
+    expect(hundredth.body.code).toBe('INVALID_ORDER_AMOUNT');
+
+    // The discount applies to the whole subtotal of a multi-quantity order.
+    const multiCode = `E2E-MULTI-${clampSuffix.toUpperCase()}`;
+    const multi = await mgmt.mutation('POST', '/coupons', {
+      code: multiCode, discountType: 'PERCENTAGE', discountValue: 10,
+    }, `coupon-${randomUUID()}`);
+    expect(multi.status).toBe(201);
+    const multiOrder = await buyer.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 2 }],
+      couponCode: multiCode,
+    }, `checkout-${randomUUID()}`);
+    expect(multiOrder.status).toBe(201);
+    expect(multiOrder.body.order.baseAmountCents).toBe(10_000);
+    expect(multiOrder.body.order.discountAmountCents).toBe(1_000);
+    expect(multiOrder.body.order.totalCents).toBe(9_000);
   }, 180_000);
 });
