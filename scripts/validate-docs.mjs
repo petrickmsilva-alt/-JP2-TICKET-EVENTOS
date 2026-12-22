@@ -31,6 +31,8 @@ const expected = {
   '/orders': ['get', 'post'], '/orders/{id}': ['get'], '/orders/{id}/pix': ['get'],
   '/orders/{id}/refresh': ['post'], '/orders/{id}/reconcile': ['post'],
   '/tickets': ['get'], '/tickets/{id}/credential': ['get'], '/checkin/validate': ['post'],
+  '/coupons': ['get', 'post'], '/coupons/{id}': ['get'],
+  '/coupons/{id}/activate': ['post'], '/coupons/{id}/deactivate': ['post'],
   '/webhooks/mercado-pago': ['post'], '/audit': ['get'],
 };
 const methods = new Set(['get', 'post', 'patch', 'put', 'delete']);

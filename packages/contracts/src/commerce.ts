@@ -12,6 +12,7 @@ export const createOrderSchema = z.object({
     ticketBatchId: z.string().uuid(),
     quantity: z.number().int().min(1).max(10),
   }).strict()).min(1).max(20),
+  couponCode: z.string().trim().toUpperCase().max(64).optional(),
 }).strict().refine((value) => new Set(value.items.map((item) => item.ticketBatchId)).size === value.items.length, {
   message: 'Each ticket batch may appear only once', path: ['items'],
 });
@@ -98,6 +99,9 @@ export interface CommerceOrder {
   currencyCode: 'BRL';
   totalAmount: string;
   totalCents: number;
+  couponCode: string | null;
+  discountAmountCents: number;
+  baseAmountCents: number;
   expiresAt: string;
   paidAt: string | null;
   createdAt: string;

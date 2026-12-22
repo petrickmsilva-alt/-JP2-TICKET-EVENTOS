@@ -764,6 +764,95 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CheckinResult'}
         default: {$ref: '#/components/responses/Problem'}
+  /coupons:
+    get:
+      tags: [Comércio]
+      summary: Listar cupons no escopo (internos) ou ativos para a organização (organizador/buyer)
+      description: Apenas equipe interna ou organizador autorizado. Interna lista o escopo efetivo; organizadores só enxergam seus próprios cupons. Não revela cupons de outros tenants.
+      parameters:
+        - name: organizerId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: active
+          in: query
+          schema: {type: boolean}
+        - {$ref: '#/components/parameters/OrderLimit'}
+      responses:
+        '200':
+          description: Cupons no escopo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Comércio]
+      summary: Criar cupom com idempotência e escopo único
+      description: Somente equipe interna com `coupons.manage.platform` (sem organizerId) ou `coupons.manage.organizer` (organizerId obrigatório e APPROVED). O cupom não concede desconto que esvazie o evento; o cálculo fica na reserva transacional.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CreateCoupon'}
+      responses:
+        '201':
+          description: Criação ou replay idempotente
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponMutation'}
+        '409':
+          description: Código já existe (`COUPON_ALREADY_EXISTS`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '422':
+          description: Organizador não aprovado (`ORGANIZER_NOT_APPROVED`) ou regra de negócio
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons/{id}:
+    get:
+      tags: [Comércio]
+      summary: Ler cupom no escopo
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Cupom encontrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Coupon'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons/{id}/activate:
+    post:
+      tags: [Comércio]
+      summary: Ativar cupom com versão otimizista
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CouponLifecycle'}
+      responses:
+        '200':
+          description: Cupom ativado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponMutation'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons/{id}/deactivate:
+    post:
+      tags: [Comércio]
+      summary: Desativar cupom com versão otimizista
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CouponLifecycle'}
+      responses:
+        '200':
+          description: Cupom desativado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponMutation'}
+        default: {$ref: '#/components/responses/Problem'}
   /webhooks/mercado-pago:
     post:
       tags: [Comércio]
@@ -878,6 +967,16 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/CheckinCredentialInput'}
+    CreateCoupon:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CreateCouponInput'}
+    CouponLifecycle:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CouponLifecycleInput'}
     MercadoPagoNotification:
       required: true
       description: Raw body preservado para hash e validação; campos de status no body não confirmam pagamento.
@@ -1386,6 +1485,7 @@ components:
       required: [eventId, items]
       properties:
         eventId: {type: string, format: uuid}
+        couponCode: {type: string, pattern: '^[A-Z0-9]([A-Z0-9_-]{2,63})$', description: Código do cupom aplicado atomicamente na reserva.}
         items:
           type: array
           minItems: 1
@@ -1442,6 +1542,9 @@ components:
         status: {type: string, enum: [PENDING_PAYMENT, PAID, PAYMENT_FAILED, PAYMENT_REVIEW, EXPIRED, CANCELLED, REFUNDED]}
         inventoryStatus: {type: string, enum: [RESERVED, CONFIRMED, RELEASED]}
         currencyCode: {type: string, enum: [BRL]}
+        couponCode: {type: string, nullable: true, description: Código do cupom aplicado ou nulo.}
+        baseAmountCents: {$ref: '#/components/schemas/Money', description: Subtotal do pedido antes do desconto.}
+        discountAmountCents: {$ref: '#/components/schemas/Money', description: Desconto aplicado em centavos.}
         totalAmount: {type: string}
         totalCents: {$ref: '#/components/schemas/Money'}
         expiresAt: {type: string, format: date-time}
@@ -1555,6 +1658,53 @@ components:
             qrPayload: {type: string, description: Idêntico à credential; não contém PII.}
             qrCodeDataUrl: {type: string, pattern: '^data:image/png;base64,'}
             privacy: {type: string}
+    Coupon:
+      type: object
+      required: [id, code, discountType, discountValue, organizerId, startsAt, endsAt, maxUses, currentUses, active, createdAt, updatedAt, version]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string, pattern: '^[A-Z0-9]([A-Z0-9_-]{2,63})$'}
+        description: {type: string, nullable: true}
+        discountType: {type: string, enum: [PERCENTAGE, FIXED_AMOUNT]}
+        discountValue: {type: integer, minimum: 1, description: Percentual 1-100 ou centavos de FIXED_AMOUNT.}
+        organizerId: {type: string, format: uuid, nullable: true}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time, nullable: true}
+        maxUses: {type: integer, minimum: 1, nullable: true}
+        currentUses: {type: integer, minimum: 0}
+        active: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        version: {type: integer, minimum: 1}
+    CouponList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Coupon'}}
+    CouponMutation:
+      type: object
+      required: [coupon]
+      properties:
+        coupon: {$ref: '#/components/schemas/Coupon'}
+    CreateCouponInput:
+      type: object
+      additionalProperties: false
+      required: [code, discountType, discountValue]
+      properties:
+        code: {type: string, pattern: '^[A-Z0-9]([A-Z0-9_-]{2,63})$'}
+        description: {type: string, minLength: 1, maxLength: 200, nullable: true}
+        discountType: {type: string, enum: [PERCENTAGE, FIXED_AMOUNT]}
+        discountValue: {type: integer, minimum: 1}
+        organizerId: {type: string, format: uuid, nullable: true}
+        startsAt: {type: string, format: date-time, nullable: true}
+        endsAt: {type: string, format: date-time, nullable: true}
+        maxUses: {type: integer, minimum: 1, nullable: true}
+    CouponLifecycleInput:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
     CheckinResult:
       type: object
       required: [outcome, detailCode]

@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
 import { ApiError, apiFetch } from '../lib/api';
 import { PermissionBadges, PublicEventCard, type PublicEventView } from './views';
+import { CouponsPanel } from './coupons-panel';
 
 interface OrganizerView {
   id: string; legalName: string; tradeName: string | null; status: string; version: number; isFictitious: boolean;
@@ -203,6 +204,7 @@ export function Jp2App() {
             {events.map((item) => <tr key={item.id}><td>{item.title}<small>{item.slug}</small></td><td>{item.status}</td><td>{item.revision} / {item.version}</td></tr>)}
           </tbody></table></div> : <p className="muted">Nenhum registro ou permissão de leitura.</p>}
         </section>
+        {session.permissions.includes('coupons.read.internal') && <CouponsPanel session={session} organizers={organizers} />}
         {session.permissions.includes('audit.read') && <section className="card" aria-labelledby="audit-title">
           <h2 id="audit-title">Trilha de auditoria</h2>
           <p className="muted">Leitores operacionais devem informar tipo e ID da entidade. O master pode deixar os filtros vazios.</p>

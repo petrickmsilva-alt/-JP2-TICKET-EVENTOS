@@ -274,7 +274,8 @@ export class CheckoutService {
         out_is_fictitious AS is_fictitious, out_event_title AS event_title
       FROM "jp2_commerce"."jp2_reserve_order"(
         ${input.eventId}::uuid, ${JSON.stringify(input.items)}::jsonb, ${minutes},
-        ${settings?.platformOrganizerId ?? null}::uuid, ${settings !== null}
+        ${settings?.platformOrganizerId ?? null}::uuid, ${settings !== null},
+        ${input.couponCode ?? null}::text
       )`;
     } catch (error) {
       mapReserveError(error);
@@ -374,13 +375,15 @@ function mapReserveError(error: unknown): never {
     'INVALID_ORDER_INPUT', 'BUYER_PROFILE_REQUIRED', 'EVENT_NOT_ON_SALE',
     'REAL_SALES_LOCKED', 'THIRD_PARTY_SALES_LOCKED', 'TICKET_BATCH_UNAVAILABLE',
     'CURRENCY_NOT_SUPPORTED', 'TICKET_QUANTITY_INVALID', 'INSUFFICIENT_STOCK',
-    'INSUFFICIENT_SECTOR_CAPACITY', 'INVALID_ORDER_AMOUNT',
+    'INSUFFICIENT_SECTOR_CAPACITY', 'INVALID_ORDER_AMOUNT', 'COUPON_INVALID',
+    'COUPON_EXHAUSTED',
   ];
   const code = codes.find((candidate) => message.includes(candidate));
   if (code) {
     const status = code === 'BUYER_PROFILE_REQUIRED' ? HttpStatus.FORBIDDEN
       : ['REAL_SALES_LOCKED', 'THIRD_PARTY_SALES_LOCKED'].includes(code)
-        ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.CONFLICT;
+        ? HttpStatus.SERVICE_UNAVAILABLE
+        : code.startsWith('COUPON_') ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.CONFLICT;
     throw new ApiException(status, code, 'The order could not be reserved with the requested tickets');
   }
   throw error;

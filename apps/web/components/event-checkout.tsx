@@ -15,6 +15,7 @@ export function EventCheckout({ slug }: { slug: string }) {
   const [checkingSession, setCheckingSession] = useState(true);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [order, setOrder] = useState<Awaited<ReturnType<typeof createOrder>> | null>(null);
+  const [couponCode, setCouponCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idempotencyKeys = useRef(new Map<string, string>());
@@ -46,7 +47,7 @@ export function EventCheckout({ slug }: { slug: string }) {
     if (!catalog || !session || selected.length === 0 || submitting.current) return;
     const items = selected.map(({ ticketBatchId, quantity }) => ({ ticketBatchId, quantity }))
       .sort((left, right) => left.ticketBatchId.localeCompare(right.ticketBatchId));
-    const fingerprint = JSON.stringify({ buyerId: session.user.id, eventId: catalog.id, items });
+    const fingerprint = JSON.stringify({ buyerId: session.user.id, eventId: catalog.id, items, couponCode: couponCode.trim() || null });
     const storageKey = `jp2.checkout.${fingerprint}`;
     let key = idempotencyKeys.current.get(fingerprint) ?? null;
     if (!key) {
@@ -57,7 +58,7 @@ export function EventCheckout({ slug }: { slug: string }) {
     try { window.sessionStorage.setItem(storageKey, key); } catch { /* Storage may be disabled; the in-memory key remains stable. */ }
     submitting.current = true; setBusy(true);
     try {
-      const result = await createOrder({ eventId: catalog.id, items }, key);
+      const result = await createOrder({ eventId: catalog.id, items, couponCode: couponCode.trim() || undefined }, key);
       idempotencyKeys.current.delete(fingerprint);
       try { window.sessionStorage.removeItem(storageKey); } catch { /* Nothing sensitive is persisted. */ }
       setOrder(result);
@@ -98,6 +99,8 @@ export function EventCheckout({ slug }: { slug: string }) {
       </section>
       {selected.length > 0 && <form className="card summary" onSubmit={submit}><h2>Resumo</h2>
         {selected.map((item) => <p key={item.ticketBatchId}>{item.quantity} × {item.title} / {item.batch} <strong>{money(item.priceCents * item.quantity)}</strong></p>)}
+        <label>Cupom (opcional)<input autoCapitalize="characters" maxLength={64} placeholder="WELCOME10" value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} /></label>
+        <p className="muted">O cupom é validado no servidor: se for válido, o valor fica snapshotado no pedido.</p>
         <p className="total">Total: {money(totalCents)}</p>
         {session ? <><p>Comprador: {session.user.email}</p><button disabled={busy || !catalog.onSale} type="submit">{catalog.isFictitious ? 'Reservar evento homologação' : 'Reservar e gerar Pix em TEST'}</button></> : <p className="notice">Entre ou crie sua conta abaixo para continuar. A reserva só é criada após a autenticação.</p>}
       </form>}

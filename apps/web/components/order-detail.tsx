@@ -54,5 +54,10 @@ export function OrderDetail({ orderId, session, reloadKey }: { orderId: string; 
     {order.items && <section className="card"><h2>Itens</h2><div className="table-wrap"><table><thead><tr><th>Ingresso</th><th>Lote</th><th>Quantidade</th><th>Total</th></tr></thead><tbody>
       {order.items.map((item) => <tr key={item.id}><td>{item.ticketTypeName}</td><td>{item.batchName}</td><td>{item.quantity}</td><td>{money(item.totalCents)}</td></tr>)}
     </tbody></table></div></section>}
+    {order.items && <section className="card"><h2>Resumo</h2><dl className="facts">
+      <div><dt>Subtotal</dt><dd>{money(order.baseAmountCents)}</dd></div>
+      {order.discountAmountCents > 0 && <div><dt>Cupom {order.couponCode}</dt><dd>−{money(order.discountAmountCents)}</dd></div>}
+      <div><dt>Total</dt><dd>{money(order.totalCents)}</dd></div>
+    </dl></section>}
   </>;
 }

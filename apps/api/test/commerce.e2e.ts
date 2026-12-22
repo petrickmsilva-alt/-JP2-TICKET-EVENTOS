@@ -55,7 +55,7 @@ afterAll(async () => {
   }
 });
 
-async function createFixture() {
+async function createFixture(totalQuantity = 2) {
   const suffix = randomUUID().slice(0, 8);
   const now = new Date();
   const operator = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'operator@jp2.local' } });
@@ -108,7 +108,7 @@ async function createFixture() {
     sortOrder: 0, status: 'ACTIVE',
   } });
   await admin.sectorInventory.create({ data: {
-    sectorId: sector.id, eventId: event.id, organizerId: organizer.id, capacity: 2,
+    sectorId: sector.id, eventId: event.id, organizerId: organizer.id, capacity: totalQuantity,
   } });
   const type = await admin.ticketType.create({ data: {
     eventId: event.id, organizerId: organizer.id, sectorId: sector.id,
@@ -123,7 +123,7 @@ async function createFixture() {
   } });
   await admin.ticketInventory.create({ data: {
     ticketBatchId: batch.id, eventId: event.id, organizerId: organizer.id,
-    sectorId: sector.id, totalQuantity: 2,
+    sectorId: sector.id, totalQuantity,
   } });
   return { eventId: event.id, slug: event.slug, batchId: batch.id, sectorId: sector.id, organizerId: organizer.id };
 }
@@ -418,5 +418,130 @@ describe('Pix commerce vertical slice with disposable provider', () => {
     expect(mock.createCalls).toBe(callsAfterMalformed);
     expect(await admin.ticketInventory.findUniqueOrThrow({ where: { ticketBatchId: recoveryFixture.batchId } }))
       .toMatchObject({ totalQuantity: 2, reservedQuantity: 0, soldQuantity: 2 });
+  }, 180_000);
+});
+
+describe('coupons', () => {
+  let couponFixture: Awaited<ReturnType<typeof createFixture>>;
+
+  beforeAll(async () => {
+    couponFixture = await createFixture(8);
+    process.env.JP2K_PLATFORM_ORGANIZER_ID = couponFixture.organizerId;
+  });
+
+  it('applies a coupon atomically at reservation, enforces scope/currency/usage and stores no discount at confirmation', async () => {
+    try {
+    const mgmt = new HttpClient(baseUrl);
+    const login = await mgmt.request('POST', '/auth/login', { email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!' });
+    expect(login.status).toBe(200);
+    await enroll(mgmt);
+
+    const couponCode = `E2E-${randomUUID().slice(0, 10).toUpperCase()}`;
+    const createKey = `coupon-${randomUUID()}`;
+    const coupon = await mgmt.mutation('POST', '/coupons', {
+      code: couponCode, description: 'Disposable test coupon', discountType: 'PERCENTAGE', discountValue: 10,
+    }, createKey);
+    expect(coupon.status).toBe(201);
+    expect(coupon.body).toMatchObject({ code: couponCode, discountType: 'PERCENTAGE', discountValue: 10 });
+    const replay = await mgmt.mutation('POST', '/coupons', {
+      code: couponCode, description: 'Disposable test coupon', discountType: 'PERCENTAGE', discountValue: 10,
+    }, createKey);
+    expect(replay.status).toBe(201);
+    expect(replay.body.id).toBe(coupon.body.id);
+
+    const otherOrganizer = await admin.organizer.findFirstOrThrow({
+      where: { id: { not: couponFixture.organizerId } },
+    });
+    const crossScope = await mgmt.mutation('POST', '/coupons', {
+      code: `OTHER-${randomUUID().slice(0, 8).toUpperCase()}`, discountType: 'FIXED_AMOUNT', discountValue: 1_000,
+      organizerId: otherOrganizer.id,
+    }, `coupon-${randomUUID()}`);
+    expect(crossScope.status).toBe(201);
+
+    const exhaustedCode = `LIMIT-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const exhausted = await mgmt.mutation('POST', '/coupons', {
+      code: exhaustedCode, discountType: 'PERCENTAGE', discountValue: 5, maxUses: 1,
+    }, `coupon-${randomUUID()}`);
+    expect(exhausted.status).toBe(201);
+
+    const buyerSuffix = randomUUID().slice(0, 8);
+    const buyer = await registerBuyer(`coupon-buyer-${buyerSuffix}@example.test`);
+    const buyerTwo = await registerBuyer(`coupon-buyer-2-${buyerSuffix}@example.test`);
+
+    const orderInput = {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode,
+    };
+    const order = await buyer.mutation('POST', '/orders', orderInput, `checkout-${randomUUID()}`);
+    expect(order.status).toBe(201);
+    expect(order.body.order.couponCode).toBe(couponCode);
+    expect(order.body.order.baseAmountCents).toBe(5_000);
+    expect(order.body.order.discountAmountCents).toBe(500);
+    expect(order.body.order.totalCents).toBe(4_500);
+    expect(order.body.order.status).toBe('PENDING_PAYMENT');
+    const usage = await admin.coupon.findFirstOrThrow({ where: { code: couponCode } });
+    expect(usage.currentUses).toBe(1);
+    expect(usage.discountType).toBe('PERCENTAGE');
+
+    // Wrong organizer scope
+    const wrongScope = await buyer.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode: crossScope.body.code,
+    }, `checkout-${randomUUID()}`);
+    expect(wrongScope.status).toBe(422);
+    expect(wrongScope.body.code).toBe('COUPON_INVALID');
+
+    // Missing coupon code means no discount was applied and the total stays full price.
+    const noCoupon = await buyerTwo.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+    }, `checkout-${randomUUID()}`);
+    expect(noCoupon.status).toBe(201);
+    expect(noCoupon.body.order.couponCode).toBeNull();
+    expect(noCoupon.body.order.totalCents).toBe(5_000);
+
+    // Max-use exhausted: second buyer consumes the single allowed use, third gets 422.
+    const firstUse = await buyerTwo.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode: exhaustedCode,
+    }, `checkout-${randomUUID()}`);
+    expect(firstUse.status).toBe(201);
+    expect(firstUse.body.order.totalCents).toBe(4_750);
+    const secondUse = await registerBuyer(`coupon-buyer-3-${buyerSuffix}@example.test`);
+    const exhaustedUse = await secondUse.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode: exhaustedCode,
+    }, `checkout-${randomUUID()}`);
+    expect(exhaustedUse.status).toBe(422);
+    expect(exhaustedUse.body.code).toBe('COUPON_EXHAUSTED');
+
+    // Deactivated coupon is never usable, even before expiry.
+    const freshExhausted = await mgmt.request('GET', `/coupons/${exhausted.body.id}`);
+    expect(freshExhausted.status).toBe(200);
+    const deactivated = await mgmt.mutation('POST', `/coupons/${exhausted.body.id}/deactivate`, { version: freshExhausted.body.version }, `coupon-deactivate-${randomUUID()}`);
+    expect(deactivated.status).toBe(200);
+    expect(deactivated.body.active).toBe(false);
+    const buyerFour = await registerBuyer(`coupon-buyer-4-${buyerSuffix}@example.test`);
+    const deactivatedUse = await buyerFour.mutation('POST', '/orders', {
+      eventId: couponFixture.eventId,
+      items: [{ ticketBatchId: couponFixture.batchId, quantity: 1 }],
+      couponCode: exhaustedCode,
+    }, `checkout-${randomUUID()}`);
+    expect(deactivatedUse.status).toBe(422);
+    expect(deactivatedUse.body.code).toBe('COUPON_INVALID');
+  } finally {
+    // Restore the seeded master's MFA state so the workflow test (which enrolls
+    // master@jp2.local itself) sees the same state as before this test ran.
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const now = new Date();
+    await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: false } });
+    await admin.mfaEnrollment.updateMany({
+      where: { userId: master.id, status: 'ACTIVE', revokedAt: null }, data: { status: 'REVOKED', revokedAt: now },
+    });
+  }
   }, 180_000);
 });

@@ -3,6 +3,7 @@ export * from './organizers';
 export * from './events';
 export * from './documents';
 export * from './commerce';
+export * from './coupons';
 
 export interface ApiProblem {
   type: string;

@@ -11,6 +11,7 @@ export function OrderStatus({ order }: { order: CommerceOrder }) {
     <div className="section-heading">
       <div><p className="eyebrow">PEDIDO {order.id}</p><h2>{labels[order.status] ?? order.status}</h2></div>
       <strong>{money(order.totalCents)}</strong>
+      {order.discountAmountCents > 0 && <span className="muted">Cupom {order.couponCode}: −{money(order.discountAmountCents)}</span>}
     </div>
     <dl className="facts">
       <div><dt>Pagamento</dt><dd>{order.payment?.status ?? 'Não criado'}</dd></div>

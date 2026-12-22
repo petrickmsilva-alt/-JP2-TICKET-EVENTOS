@@ -12,6 +12,8 @@ export interface OrderPresentationRecord {
   inventoryStatus: string;
   currencyCode: string;
   totalAmount: bigint;
+  couponCode?: string | null;
+  discountAmount?: bigint | null;
   expiresAt: Date;
   paidAt: Date | null;
   createdAt: Date;
@@ -52,6 +54,9 @@ export function presentOrder(order: OrderPresentationRecord): Record<string, unk
     currencyCode: order.currencyCode,
     totalAmount: order.totalAmount.toString(),
     totalCents: safeInteger(order.totalAmount),
+    couponCode: order.couponCode ?? null,
+    discountAmountCents: safeInteger(order.discountAmount ?? 0n),
+    baseAmountCents: safeInteger(order.totalAmount + (order.discountAmount ?? 0n)),
     expiresAt: iso(order.expiresAt),
     paidAt: iso(order.paidAt),
     createdAt: iso(order.createdAt),

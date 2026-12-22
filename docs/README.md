@@ -22,7 +22,7 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [DATABASE_SCHEMA.md](architecture/DATABASE_SCHEMA.md) | Esquema lógico PostgreSQL, isolamento por organizador, estados, estoque, pagamentos, ingressos, check-in e ledger. | DB-001 a DB-010 |
 | [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 71 ações, quatro perfis humanos, entidades não humanas, SoD e 17 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T17 |
 | [ROADMAP.md](ROADMAP.md) | Ordem de construção, dependências, responsabilidades e definição de pronto. | Planejamento e gates de execução |
-| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation e do slice comercial, segurança, schemas e RFC 7807. | 42 paths e 50 operações implementadas |
+| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation e do slice comercial (inclui cupons), segurança, schemas e RFC 7807. | 46 paths e 55 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
 | [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
 | [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |

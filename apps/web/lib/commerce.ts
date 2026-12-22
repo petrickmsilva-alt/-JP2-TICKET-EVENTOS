@@ -1,9 +1,10 @@
 import { apiFetch, ApiError, type ApiProblem } from './api';
 import type {
   CommerceCatalog, CommerceOrder, CommercePix, CommerceTicket, CommerceTicketCredential, SessionResponse,
+  CouponView, CreateCouponInput, CouponListQuery,
 } from '@jp2/contracts';
 
-export type { CommerceCatalog, CommerceOrder, CommercePix, CommerceTicket, CommerceTicketCredential, SessionResponse };
+export type { CommerceCatalog, CommerceOrder, CommercePix, CommerceTicket, CommerceTicketCredential, SessionResponse, CouponView, CreateCouponInput, CouponListQuery };
 export { ApiError };
 export type { ApiProblem };
 
@@ -45,7 +46,7 @@ export interface CreateOrderResponse {
   correlationId?: string;
 }
 
-export function createOrder(input: { eventId: string; items: Array<{ ticketBatchId: string; quantity: number }> }, idempotencyKey: string): Promise<CreateOrderResponse> {
+export function createOrder(input: { eventId: string; items: Array<{ ticketBatchId: string; quantity: number }>; couponCode?: string | undefined }, idempotencyKey: string): Promise<CreateOrderResponse> {
   return apiFetch<CreateOrderResponse>('/orders', {
     method: 'POST', body: input, headers: { 'idempotency-key': idempotencyKey },
   });
@@ -86,4 +87,26 @@ export function readableError(error: unknown): string {
     return `${error.problem.detail}${suffix}`;
   }
   return error instanceof Error ? error.message : 'Erro inesperado.';
+}
+
+/** Coupon management (internal teams). */
+export function listCoupons(query: Partial<CouponListQuery> = {}): Promise<{ items: CouponView[] }> {
+  const params = new URLSearchParams();
+  if (query.organizerId) params.set('organizerId', query.organizerId);
+  if (query.active !== undefined) params.set('active', String(query.active));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const suffix = params.toString();
+  return apiFetch<{ items: CouponView[] }>(`/coupons${suffix ? `?${suffix}` : ''}`);
+}
+
+export function createCoupon(input: CreateCouponInput, idempotencyKey: string): Promise<{ coupon: CouponView }> {
+  return apiFetch<{ coupon: CouponView }>('/coupons', {
+    method: 'POST', body: input, headers: { 'idempotency-key': idempotencyKey },
+  });
+}
+
+export function setCouponActive(id: string, active: boolean, version: number, idempotencyKey: string): Promise<{ coupon: CouponView }> {
+  return apiFetch<{ coupon: CouponView }>(`/coupons/${encodeURIComponent(id)}/${active ? 'activate' : 'deactivate'}`, {
+    method: 'POST', body: { version }, headers: { 'idempotency-key': idempotencyKey },
+  });
 }

@@ -44,6 +44,7 @@ model User {
   evaluatedDocumentChecks EventDocumentCheck[] @relation("EventDocumentCheckEvaluator")
   idempotencyKeys   IdempotencyKey[] @relation("IdempotencyPrincipal")
   orders            Order[] @relation("OrderBuyer")
+  coupons           Coupon[] @relation("CouponCreator")
   heldTickets       Ticket[] @relation("TicketHolder")
   checkins          Checkin[] @relation("CheckinActor")
 
@@ -171,6 +172,7 @@ model Organizer {
   idempotencyKeys      IdempotencyKey[] @relation("IdempotencyOrganizer")
   orders               Order[]
   tickets              Ticket[]
+  coupons              Coupon[]
 
   @@map("organizers")
 }
@@ -415,6 +417,8 @@ model Order {
   inventoryStatus  String    @default("RESERVED") @map("inventory_status")
   currencyCode     String    @map("currency_code") @db.Char(3)
   totalAmount      BigInt    @map("total_amount") @db.BigInt
+  couponCode       String?   @map("coupon_code")
+  discountAmount   BigInt    @default(0) @map("discount_amount") @db.BigInt
   expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
   paidAt           DateTime? @map("paid_at") @db.Timestamptz(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -434,6 +438,29 @@ model Order {
   @@index([status, expiresAt])
   @@index([organizerId, createdAt])
   @@map("orders")
+}
+
+model Coupon {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code              String    @unique
+  description       String?
+  discountType      String    @map("discount_type")
+  discountValue     BigInt    @map("discount_value") @db.BigInt
+  organizerId       String?   @map("organizer_id") @db.Uuid
+  startsAt          DateTime  @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt            DateTime? @map("ends_at") @db.Timestamptz(6)
+  maxUses           Int?      @map("max_uses")
+  currentUses       Int       @default(0) @map("current_uses")
+  active            Boolean   @default(true)
+  createdBy         String    @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version           Int       @default(1)
+  organizer         Organizer? @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  creator           User      @relation("CouponCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@index([organizerId, active])
+  @@map("coupons")
 }
 
 model OrderItem {

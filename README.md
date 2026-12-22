@@ -4,7 +4,7 @@ Plataforma da **JP2 BUSINESS Holdings** (holding). A plataforma usa a Tixer apen
 
 > **Direção registrada:** plataforma própria, Mercado Pago + Pix comum. O CNPJ, o recebimento inicial (conta da BroBond em Banco Inter via Mercado Pago) e a plataforma da Masterplay estão em [PAYMENT_PROVIDERS.md](docs/operations/PAYMENT_PROVIDERS.md). Repasse a terceiros e venda de terceiros ficam fora deste slice e dependem de contrato e aceite específicos.
 
-> **Status atual:** foundation Fase 0 + Fase 1 e um **vertical slice comercial executável com provedor descartável**: cadastro de comprador, catálogo, reserva atômica, Orders/Pix, webhook HMAC, reconciliação server-to-server, pedidos, QR de ingresso e check-in online concorrente. API NestJS, PostgreSQL/Prisma/RLS, Web Next.js, OpenAPI e testes estão no repositório. **Nenhum Mercado Pago real foi chamado.** Sandbox/oficial, habilitação da conta, revisão humana e aceites jurídico, fiscal, operacional e de segurança continuam pendentes; não há venda ou dinheiro real.
+> **Status atual:** foundation Fase 0 + Fase 1 e um **vertical slice comercial executável com provedor descartável**: cadastro de comprador, catálogo, reserva atômica com aplicação de cupom (criação/gerenciamento pela equipe interna + reserva atômica), Orders/Pix, webhook HMAC, reconciliação server-to-server, pedidos, QR de ingresso e check-in online concorrente. API NestJS, PostgreSQL/Prisma/RLS, Web Next.js, OpenAPI e testes estão no repositório. **Nenhum Mercado Pago real foi chamado.** Sandbox/oficial, habilitação da conta, revisão humana e aceites jurídico, fiscal, operacional e de segurança continuam pendentes; não há venda ou dinheiro real.
 
 ## Executar a homologação descartável
 
@@ -52,7 +52,7 @@ Para Docker Compose, variáveis, migrations, recovery e bloqueios de produção,
 2. [Modelo de dados e regras de integridade](docs/architecture/DATABASE_SCHEMA.md): entidades, relacionamentos, isolamento por organizador, estados, estoque atômico, webhooks idempotentes, ingressos e razão financeira.
 3. [Matriz de permissões e controle de acesso](docs/security/RBAC_MATRIX.md): quatro perfis humanos, permissões por ação, escopo por organizador/comprador, dispositivos, serviços e segregação de funções.
 4. [Roadmap de construção](docs/ROADMAP.md): fases, portas de decisão, responsabilidades e critérios de aceite.
-5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 42 paths e 50 operações da foundation e do slice comercial, com cookie opaco, CSRF, idempotência e RFC 7807.
+5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 46 paths e 55 operações da foundation e do slice comercial (inclui cupons), com cookie opaco, CSRF, idempotência e RFC 7807.
 6. [Homologação privada no Render](RENDER_HOMOLOGACAO.md): Blueprint free, papel runtime, TLS, segredos, MFA, smoke, rotação e limites remoto/local.
 7. [Deployment e operação local](docs/operations/DEPLOYMENT.md): versões, comandos, variáveis, migrations e pendências de produção.
 8. [Estado e evidências da Fase 0 + Fase 1](docs/implementation/PHASE_0_1_STATUS.md): implementado, testes executados, cobertura RBAC e limites.
