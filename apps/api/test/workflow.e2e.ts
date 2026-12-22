@@ -191,6 +191,27 @@ describe('Phase 1 vertical slice', () => {
     }, key('organizer-b-create-foreign'));
     expect(orgBCreateForeign.status).toBe(403);
 
+    // T05b: the organizer who created or last edited the revision cannot publish it.
+    const selfOwned = await orgB.mutation('POST', '/events', eventInput(
+      organizerB!.id!, 'Evento B próprio', `evento-b-proprio-${randomUUID().slice(0, 8)}`,
+    ), key('organizer-b-create-self'));
+    expect(selfOwned.status).toBe(201);
+    const selfOwnedId = selfOwned.body.id;
+    const selfPublishOwn = await orgB.mutation('POST', `/events/${selfOwnedId}/publish`, {
+      revision: 1, version: 1,
+    }, key('organizer-b-publish-own-self'));
+    expect(selfPublishOwn.status).toBe(403);
+    expect(selfPublishOwn.body.code).toBe('SELF_APPROVAL_DENIED');
+    const selfOwnedEdit = await orgB.mutation('PATCH', `/events/${selfOwnedId}`, {
+      title: 'Evento B próprio editado', version: 1,
+    }, key('organizer-b-edit-own-self'));
+    expect(selfOwnedEdit.status).toBe(200);
+    const selfPublishEdited = await orgB.mutation('POST', `/events/${selfOwnedId}/publish`, {
+      revision: 2, version: 2,
+    }, key('organizer-b-publish-own-edited'));
+    expect(selfPublishEdited.status).toBe(403);
+    expect(selfPublishEdited.body.code).toBe('SELF_APPROVAL_DENIED');
+
     const audit = await approver.request('GET', `/audit?entityType=event&entityId=${eventAId}&limit=100`);
     expect(audit.status).toBe(200);
     expect(audit.body.some((entry: any) => entry.action === 'events.approve.denied')).toBe(true);
