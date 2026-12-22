@@ -36,24 +36,50 @@ function assertRuntimeAttributes(role: RoleAttributes | null): void {
   }
 }
 
-async function assertRuntimeLogin(adminConnectionString: string, password: string): Promise<void> {
+/**
+ * The single authoritative, client-side TLS check for the runtime connection.
+ * Neon's proxy terminates TLS for every connection, so pg_stat_ssl always
+ * reports ssl=false and cannot confirm the handshake — only the client-side
+ * stream state can. Never read pg_stat_ssl from here.
+ */
+export function isAuthorizedTlsStream(stream: unknown): boolean {
+  if (!stream || typeof stream !== 'object') return false;
+  const { authorized, authorizationError } = stream as {
+    authorized?: unknown;
+    authorizationError?: unknown;
+  };
+  return authorized === true && !authorizationError;
+}
+
+/**
+ * Classifies a connect() failure as TLS-related (untrusted certificate,
+ * hostname mismatch, handshake failure) or authentication failure. Anything
+ * else keeps the historical auth-flavored rejection so unrelated controls
+ * and messages are preserved.
+ */
+export function isTlsHandshakeFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /certificate|altnames|self.?signed|hostname.*match|unable to verify|TLS/i.test(message);
+}
+
+export async function assertRuntimeLogin(adminConnectionString: string, password: string): Promise<void> {
   const client = new Client({
     connectionString: withDatabaseSsl(runtimeConnectionString(adminConnectionString, password)),
   });
   try {
     await client.connect();
-  } catch {
+  } catch (error) {
     await client.end().catch(() => {});
+    if (isTlsHandshakeFailure(error)) {
+      throw new Error('Runtime PostgreSQL connection is not encrypted');
+    }
     throw new Error(
       'jp2_runtime exists but RUNTIME_DATABASE_PASSWORD does not authenticate with the configured TLS mode; '
       + 'rotate the role password with a role administrator before deploying',
     );
   }
   try {
-    const result = await client.query<{ ssl: boolean }>(
-      'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()',
-    );
-    if (process.env.DATABASE_SSL && process.env.DATABASE_SSL !== 'disable' && result.rows[0]?.ssl !== true) {
+    if (!isAuthorizedTlsStream(client.connection?.stream)) {
       throw new Error('Runtime PostgreSQL connection is not encrypted');
     }
   } finally {

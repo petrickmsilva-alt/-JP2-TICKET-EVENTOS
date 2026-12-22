@@ -303,6 +303,17 @@ async function runSuite() {
     }
   });
 
+  // --- Structural: the runtime-role verify-full gate is client-side, never pg_stat_ssl.
+  check('runtime-role.ts does not gate the runtime on pg_stat_ssl', () => {
+    const source = readFileSync(path.join(root, 'packages/database/src/runtime-role.ts'), 'utf8');
+    if (/pg_stat_ssl\s+WHERE\s+pid/i.test(source)) {
+      throw new Error('runtime-role.ts must not use pg_stat_ssl to gate the runtime connection');
+    }
+    if (!source.includes('isAuthorizedTlsStream')) {
+      throw new Error('runtime-role.ts must gate the runtime on the client-side certificate check');
+    }
+  });
+
   check('bootstrap validates the Neon target before lock/migrate/seed', () => {
     const source = readFileSync(path.join(root, 'scripts/render/bootstrap.mjs'), 'utf8');
     const neonAt = source.indexOf('assertNeonHomologacaoTarget');
