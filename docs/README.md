@@ -5,12 +5,12 @@
 | Entrega | Estado | Resultado |
 |---|---|---|
 | Marco 1 — Arquitetura, dados e RBAC | Baseline documentada | Arquitetura, modelo lógico e matriz de permissões relacionados entre si. |
-| Foundation Fase 0 + Fase 1 | Executável, sem aceite formal | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados sínteticos da homologação; fases não declaradas concluídas. |
+| Foundation Fase 0 + Fase 1 | Executável, fechada | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados sínteticos da homologação; Fase 1 fechada em 2026-12-22 (aceite da direção, commit `4fb350e`/`d8af733`, PR #3). |
 | Homologação Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
 | Demais fluxos e operação | Planejado/bloqueado por gates | Não iniciar desenvolvimento dependente sem a especificação e as decisões correspondentes. |
-| Vertical slice comercial | Implementado com provedor descartável; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online. |
+| Vertical slice comercial | Implementado com provedor descartável; Fases 2/3 parcial; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online; PAYMENT_FLOW.md produzido em 2026-12-22 para a Fase 2 (não aceito). |
 | Direção Masterplay e piloto Pix | Direção registrada; operação real bloqueada | Marca Masterplay, CNPJ, recebimento inicial pela BroBond em Banco Inter via Mercado Pago, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
-| Fases 2 e 3 | Parciais, não concluídas | Não há visitante, transferência, offline, reembolso, ledger, repasse ou homologação real. |
+| Fases 2 e 3 | Parciais, iniciadas | Fases 2/3 em andamento; cupons, sandbox real e visitante pendentes; transferência, offline, reembolso, ledger e repasse fora do slice. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
 
@@ -26,6 +26,7 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
 | [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
 | [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
+| [PAYMENT_FLOW.md](architecture/PAYMENT_FLOW.md) | Fluxo de pagamento normativo (Fase 2): reserva, Pix, estados, webhook, reconciliação, concorrência, segurança. | Rascunho normativo produzido em 2026-12-22; não aceito; Fase 2 iniciada |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
 
 ## Mapa de rastreabilidade
@@ -48,9 +49,10 @@ Os arquivos abaixo ainda **não foram criados**. O vertical slice existe como im
 
 | Arquivo planejado | Finalidade | Quando produzir |
 |---|---|---|
-| `architecture/PAYMENT_FLOW.md` | Consolidar normativamente checkout, Orders/Pix, webhooks, conciliação, estornos e estados; registrar a dívida de especificação do slice. | Antes do aceite da Fase 2 e de qualquer sandbox com dados reais. |
 | `architecture/TICKETING_FLOW.md` | Consolidar emissão, credencial, entrega, transferência, cancelamento e validação; registrar o escopo parcial atual. | Antes do aceite da Fase 3. |
 | `security/SECURITY_LGPD.md` | Segurança, privacidade, retenção e governança. | Antes de dados pessoais reais; prazos definidos pelos responsáveis. |
+
+`architecture/PAYMENT_FLOW.md` foi produzido (2026-12-22) como rascunho normativo para a Fase 2; antes do aceite da Fase 2 e de qualquer sandbox com dados reais, precisa de revisão humana e aceite formal.
 
 ## Regra de manutenção
 

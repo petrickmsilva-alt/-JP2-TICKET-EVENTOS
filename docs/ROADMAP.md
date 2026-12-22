@@ -118,7 +118,7 @@ Essas escolhas de ferramentas não alteram as regras de negócio. Versões atuai
 5. Adaptador do PSP em sandbox para Pix/cartão, conforme disponibilidade.
 6. Webhooks autenticados, payload bruto restrito, proteção contra replay e idempotência.
 
-**Estado atual — parcial, sem aceite da fase:** estão implementados e testados localmente o portal/página de evento, reserva atômica com expiração, pedidos e snapshots sem cupons, checkout autenticado, adapter Mercado Pago Orders/Pix comum contra mock e webhook HMAC com reconciliação. O pré-requisito normativo `PAYMENT_FLOW.md` ainda não foi formalmente aceitado; isso é uma dívida de especificação registrada, não uma conclusão retroativa da fase. Simulador/sandbox oficial, cartão, cupons, visitante e venda real permanecem pendentes.
+**Estado atual — parcial, sem aceite da fase:** estão implementados e testados localmente o portal/página de evento, reserva atômica com expiração, pedidos e snapshots sem cupons, checkout autenticado, adapter Mercado Pago Orders/Pix comum contra mock e webhook HMAC com reconciliação. Em 2026-12-22 a Fase 2 foi iniciada: `architecture/PAYMENT_FLOW.md` foi produzido como rascunho normativo (docs/README.md, Seção 3) e ainda exige revisão humana e aceite formal antes de qualquer sandbox com dados reais. Simulador/sandbox oficial, cartão, cupons, visitante e venda real permanecem pendentes.
 
 **Critérios de saída**
 
