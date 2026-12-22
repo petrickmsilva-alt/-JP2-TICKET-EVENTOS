@@ -40,7 +40,10 @@ export function runtimeConnectionString(adminConnectionString, password) {
   }
   if (!url.hostname) throw new Error('DATABASE_URL must include a database host');
   url.username = 'jp2_runtime';
-  url.password = password;
+  // Encode the raw password explicitly: the WHATWG URL password setter does not
+  // percent-encode `%`, which corrupts the round-trip through pg-connection-string
+  // for any password containing characters the setter leaves unencoded.
+  url.password = encodeURIComponent(password);
   return url.toString();
 }
 

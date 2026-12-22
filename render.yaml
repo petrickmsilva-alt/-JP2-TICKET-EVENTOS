@@ -1,7 +1,11 @@
-
 # Free, private-by-login homologação using Neon PostgreSQL.
 # The API is intentionally a public web service: free Render web services
 # cannot receive private-network requests. The browser sees only the Web origin.
+#
+# Database: Neon (direct host, no pooler). No `databases:` section is declared
+# in this Blueprint — the approved Neon branch is the only database, and all
+# credentials stay in Render secrets. Do not add a Render Postgres service;
+# it would no longer be resolvable by the Neon identity layer.
 services:
   - type: web
     name: jp2-homologacao-api
@@ -33,6 +37,8 @@ services:
       - {key: DATABASE_URL, sync: false}
       # Verify Neon TLS certificate and hostname.
       - {key: DATABASE_SSL, value: verify-full}
+      # Non-secret approved direct Neon hostname; required by the bootstrap.
+      - {key: NEON_EXPECTED_HOST, value: ep-rough-boat-bm7g7ydr.c-18.us-east-1.aws.neon.tech}
       - {key: RUNTIME_DATABASE_PASSWORD, sync: false}
       - {key: AUTH_ENCRYPTION_KEY, generateValue: true}
       # Confirm these exactly match the assigned Web URL after first sync.

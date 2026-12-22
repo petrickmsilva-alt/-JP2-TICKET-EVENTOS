@@ -49,10 +49,146 @@ interface SchemaObject { name: string; kind: string; identity?: string }
 interface CountRow { table_name: string; count: number }
 interface MarkerRow { fingerprint: string }
 
+// --- Neon homologação target validation -----------------------------------
+//
+// The homologação is deployed against a single approved Neon project/branch.
+// These checks run before any migration, seed, advisory lock or schema
+// mutation: an empty database is not sufficient evidence of safety.
+// All identity reads are SELECT-only and expose no connection strings,
+// passwords or tokens. No DDL, INSERT, UPDATE, DELETE or migrations happen
+// in this section.
+
+export const neonExpectedAdminRole = 'neondb_owner';
+export const neonExpectedRuntimeRole = 'jp2_runtime';
+export const neonExpectedDatabase = 'neondb';
+
+function neonConnectionUrl(raw: string, label: string): URL {
+  if (!raw) throw new Error(`${label} connection string is required`);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`${label} connection string must be a postgresql:// or postgres:// URL`);
+  }
+  if (url.protocol !== 'postgresql:' && url.protocol !== 'postgres:') {
+    throw new Error(`${label} connection string must use postgresql:// or postgres://`);
+  }
+  return url;
+}
+
+function assertNeonHostname(hostname: string, label: string): void {
+  if (!hostname.endsWith('.neon.tech')) {
+    throw new Error(`${label} connection host must be a Neon host ending in .neon.tech`);
+  }
+  if (hostname.includes('-pooler')) {
+    throw new Error(`${label} connection must not use the Neon pooler host (-pooler); direct host is required`);
+  }
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\.neon\.tech$/i.test(hostname)) {
+    throw new Error(`${label} connection host is not a valid Neon hostname`);
+  }
+}
+
+function assertNeonDatabasePath(url: URL, label: string): void {
+  const path = url.pathname.replace(/^\//, '');
+  if (path !== neonExpectedDatabase) {
+    throw new Error(`${label} connection must target database ${neonExpectedDatabase}`);
+  }
+}
+
+function assertNeonUrlIdentity(url: URL, label: string, expectedUser: string): void {
+  let user: string;
+  try {
+    user = decodeURIComponent(url.username);
+  } catch {
+    throw new Error(`${label} connection string has an invalid username`);
+  }
+  if (user !== expectedUser) {
+    throw new Error(`${label} connection must authenticate as ${expectedUser}`);
+  }
+}
+
+/**
+ * Offline, fail-closed validation of the Neon target's URL and environment shape.
+ * Performs no network access and is never a substitute for a live connectivity
+ * check: it only proves the connection string points at the approved Neon
+ * topology. Rejects any host, user, database or TLS mode outside the approved
+ * Neon topology, before any schema change is allowed.
+ */
+export function assertNeonTargetUrlIdentity(
+  adminConnectionString: string,
+  runtimeConnectionString: string,
+): void {
+  const sslMode = process.env.DATABASE_SSL;
+  if (sslMode !== 'verify-full') {
+    throw new Error('DATABASE_SSL must be verify-full for the Neon-backed homologação');
+  }
+
+  const expectedHost = process.env.NEON_EXPECTED_HOST?.trim();
+  if (!expectedHost) {
+    throw new Error('NEON_EXPECTED_HOST is required for the Neon-backed homologação');
+  }
+  assertNeonHostname(expectedHost, 'NEON_EXPECTED_HOST');
+
+  const adminUrl = neonConnectionUrl(adminConnectionString, 'Administrative');
+  const runtimeUrl = neonConnectionUrl(runtimeConnectionString, 'Runtime');
+
+  assertNeonHostname(adminUrl.hostname, 'Administrative');
+  assertNeonHostname(runtimeUrl.hostname, 'Runtime');
+  if (adminUrl.hostname !== expectedHost || runtimeUrl.hostname !== expectedHost) {
+    throw new Error('Connection hostname does not match NEON_EXPECTED_HOST');
+  }
+  assertNeonDatabasePath(adminUrl, 'Administrative');
+  assertNeonDatabasePath(runtimeUrl, 'Runtime');
+  assertNeonUrlIdentity(adminUrl, 'Administrative', neonExpectedAdminRole);
+  assertNeonUrlIdentity(runtimeUrl, 'Runtime', neonExpectedRuntimeRole);
+}
+
+/**
+ * Resolves and reports the exact Neon target this homologação may touch.
+ * Reads only SELECT queries and never claims an identity from anything else.
+ * Rejects any host, user, database or TLS mode outside the approved Neon
+ * topology, before any schema change is allowed.
+ */
+export async function assertNeonHomologacaoTarget(
+  adminConnectionString: string,
+  runtimeConnectionString: string,
+): Promise<void> {
+  assertNeonTargetUrlIdentity(adminConnectionString, runtimeConnectionString);
+
+  const admin = new Client({ connectionString: withDatabaseSsl(adminConnectionString, 'verify-full') });
+  const runtime = new Client({ connectionString: withDatabaseSsl(runtimeConnectionString, 'verify-full') });
+  try {
+    await admin.connect();
+    await runtime.connect();
+    const adminIdentity = await admin.query<{ database: string; user: string }>(
+      'SELECT current_database() AS database, current_user AS "user"',
+    );
+    const runtimeIdentity = await runtime.query<{ database: string; user: string }>(
+      'SELECT current_database() AS database, current_user AS "user"',
+    );
+    const adminResult = adminIdentity.rows[0];
+    const runtimeResult = runtimeIdentity.rows[0];
+    if (adminResult?.database !== neonExpectedDatabase) {
+      throw new Error(`Administrative connection identified database ${adminResult?.database ?? '<unknown>'}, expected ${neonExpectedDatabase}`);
+    }
+    if (adminResult?.user !== neonExpectedAdminRole) {
+      throw new Error(`Administrative connection identified user ${adminResult?.user ?? '<unknown>'}, expected ${neonExpectedAdminRole}`);
+    }
+    if (runtimeResult?.database !== neonExpectedDatabase) {
+      throw new Error(`Runtime connection identified database ${runtimeResult?.database ?? '<unknown>'}, expected ${neonExpectedDatabase}`);
+    }
+    if (runtimeResult?.user !== neonExpectedRuntimeRole) {
+      throw new Error(`Runtime connection identified user ${runtimeResult?.user ?? '<unknown>'}, expected ${neonExpectedRuntimeRole}`);
+    }
+  } finally {
+    await Promise.all([runtime.end().catch(() => {}), admin.end().catch(() => {})]);
+  }
+}
+
 function dedicatedHomologacaoDatabaseError(detail: string): Error {
   return new Error(
     `Homologação bootstrap requires a new, dedicated database; ${detail} `
-    + 'No migration, seed or identity was changed. Use a new Render PostgreSQL instance, not a shared/development database.',
+    + 'No migration, seed or identity was changed. Use a new Neon PostgreSQL branch, not a shared/development database.',
   );
 }
 

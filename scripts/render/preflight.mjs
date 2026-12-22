@@ -1,5 +1,5 @@
 import {
-  databaseRequire, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
+  databaseModule, databaseRequire, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
 } from './shared.mjs';
 
 function certificateAuthorized(client) {
@@ -7,15 +7,33 @@ function certificateAuthorized(client) {
   return stream?.authorized === true && !stream.authorizationError;
 }
 
+// Capture a runtime failure with its stage and SQLSTATE without ever leaking
+// credentials into stderr or the report. Never throw from this helper.
+function describeRuntimeError(error, stage) {
+  const raw = error instanceof Error ? error.message : String(error);
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : null;
+  return { stage, code, message: redact(raw) };
+}
+
 async function preflight() {
   const connectionString = requiredEnv('DATABASE_URL');
   const sslMode = requiredEnv('DATABASE_SSL');
-  requiredEnv('RUNTIME_DATABASE_PASSWORD');
+  const runtimePassword = requiredEnv('RUNTIME_DATABASE_PASSWORD');
   if (!['disable', 'require', 'no-verify', 'verify-full'].includes(sslMode)) {
     throw new Error('DATABASE_SSL must be disable, require, no-verify or verify-full');
   }
   const production = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
-  if (production && sslMode === 'disable') throw new Error('Production preflight forbids plaintext PostgreSQL');
+  if (production && sslMode !== 'verify-full') {
+    throw new Error('Production preflight requires DATABASE_SSL=verify-full for the Neon-backed homologação');
+  }
+
+  // Fail fast on topology/identity problems BEFORE opening any connection or
+  // advisory path: the approved Neon topology must match the blueprint, not
+  // merely connect. This is the same offline validator the bootstrap runs.
+  const { assertNeonTargetUrlIdentity } = databaseModule('homologacao-preflight');
+  const runtimeUrl = runtimeConnectionString(connectionString, runtimePassword);
+  assertNeonTargetUrlIdentity(connectionString, runtimeUrl);
+  console.log('Neon homologação target verified: direct .neon.tech host, neondb/neondb_owner/jp2_runtime, verify-full.');
 
   const { Client } = databaseRequire('pg');
   const client = new Client({ connectionString: withDatabaseSsl(connectionString, sslMode) });
@@ -34,7 +52,8 @@ async function preflight() {
     const runtime = await client.query(
       `SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin, rolinherit,
         has_schema_privilege('jp2_runtime', 'public', 'CREATE') AS schema_create,
-        has_database_privilege('jp2_runtime', current_database(), 'CREATE') AS database_create
+        has_database_privilege('jp2_runtime', current_database(), 'CREATE') AS database_create,
+        has_database_privilege('jp2_runtime', current_database(), 'CONNECT') AS database_connect
        FROM pg_roles WHERE rolname = 'jp2_runtime'`,
     );
     const tls = await client.query('SELECT ssl, version, cipher FROM pg_stat_ssl WHERE pid = pg_backend_pid()');
@@ -58,26 +77,40 @@ async function preflight() {
 
     let runtimeAuthentication = false;
     let runtimeTlsActive = false;
+    let runtimeTlsVersion = null;
+    let runtimeError = null;
     if (runtimeRole) {
       runtimeClient = new Client({
-        connectionString: withDatabaseSsl(
-          runtimeConnectionString(connectionString, process.env.RUNTIME_DATABASE_PASSWORD),
-          sslMode,
-        ),
+        connectionString: withDatabaseSsl(runtimeUrl, sslMode),
       });
+      let runtimeConnected = false;
       try {
         await runtimeClient.connect();
+        runtimeConnected = true;
+        // The TLS handshake + certificate verification are truthful once connect
+        // returns; later query failures must not erase this state.
         runtimeCertificateAuthorized = certificateAuthorized(runtimeClient);
-        await runtimeClient.query('SELECT 1');
-        runtimeAuthentication = true;
-        const runtimeTls = await runtimeClient.query(
-          'SELECT ssl, version, cipher FROM pg_stat_ssl WHERE pid = pg_backend_pid()',
-        );
-        runtimeTlsActive = runtimeTls.rows[0]?.ssl === true;
-      } catch {
-        runtimeAuthentication = false;
-        runtimeTlsActive = false;
-        runtimeCertificateAuthorized = false;
+      } catch (error) {
+        runtimeError = describeRuntimeError(error, 'connect');
+      }
+      if (runtimeConnected) {
+        try {
+          await runtimeClient.query('SELECT 1');
+          runtimeAuthentication = true;
+        } catch (error) {
+          runtimeAuthentication = false;
+          if (!runtimeError) runtimeError = describeRuntimeError(error, 'query');
+        }
+        try {
+          const runtimeTls = await runtimeClient.query(
+            'SELECT ssl, version, cipher FROM pg_stat_ssl WHERE pid = pg_backend_pid()',
+          );
+          runtimeTlsActive = runtimeTls.rows[0]?.ssl === true;
+          runtimeTlsVersion = runtimeTls.rows[0]?.version ?? null;
+        } catch (error) {
+          runtimeTlsActive = false;
+          if (!runtimeError) runtimeError = describeRuntimeError(error, 'tls');
+        }
       }
     }
 
@@ -99,26 +132,25 @@ async function preflight() {
         runtimeRoleSafe: runtimeSafe,
         commerceDefinerExists: Boolean(definer),
         commerceDefinerSafe: definerSafe,
+        runtimeDatabaseConnect: Boolean(runtimeRole?.database_connect),
         runtimeAuthentication,
         tlsActive,
         runtimeTlsActive,
         tlsVersion: tls.rows[0]?.version ?? null,
-        runtimeTlsVersion: null,
+        runtimeTlsVersion,
         administratorCertificateAuthorized,
         runtimeCertificateAuthorized,
+        runtimeError,
         certificateVerified: sslMode === 'verify-full' && administratorCertificateAuthorized
           && runtimeCertificateAuthorized && tlsActive && runtimeTlsActive,
       },
     };
-    if (runtimeClient && runtimeAuthentication) {
-      const runtimeTls = await runtimeClient.query(
-        'SELECT version FROM pg_stat_ssl WHERE pid = pg_backend_pid()',
-      );
-      report.checks.runtimeTlsVersion = runtimeTls.rows[0]?.version ?? null;
-    }
     console.log(JSON.stringify(report, null, 2));
     if (sslMode === 'require' || sslMode === 'no-verify') {
-      console.warn('WARNING: TLS encrypts without authenticating the Postgres certificate; use only for the documented Render internal endpoint.');
+      console.warn('WARNING: TLS encrypts without authenticating the Postgres certificate; the Neon-backed homologação requires verify-full.');
+    }
+    if (runtimeError) {
+      console.error(`Runtime connection failed at ${runtimeError.stage}: ${runtimeError.message}`);
     }
     if (!runtimeRole) {
       console.error('Create jp2_runtime first with a PostgreSQL role administrator; see RENDER_HOMOLOGACAO.md.');
