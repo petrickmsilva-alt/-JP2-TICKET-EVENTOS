@@ -38,7 +38,7 @@ services:
       # Verify Neon TLS certificate and hostname.
       - {key: DATABASE_SSL, value: verify-full}
       # Non-secret approved direct Neon hostname; required by the bootstrap.
-      - {key: NEON_EXPECTED_HOST, value: ep-rough-boat-bm7g7ydr.c-18.us-east-1.aws.neon.tech}
+      - {key: NEON_EXPECTED_HOST, value: ep-odd-hat-bmsxaab4.c-18.us-east-1.aws.neon.tech}
       - {key: RUNTIME_DATABASE_PASSWORD, sync: false}
       - {key: AUTH_ENCRYPTION_KEY, generateValue: true}
       # Confirm these exactly match the assigned Web URL after first sync.
