@@ -6,36 +6,22 @@ import {
 } from './homologacao-config';
 import { withDatabaseSsl } from './connection';
 import { roleDefinitions, seedCategories } from './seed-catalog';
+import { loadSchemaInventory, type SchemaInventory } from './schema-inventory';
 
-// Keep in sync with @@map in prisma/schema.prisma and Prisma's migration table.
-const foundationTables = [
-  '_prisma_migrations', 'users', 'roles', 'permissions', 'role_permissions', 'user_roles',
-  'sessions', 'mfa_enrollments', 'organizers', 'organizer_contracts', 'event_categories',
-  'venues', 'events', 'event_revisions', 'sectors', 'sector_inventories', 'ticket_types',
-  'ticket_batches', 'ticket_inventories', 'document_requirements', 'organizer_documents',
-  'event_documents', 'event_document_checks', 'idempotency_keys', 'auth_rate_limit_buckets',
-  'audit_logs', 'homologacao_runtime_state',
-  'orders', 'order_items', 'payments', 'payment_events', 'payment_webhook_events', 'tickets', 'checkins',
-] as const;
-// Update with schema migrations. Identity arguments also reject unexpected overloads.
-const foundationRoutines = new Map([
-  ['jp2_validate_user_role', ''],
-  ['jp2_guard_organizer_transition', ''],
-  ['jp2_guard_event_transition', ''],
-  ['jp2_set_updated_at', ''],
-  ['jp2_prevent_modification', ''],
-  ['jp2_current_user_id', ''],
-  ['jp2_is_internal', ''],
-  ['jp2_current_organizer_ids', ''],
-  ['jp2_commerce.jp2_register_buyer', 'p_email_normalized text, p_email text, p_full_name text, p_password_hash text'],
-  ['jp2_commerce.jp2_reserve_order', 'p_event_id uuid, p_items jsonb, p_minutes integer, p_platform_organizer_id uuid, p_real_sales_configured boolean'],
+// Residual homologação tables whose contents are validated by dedicated checks
+// (identities, catalog, tenant history, audit trail). Everything else — every
+// other table the schema maps — must be empty for a dedicated, homologação-safe
+// database. The set is derived at runtime from the schema inventory, never from
+// a hand-maintained list that can drift away from the real schema.
+const expectedResidualTables = new Set([
+  'users', 'roles', 'permissions', 'role_permissions', 'user_roles',
+  'event_categories', 'organizers', 'organizer_contracts', 'venues', 'events',
+  'event_revisions', 'audit_logs', 'homologacao_runtime_state',
 ]);
-const businessTablesThatMustBeEmpty = [
-  'sectors', 'sector_inventories', 'ticket_types', 'ticket_batches', 'ticket_inventories',
-  'document_requirements', 'organizer_documents', 'event_documents', 'event_document_checks',
-  'idempotency_keys', 'orders', 'order_items', 'payments', 'payment_events',
-  'payment_webhook_events', 'tickets', 'checkins',
-] as const;
+
+function businessTablesFor(inventory: SchemaInventory): string[] {
+  return inventory.tables.filter((table) => !expectedResidualTables.has(table));
+}
 const expectedUsers = new Map<string, string>(homologacaoExpectedUsers.map((user) => [user.email, user.fullName]));
 const expectedRoles = new Set(roleDefinitions.map((role) => role.code));
 const expectedPermissions = new Set(permissionCatalog.map((permission) => permission.code));
@@ -266,13 +252,24 @@ async function readSchema(client: Client): Promise<SchemaObject[]> {
   ];
 }
 
-function assertCompleteSchema(objects: SchemaObject[]): void {
+/**
+ * Validates that the schema objects present in the database match the official
+ * application schema — the same tables, views and routines that the repository's
+ * migrations produce. Every object is checked against the derived inventory;
+ * unknown, missing or partial objects are all loud errors.
+ */
+function assertCompleteSchema(objects: SchemaObject[], inventory: SchemaInventory): void {
   const tableNames = new Set(objects.filter((object) => object.kind === 'table').map((object) => object.name));
-  const unexpected = objects.filter((object) => (
-    object.kind === 'routine'
-      ? foundationRoutines.get(object.name) !== object.identity
-      : object.kind !== 'table' || !(foundationTables as readonly string[]).includes(object.name)
-  ));
+  const routineNames = new Set(objects.filter((object) => object.kind === 'routine').map((object) => object.name));
+  const viewNames = new Set(objects.filter((object) => object.kind === 'view').map((object) => object.name));
+  const expectedTables = new Set([...inventory.tables, '_prisma_migrations']);
+  const expectedViews = new Set(inventory.views);
+  const unexpected = objects.filter((object) => {
+    if (object.kind === 'table') return !expectedTables.has(object.name);
+    if (object.kind === 'view') return !expectedViews.has(object.name);
+    if (object.kind === 'routine') return inventory.routines.get(object.name) !== object.identity;
+    return true;
+  });
   if (unexpected.length > 0) {
     throw dedicatedHomologacaoDatabaseError(
       `found unexpected object(s): ${unexpected.map((object) => (
@@ -280,14 +277,51 @@ function assertCompleteSchema(objects: SchemaObject[]): void {
       )).join(', ')}`,
     );
   }
-  const routineNames = new Set(objects.filter((object) => object.kind === 'routine').map((object) => object.name));
-  if (routineNames.size !== foundationRoutines.size
-    || [...foundationRoutines.keys()].some((name) => !routineNames.has(name))) {
+  if (routineNames.size !== inventory.routines.size || [...inventory.routines.keys()].some((name) => !routineNames.has(name))) {
     throw dedicatedHomologacaoDatabaseError('found a partial or unknown application routine schema');
   }
-  const expected = new Set(foundationTables);
-  if (tableNames.size !== expected.size || [...expected].some((table) => !tableNames.has(table))) {
+  if (tableNames.size !== expectedTables.size || [...expectedTables].some((table) => !tableNames.has(table))) {
     throw dedicatedHomologacaoDatabaseError('found a partial or unknown application schema');
+  }
+  if (viewNames.size !== expectedViews.size || [...expectedViews].some((view) => !viewNames.has(view))) {
+    throw dedicatedHomologacaoDatabaseError('found a partial or unknown application view schema');
+  }
+}
+
+interface MigrationHistoryRow { migration_name: string; finished_at: string | null; rolled_back_at: string | null }
+
+/**
+ * Validates the migration history table: every recorded migration must be an
+ * official repository migration, completed and never rolled back, and (in
+ * post-migration calls) every official migration must be recorded as applied.
+ */
+async function assertMigrationHistory(
+  client: Client,
+  inventory: SchemaInventory,
+  { requireAllApplied }: { requireAllApplied: boolean },
+): Promise<void> {
+  const result = await client.query<MigrationHistoryRow>(
+    'SELECT migration_name, finished_at, rolled_back_at FROM public._prisma_migrations',
+  );
+  const known = new Set(inventory.migrationNames);
+  const applied = new Set<string>();
+  for (const row of result.rows) {
+    if (!known.has(row.migration_name)) {
+      throw dedicatedHomologacaoDatabaseError(`found a non-official migration in the history: ${row.migration_name}`);
+    }
+    if (row.finished_at === null) {
+      throw dedicatedHomologacaoDatabaseError(`found an incomplete migration in the history: ${row.migration_name}`);
+    }
+    if (row.rolled_back_at !== null) {
+      throw dedicatedHomologacaoDatabaseError(`found a rolled-back migration in the history: ${row.migration_name}`);
+    }
+    applied.add(row.migration_name);
+  }
+  if (requireAllApplied) {
+    const missing = inventory.migrationNames.filter((name) => !applied.has(name));
+    if (missing.length > 0) {
+      throw dedicatedHomologacaoDatabaseError(`found unapplied official migration(s): ${missing.join(', ')}`);
+    }
   }
 }
 
@@ -351,7 +385,7 @@ async function readMarker(client: Client): Promise<MarkerRow[]> {
 }
 
 /** Validates residual data without requiring a partially seeded known catalog to be complete. */
-async function assertHomologacaoData(client: Client): Promise<void> {
+async function assertHomologacaoData(client: Client, inventory: SchemaInventory): Promise<void> {
   const users = await client.query<{ email: string; name: string }>(
     'SELECT email_normalized AS email, full_name AS name FROM public.users',
   );
@@ -451,7 +485,7 @@ async function assertHomologacaoData(client: Client): Promise<void> {
     throw dedicatedHomologacaoDatabaseError('found residual or conflicting event revisions');
   }
 
-  await assertNoApplicationRows(client, businessTablesThatMustBeEmpty, 'found residual business/configuration data in');
+  await assertNoApplicationRows(client, businessTablesFor(inventory), 'found residual business/configuration data in');
   const audits = await client.query<{ action: string; organizer_id: string | null }>(
     'SELECT action, organizer_id FROM public.audit_logs',
   );
@@ -460,52 +494,84 @@ async function assertHomologacaoData(client: Client): Promise<void> {
   }
 }
 
+export type DedicatedHomologacaoState = 'empty' | 'ready' | 'adopt';
+
 /**
- * Runs before migrations/seeds. Empty databases are accepted; every nonempty
- * database must have the complete schema, the keyed marker and only known homologação
- * residues. This prevents the base seed from writing to a shared database.
+ * Runs before migrations/seeds. The three outcomes:
+ *  - 'empty': no application schema exists yet; migrations will create it.
+ *  - 'ready': the complete schema, a valid migration history, the keyed marker
+ *    and only homologação-residues — nothing to adopt.
+ *  - 'adopt': the complete schema, a valid migration history and only
+ *    homologação-residues with NO marker — the database is valid but its marker
+ *    was never initialized, so adoption is permitted (and will happen, inside
+ *    initializeHomologacaoDatabaseMarker, after the migration/seed flow).
+ *
+ * Anything else is a hard error: partial or unexpected schema, an invalid
+ * migration history, a mismatched or duplicate marker, or any real tenant,
+ * business or identity residue rejects the database outright.
  */
 export async function assertDedicatedHomologacaoDatabase(
   adminConnectionString: string,
   runtimeConnectionString: string,
   encryptionKey: string,
-): Promise<'empty' | 'ready'> {
+): Promise<DedicatedHomologacaoState> {
   const fingerprint = homologacaoDatabaseFingerprint(encryptionKey);
+  const inventory = await loadSchemaInventory();
   return withHomologacaoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
     const objects = await readSchema(admin);
     if (objects.length === 0) return 'empty';
-    assertCompleteSchema(objects);
-    assertMarker(await readMarker(admin), fingerprint);
-    await assertHomologacaoData(runtime);
+    assertCompleteSchema(objects, inventory);
+    await assertMigrationHistory(admin, inventory, { requireAllApplied: true });
+    await assertHomologacaoData(runtime, inventory);
+    const marker = await readMarker(admin);
+    if (marker.length === 0) return 'adopt';
+    assertMarker(marker, fingerprint);
     return 'ready';
   });
 }
 
-/** Runs after migrations and before the base seed. Returns true only on first marking. */
+/**
+ * Runs after migrations and before the base seed. Returns true only when the
+ * keyed marker was created in this call. When the database is already fully
+ * migrated and valid but unmarked, this performs a controlled marker adoption:
+ * complete schema, valid migration history, fully-validated homologação data,
+ * then an atomic and idempotent marker insertion — never a DROP, TRUNCATE,
+ * DELETE or other destructive operation.
+ */
 export async function initializeHomologacaoDatabaseMarker(
   adminConnectionString: string,
   runtimeConnectionString: string,
   encryptionKey: string,
 ): Promise<boolean> {
   const fingerprint = homologacaoDatabaseFingerprint(encryptionKey);
+  const inventory = await loadSchemaInventory();
   return withHomologacaoClients(adminConnectionString, runtimeConnectionString, async (admin, runtime) => {
     const objects = await readSchema(admin);
     if (objects.length === 0) throw dedicatedHomologacaoDatabaseError('migrations did not create the application schema');
-    assertCompleteSchema(objects);
+    assertCompleteSchema(objects, inventory);
+    await assertMigrationHistory(admin, inventory, { requireAllApplied: true });
     const marker = await readMarker(admin);
     if (marker.length > 0) {
       assertMarker(marker, fingerprint);
-      await assertHomologacaoData(runtime);
+      await assertHomologacaoData(runtime, inventory);
       return false;
     }
-    const dataTables = foundationTables.filter((table) => (
-      table !== '_prisma_migrations' && table !== 'homologacao_runtime_state'
-    ));
-    await assertNoApplicationRows(runtime, dataTables, 'found application data before marker initialization in');
-    await admin.query(
-      'INSERT INTO public.homologacao_runtime_state (id, key_fingerprint) VALUES (1, $1)',
-      [fingerprint],
-    );
-    return true;
+    // No marker yet: validate every residual homologação identity, tenant entry,
+    // catalog line and migration before creating the marker.
+    await assertHomologacaoData(runtime, inventory);
+    try {
+      await admin.query('BEGIN');
+      await admin.query(
+        'INSERT INTO public.homologacao_runtime_state (id, key_fingerprint) VALUES (1, $1) ON CONFLICT (id) DO NOTHING',
+        [fingerprint],
+      );
+      const verified = await readMarker(admin);
+      assertMarker(verified, fingerprint);
+      await admin.query('COMMIT');
+      return true;
+    } catch (error) {
+      await admin.query('ROLLBACK').catch(() => {});
+      throw error instanceof Error ? error : new Error('homologação marker initialization failed');
+    }
   });
 }
