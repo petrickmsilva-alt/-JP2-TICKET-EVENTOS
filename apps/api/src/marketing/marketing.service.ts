@@ -9,7 +9,9 @@ import {
 import { ApiException } from '../common/api-exception';
 import { DatabaseService } from '../database/database.service';
 import { AuthorizationService } from '../identity/authorization.service';
+import { AuditService } from '../audit/audit.service';
 import type { Principal } from '../identity/principal';
+import type { RequestContext } from '../common/request-context';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
 
 @Injectable()
@@ -18,6 +20,7 @@ export class MarketingService {
     private readonly database: DatabaseService,
     private readonly authorization: AuthorizationService,
     private readonly rateLimit: RateLimitService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -34,25 +37,20 @@ export class MarketingService {
     }
     await this.rateLimit.consume(`marketing:visit:${ip}`, 60, 60);
 
+    if (!parsed.slug) return { recorded: false, eventId: null };
+    const slug = parsed.slug;
     const event = await this.database.withAnonymous((tx) => tx.event.findFirst({
-      where: { slug: parsed.slug, status: 'PUBLISHED' },
+      where: { slug, status: 'PUBLISHED' },
       select: { id: true },
     }));
     if (!event) return { recorded: false, eventId: null };
     const campaignCode = parsed.utmCampaign ? marketingCampaignCodeSchema.parse(parsed.utmCampaign) : null;
-    await this.database.withAnonymous((tx) => tx.marketingVisit.create({
-      data: {
-        eventId: event.id,
-        slug: parsed.slug,
-        originPath: parsed.path ? parsed.path.slice(0, 200) : null,
-        referrerHost: parsed.referrerHost ? parsed.referrerHost.slice(0, 200) : null,
-        utmSource: parsed.utmSource ?? null,
-        utmMedium: parsed.utmMedium ?? null,
-        utmCampaign: campaignCode,
-        utmTerm: parsed.utmTerm ?? null,
-        utmContent: parsed.utmContent ?? null,
-      },
-    }));
+    // Raw INSERT without RETURNING: the marketing_visits SELECT policy is internal-only,
+    // so the RETURNING clause of a model-level create would fail under RLS.
+    await this.database.withAnonymous((tx) => tx.$queryRaw`
+      INSERT INTO marketing_visits ("event_id", "slug", "kind", "origin_path", "referrer_host", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content")
+      VALUES (${event.id}, ${slug}, ${parsed.kind}, ${parsed.path ? parsed.path.slice(0, 200) : null}, ${parsed.referrerHost ? parsed.referrerHost.slice(0, 200) : null}, ${parsed.utmSource ?? null}, ${parsed.utmMedium ?? null}, ${campaignCode}, ${parsed.utmTerm ?? null}, ${parsed.utmContent ?? null})
+    `);
     return { recorded: true, eventId: event.id, campaignCode };
   }
 
@@ -152,6 +150,70 @@ export class MarketingService {
         ticketsIssued: tickets,
         couponsUsed: couponOrders,
         campaigns: [...campaignsMap.values()].sort((left, right) => right.revenueCents - left.revenueCents).slice(0, 25),
+      };
+    });
+  }
+
+  /** Featured/vitrine admin: list featured events (internal only). */
+  async listFeatured(context: RequestContext): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'marketing.campaigns.manage');
+    return this.database.withSystem(async (tx) => {
+      const events = await tx.event.findMany({
+        where: { isFeatured: true, status: 'PUBLISHED' },
+        select: {
+          id: true, title: true, slug: true, startsAt: true, isFeatured: true, featuredOrder: true,
+          category: { select: { code: true, name: true } },
+        },
+        orderBy: [{ featuredOrder: 'asc' }, { startsAt: 'asc' }],
+        take: 24,
+      });
+      return {
+        items: events.map((event) => ({
+          id: event.id,
+          title: event.title,
+          slug: event.slug,
+          startsAt: event.startsAt.toISOString(),
+          isFeatured: event.isFeatured,
+          featuredOrder: event.featuredOrder,
+          category: { code: event.category.code, name: event.category.name },
+        })),
+        total: events.length,
+      };
+    });
+  }
+
+  /** Featured/vitrine admin: pin/unpin an event (internal only). */
+  async setFeatured(context: RequestContext, eventId: string, input: { enabled: boolean; order?: number | undefined; version?: number | undefined }): Promise<Record<string, unknown>> {
+    const { principal, correlationId } = context;
+    this.authorization.assert(principal, 'marketing.campaigns.manage');
+    this.authorization.assertInternal(principal);
+    const parsed = input;
+    return this.database.withPrincipal(principal, async (tx) => {
+      const event = await tx.event.findUnique({ where: { id: eventId }, select: { id: true, status: true, isFeatured: true, featuredOrder: true, version: true } });
+      if (!event) throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Event not found');
+      if (event.status !== 'PUBLISHED') throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'EVENT_NOT_PUBLISHED', 'Only published events can be featured');
+      const updated = await tx.event.update({
+        where: { id: eventId },
+        data: {
+          isFeatured: parsed.enabled,
+          featuredOrder: parsed.enabled ? (parsed.order ?? 0) : null,
+          version: { increment: 1 },
+        },
+        select: { id: true, title: true, slug: true, featuredOrder: true, isFeatured: true },
+      });
+      await this.audit.record(tx, principal, {
+        action: parsed.enabled ? 'marketplace.featured.enabled' : 'marketplace.featured.disabled',
+        entityType: 'event', entityId: eventId, correlationId,
+        before: { isFeatured: event.isFeatured, featuredOrder: event.featuredOrder },
+        after: { isFeatured: updated.isFeatured, featuredOrder: updated.featuredOrder },
+      });
+      return {
+        id: updated.id,
+        title: updated.title,
+        slug: updated.slug,
+        isFeatured: updated.isFeatured,
+        featuredOrder: updated.featuredOrder,
       };
     });
   }

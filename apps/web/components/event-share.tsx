@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { trackConversion } from '../lib/conversion';
 
 interface EventShareProps {
   slug: string;
@@ -26,8 +27,13 @@ export function EventShare({ slug, title }: EventShareProps) {
   const x = `https://twitter.com/intent/tweet?url=${url}&text=${text}`;
   const telegram = `https://t.me/share/url?url=${url}&text=${text}`;
 
+  function trackShare() {
+    trackConversion(slug, 'share', `/eventos/${slug}`);
+  }
+
   async function copyLink() {
     if (!shareUrl) return;
+    trackShare();
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
@@ -43,10 +49,10 @@ export function EventShare({ slug, title }: EventShareProps) {
     <h2 id="share-title">Compartilhe o evento</h2>
     <p className="muted">Campanhas rastreáveis: a URL preserva os parâmetros da campanha ao compartilhar.</p>
     <div className="actions">
-      <a className="button" href={whatsapp} target="_blank" rel="noopener noreferrer nofollow">WhatsApp</a>
-      <a className="secondary" href={facebook} target="_blank" rel="noopener noreferrer nofollow">Facebook</a>
-      <a className="secondary" href={x} target="_blank" rel="noopener noreferrer nofollow">X</a>
-      <a className="secondary" href={telegram} target="_blank" rel="noopener noreferrer nofollow">Telegram</a>
+      <a className="button" href={whatsapp} target="_blank" rel="noopener noreferrer nofollow" onClick={trackShare}>WhatsApp</a>
+      <a className="secondary" href={facebook} target="_blank" rel="noopener noreferrer nofollow" onClick={trackShare}>Facebook</a>
+      <a className="secondary" href={x} target="_blank" rel="noopener noreferrer nofollow" onClick={trackShare}>X</a>
+      <a className="secondary" href={telegram} target="_blank" rel="noopener noreferrer nofollow" onClick={trackShare}>Telegram</a>
       <button type="button" className="secondary" onClick={copyLink}>{copied ? 'Link copiado' : 'Copiar link'}</button>
     </div>
   </section>;

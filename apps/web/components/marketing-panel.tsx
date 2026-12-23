@@ -5,11 +5,13 @@ import type { SessionResponse } from '@jp2/contracts';
 import { ApiError } from '../lib/api';
 import { money } from '../lib/commerce';
 import { listCampaigns, eventMarketingStats, type MarketingCampaignSummary, type EventMarketingStats } from '../lib/marketing';
+import { FeaturedPanel } from './featured-panel';
 
 interface EventRef {
   id: string;
   title: string;
   slug: string;
+  status: string;
 }
 
 function errorMessage(error: unknown): string {
@@ -75,6 +77,8 @@ export function MarketingPanel({ session, events }: { session: SessionResponse; 
           ? <p className="muted">Carregando campanhas…</p>
           : <CampaignTable rows={campaigns} empty="Nenhuma campanha com visitas ou pedidos pagos ainda." />}
       </section>
+
+      <FeaturedPanel session={session} events={events} />
 
       <section className="card" aria-labelledby="event-stats-title">
         <h2 id="event-stats-title">Indicadores por evento</h2>

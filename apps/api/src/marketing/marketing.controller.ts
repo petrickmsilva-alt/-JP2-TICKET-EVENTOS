@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import { z } from 'zod';
-import { marketingVisitCreateSchema, type MarketingVisitCreateInput } from '@jp2/contracts';
+import { featuredFlagSchema, marketingVisitCreateSchema, type FeaturedFlagInput, type MarketingVisitCreateInput } from '@jp2/contracts';
 import { ZodPipe } from '../common/zod.pipe';
 import { requireContext, type ContextRequest } from '../common/request-context';
 import { Public } from '../identity/public.decorator';
@@ -37,5 +37,21 @@ export class MarketingController {
   @Get('events/:id/stats')
   eventStats(@Req() request: ContextRequest, @Param('id', uuidPipe) id: string) {
     return this.marketing.eventStats(requireContext(request).principal, id);
+  }
+
+  /* ---------- Vitrine / destaques (somente interno) ---------- */
+
+  @Get('featured')
+  featured(@Req() request: ContextRequest) {
+    return this.marketing.listFeatured(requireContext(request));
+  }
+
+  @Post('featured/:eventId')
+  @HttpCode(HttpStatus.OK)
+  setFeatured(
+    @Req() request: ContextRequest, @Param('eventId', uuidPipe) eventId: string,
+    @Body(new ZodPipe(featuredFlagSchema)) input: FeaturedFlagInput,
+  ) {
+    return this.marketing.setFeatured(requireContext(request), eventId, input);
   }
 }

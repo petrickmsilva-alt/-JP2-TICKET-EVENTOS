@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { CommerceCatalog, SessionResponse } from '../lib/commerce';
 import { buyerSession, checkoutCatalog, createOrder, logoutBuyer, money, readableError } from '../lib/commerce';
 import { BuyerAuth } from './buyer-auth';
+import { trackConversion } from '../lib/conversion';
 import { OrderStatus } from './order-status';
 
 export function EventCheckout({ slug }: { slug: string }) {
@@ -55,6 +56,7 @@ export function EventCheckout({ slug }: { slug: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(null);
     if (!catalog || !session || selected.length === 0 || submitting.current) return;
+    trackConversion(slug, 'checkout_start', `/eventos/${slug}`);
     const items = selected.map(({ ticketBatchId, quantity }) => ({ ticketBatchId, quantity }))
       .sort((left, right) => left.ticketBatchId.localeCompare(right.ticketBatchId));
     const campaignCode = (() => { try { return window.sessionStorage.getItem(`jp2.mkt.campaign.${slug}`); } catch { return null; } })();

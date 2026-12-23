@@ -4,6 +4,7 @@ import type { Principal } from '../identity/principal';
 import type { DatabaseService } from '../database/database.service';
 import type { AuthorizationService } from '../identity/authorization.service';
 import type { RateLimitService } from '../rate-limit/rate-limit.service';
+import type { AuditService } from '../audit/audit.service';
 import { MarketingService } from './marketing.service';
 
 const INTERNAL_PRINCIPAL = {
@@ -65,9 +66,23 @@ function buildService({
       findUnique: vi.fn().mockResolvedValue({ id: 'event-1', organizerId: 'org-1' }),
     },
     marketingVisit: {
-      create: vi.fn().mockImplementation(async ({ data }) => { createdVisits.push(data); return data; }),
       findMany: vi.fn().mockResolvedValue(visits),
     },
+    $queryRaw: vi.fn().mockImplementation(async (_strings, ...values) => {
+      createdVisits.push({
+        eventId: values[0],
+        slug: values[1],
+        kind: values[2],
+        originPath: values[3],
+        referrerHost: values[4],
+        utmSource: values[5],
+        utmMedium: values[6],
+        utmCampaign: values[7],
+        utmTerm: values[8],
+        utmContent: values[9],
+      });
+      return [];
+    }),
     order: {
       findMany: vi.fn().mockImplementation(async ({ where }: { where?: { status?: string } }) => {
         if (where?.status) return orders.filter((order) => order.status === where.status);
@@ -92,13 +107,18 @@ function buildService({
       return organizerScope;
     }),
   } as unknown as AuthorizationService;
+  const audit = {
+    record: vi.fn().mockImplementation(async () => undefined),
+    captureDenial: vi.fn().mockImplementation(async (_principal, _input, operation) => operation()),
+    recordDenial: vi.fn().mockImplementation(async () => undefined),
+  } as unknown as AuditService;
   const rateLimit = {
     consume: vi.fn().mockImplementation(async () => {
       if (rateLimitThrows) throw Object.assign(new Error('RATE_LIMITED'), { status: HttpStatus.TOO_MANY_REQUESTS, code: 'RATE_LIMITED' });
     }),
   } as unknown as RateLimitService;
   return {
-    service: new MarketingService(database, authorization, rateLimit),
+    service: new MarketingService(database, authorization, rateLimit, audit),
     tx,
     createdVisits,
     rateLimit,
@@ -125,6 +145,7 @@ describe('MarketingService.recordVisit', () => {
     expect(created).not.toHaveProperty('ip');
     expect(created).not.toHaveProperty('sessionId');
     expect(tx.event.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it('returns a silent 202 for unknown events without persisting anything', async () => {
@@ -135,7 +156,7 @@ describe('MarketingService.recordVisit', () => {
     } as never, '203.0.113.10');
     expect(response).toEqual({ recorded: false, eventId: null });
     expect(createdVisits).toHaveLength(0);
-    expect(tx.marketingVisit.create).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('rejects an over-long path/referrer and failure on rate limiting', async () => {
@@ -145,7 +166,7 @@ describe('MarketingService.recordVisit', () => {
       path: '/eventos/evento-homologacao',
       utmCampaign: 'SUMMER-DROP',
     } as never, '203.0.113.10')).rejects.toMatchObject({ code: 'RATE_LIMITED' });
-    expect(tx.marketingVisit.create).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('rejects invalid campaign codes at the schema boundary', async () => {

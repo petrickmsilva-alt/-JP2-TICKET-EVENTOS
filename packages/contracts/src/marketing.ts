@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MARKETPLACE_KINDS } from './marketplace';
 
 /** Sanitized campaign code carried by an event URL (?utm_campaign=...). */
 export const marketingCampaignCodeSchema = z.string().trim().toUpperCase()
@@ -9,7 +10,8 @@ const utmField = z.string().trim().max(120).regex(/^[\p{L}\p{N} _./-]+$/u, 'Only
 
 /** Body for a public campaign visit beacon. No PII, no IPs, no raw URLs. */
 export const marketingVisitCreateSchema = z.object({
-  slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(120),
+  slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(120).optional(),
+  kind: z.enum(MARKETPLACE_KINDS).default('visit'),
   path: z.string().trim().max(200).optional(),
   referrerHost: z.string().trim().max(200).optional(),
   utmSource: utmField,
@@ -17,7 +19,10 @@ export const marketingVisitCreateSchema = z.object({
   utmCampaign: utmField,
   utmTerm: utmField,
   utmContent: utmField,
-}).strict().refine((value) => Boolean(value.utmCampaign || value.utmSource || value.utmMedium || value.utmTerm || value.utmContent), {
+}).strict().refine((value) => {
+  if (value.kind === 'visit') return Boolean(value.utmCampaign || value.utmSource || value.utmMedium || value.utmTerm || value.utmContent);
+  return true;
+}, {
   message: 'At least one UTM parameter is required', path: ['utmCampaign'],
 });
 

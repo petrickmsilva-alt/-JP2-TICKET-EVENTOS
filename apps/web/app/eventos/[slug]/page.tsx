@@ -2,29 +2,8 @@ import type { Metadata } from 'next';
 import { EventCheckout } from '../../../components/event-checkout';
 import { EventShare } from '../../../components/event-share';
 import { EventVisitorTracker } from '../../../components/event-visitor-tracker';
+import { FavoriteButton } from '../../../components/favorite-button';
 import { fetchPublicEventServer } from '../../../lib/public-server';
-
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const { slug } = await params;
-  const event = await fetchPublicEventServer(slug);
-  const description = event?.description ?? 'Ingressos e operação de eventos da Masterplay.';
-  return {
-    title: event?.title ?? 'Evento',
-    description,
-    openGraph: {
-      title: `${event?.title ?? 'Evento'} · Masterplay`,
-      description,
-      type: 'website',
-      locale: 'pt_BR',
-      url: `/eventos/${event?.slug ?? slug}`,
-    },
-    twitter: {
-      card: 'summary',
-      title: `${event?.title ?? 'Evento'} · Masterplay`,
-      description,
-    },
-  };
-}
 
 function jsonLdFor(event: { title: string; description: string | null; startsAt: string; endsAt: string | null; timezone: string; venue: { name: string; city: string; state: string; countryCode: string } }) {
   return {
@@ -51,6 +30,30 @@ function jsonLdFor(event: { title: string; description: string | null; startsAt:
   };
 }
 
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const event = await fetchPublicEventServer(slug);
+  const description = event?.description ?? 'Ingressos e operação de eventos da Masterplay.';
+  const canonical = `/eventos/${event?.slug ?? slug}`;
+  return {
+    title: event?.title ?? 'Evento',
+    description,
+    alternates: { canonical },
+    openGraph: {
+      title: `${event?.title ?? 'Evento'} · Masterplay`,
+      description,
+      type: 'website',
+      locale: 'pt_BR',
+      url: canonical,
+    },
+    twitter: {
+      card: 'summary',
+      title: `${event?.title ?? 'Evento'} · Masterplay`,
+      description,
+    },
+  };
+}
+
 export default async function EventPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const event = await fetchPublicEventServer(slug);
@@ -68,6 +71,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
         />
       )}
+      {event && <FavoriteButton eventId={event.id} />}
       {event && <EventShare slug={event.slug} title={event.title} />}
     </>
   );

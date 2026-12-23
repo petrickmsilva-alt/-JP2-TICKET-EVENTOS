@@ -22,7 +22,11 @@ export function classifyHomologacaoRoute(method: string, path: string): Homologa
     || (method === 'GET' && normalized.startsWith('/public/events/'))
     || (method === 'GET' && normalized === '/public/events')
     // Public storefront beacon: anonymized campaign visits, never business data.
-    || (method === 'POST' && normalized === '/public/marketing/visits')) return 'public';
+    || (method === 'POST' && normalized === '/public/marketing/visits')
+    // Public storefront marketplace reads (catalog, cities, categories, organizer page).
+    || (method === 'GET' && (normalized === '/public/marketplace' || normalized.startsWith('/public/marketplace/')))
+    // Public storefront newsletter consent flow (never business data).
+    || (method === 'POST' && (normalized === '/marketplace/newsletter/subscribe' || normalized === '/marketplace/newsletter/unsubscribe'))) return 'public';
   if (normalized === '/auth' || normalized.startsWith('/auth/')) return 'auth';
   return 'protected';
 }

@@ -69,3 +69,34 @@ td small, .audit-list small { display: block; color: var(--muted); overflow-wrap
 
 .create-form { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .create-form label:last-of-type { grid-column: 1 / -1; }
+
+/* ---------- Fluxo I — Vitrine pública ---------- */
+.featured-strip { margin: 24px 0 20px; }
+.featured-strip .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.featured-strip h2 { font-size: 1.35rem; margin: 0; }
+.featured-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.featured-grid .event-card { background: linear-gradient(180deg, #fff8ec 0%, #fffdf8 100%); border-color: #f0ddb8; }
+
+.marketplace-side { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin: 14px 0; }
+.marketplace-side section { background: var(--surface-2, #fff); border-radius: 14px; padding: 16px; border: 1px solid var(--line, #e3e8ee); }
+.marketplace-side h2 { font-size: 1rem; margin: 0 0 8px; }
+.marketplace-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.marketplace-side a { text-decoration: none; color: inherit; display: block; padding: 4px 0; }
+.marketplace-side a strong.active { color: var(--accent, #2563eb); }
+.marketplace-side a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.checkbox-label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.checkbox-label input { width: 18px; height: 18px; accent-color: var(--accent, #2563eb); }
+
+.marketplace-filters .actions { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; grid-column: 1 / -1; }
+.price-line { font-weight: 750; font-size: 1.05rem; margin: 4px 0; }
+.price-line .muted { font-weight: 500; font-size: .85rem; }
+.badge--muted { background: #eef2f6; color: #33415c; }
+
+.inline-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.inline-form label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 600; }
+.inline-form input { padding: 8px 10px; border: 1px solid var(--line, #e3e8ee); border-radius: 8px; font: inherit; }
+.inline-form.subtle { justify-content: flex-start; margin-top: 10px; }
+
+.newsletter-section { margin-top: 24px; }
+.muted-section { margin-top: 20px; opacity: .92; }
