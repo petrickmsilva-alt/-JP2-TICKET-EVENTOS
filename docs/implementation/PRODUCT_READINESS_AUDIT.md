@@ -31,7 +31,7 @@ Distinção obrigatória entre estados:
 | Testes unitários (turbo) | 8/8 pacotes ✓ — API 65, web 7, contracts 2, permissions 4, database 36 (114 testes) |
 | Integração PostgreSQL (`test:integration`) | 8/8 ✓ (`database.integration.ts`) |
 | E2E HTTP (`e2e`) | 12/12 ✓ — auth 6, commerce 4, documents 1, workflow 1 |
-| `docs:validate` | 46 paths, 55 operações, 62 links ✓ |
+| `docs:validate` | 51 paths, 60 operações, 62 links ✓ |
 | `permissions:check` | 71 ações sincronizadas com RBAC_MATRIX.md ✓ |
 | CI `verify` (GitHub Actions, commit `d31dd2a`) | PASS (1m40s) |
 

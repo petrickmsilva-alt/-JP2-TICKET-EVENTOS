@@ -86,6 +86,12 @@ export class CheckoutService {
       },
     }));
 
+    if (input.campaignCode) {
+      // Campaign attribution runs outside the reservation tx in an internal
+      // context (RLS allows orders UPDATE only internally); a retry re-sets it.
+      await this.database.withSystem((tx) => tx.order.update({ where: { id: local.body.orderId }, data: { campaignCode: input.campaignCode! } }));
+    }
+
     if (local.body.fictitious) {
       const order = await this.loadOwnOrder(principal, local.body.orderId);
       return { order: presentOrder(order), payment: {

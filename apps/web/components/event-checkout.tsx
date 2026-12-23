@@ -28,6 +28,16 @@ export function EventCheckout({ slug }: { slug: string }) {
   }, [slug]);
 
   useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const campaign = (params.get('utm_campaign') ?? '').trim().toUpperCase();
+      if (/^[A-Z0-9]([A-Z0-9-]{0,62}[A-Z0-9])?$/u.test(campaign) && campaign.length <= 64) {
+        window.sessionStorage.setItem(`jp2.mkt.campaign.${slug}`, campaign);
+      }
+    } catch { /* Storage may be disabled; attribution is best-effort. */ }
+  }, [slug]);
+
+  useEffect(() => {
     let active = true;
     void loadCatalog();
     buyerSession().then((result) => {
@@ -47,7 +57,8 @@ export function EventCheckout({ slug }: { slug: string }) {
     if (!catalog || !session || selected.length === 0 || submitting.current) return;
     const items = selected.map(({ ticketBatchId, quantity }) => ({ ticketBatchId, quantity }))
       .sort((left, right) => left.ticketBatchId.localeCompare(right.ticketBatchId));
-    const fingerprint = JSON.stringify({ buyerId: session.user.id, eventId: catalog.id, items, couponCode: couponCode.trim() || null });
+    const campaignCode = (() => { try { return window.sessionStorage.getItem(`jp2.mkt.campaign.${slug}`); } catch { return null; } })();
+    const fingerprint = JSON.stringify({ buyerId: session.user.id, eventId: catalog.id, items, couponCode: couponCode.trim() || null, campaignCode: campaignCode ?? null });
     const storageKey = `jp2.checkout.${fingerprint}`;
     let key = idempotencyKeys.current.get(fingerprint) ?? null;
     if (!key) {
@@ -58,7 +69,7 @@ export function EventCheckout({ slug }: { slug: string }) {
     try { window.sessionStorage.setItem(storageKey, key); } catch { /* Storage may be disabled; the in-memory key remains stable. */ }
     submitting.current = true; setBusy(true);
     try {
-      const result = await createOrder({ eventId: catalog.id, items, couponCode: couponCode.trim() || undefined }, key);
+      const result = await createOrder({ eventId: catalog.id, items, campaignCode: campaignCode ?? undefined, couponCode: couponCode.trim() || undefined }, key);
       idempotencyKeys.current.delete(fingerprint);
       try { window.sessionStorage.removeItem(storageKey); } catch { /* Nothing sensitive is persisted. */ }
       setOrder(result);

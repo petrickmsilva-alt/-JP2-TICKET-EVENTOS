@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { marketingCampaignCodeSchema } from './marketing';
 
 export const registerBuyerSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -13,6 +14,7 @@ export const createOrderSchema = z.object({
     quantity: z.number().int().min(1).max(10),
   }).strict()).min(1).max(20),
   couponCode: z.string().trim().toUpperCase().max(64).optional(),
+  campaignCode: marketingCampaignCodeSchema.optional(),
 }).strict().refine((value) => new Set(value.items.map((item) => item.ticketBatchId)).size === value.items.length, {
   message: 'Each ticket batch may appear only once', path: ['items'],
 });
@@ -100,6 +102,7 @@ export interface CommerceOrder {
   totalAmount: string;
   totalCents: number;
   couponCode: string | null;
+  campaignCode: string | null;
   discountAmountCents: number;
   baseAmountCents: number;
   expiresAt: string;

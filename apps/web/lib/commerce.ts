@@ -46,7 +46,7 @@ export interface CreateOrderResponse {
   correlationId?: string;
 }
 
-export function createOrder(input: { eventId: string; items: Array<{ ticketBatchId: string; quantity: number }>; couponCode?: string | undefined }, idempotencyKey: string): Promise<CreateOrderResponse> {
+export function createOrder(input: { eventId: string; items: Array<{ ticketBatchId: string; quantity: number }>; campaignCode?: string | undefined; couponCode?: string | undefined }, idempotencyKey: string): Promise<CreateOrderResponse> {
   return apiFetch<CreateOrderResponse>('/orders', {
     method: 'POST', body: input, headers: { 'idempotency-key': idempotencyKey },
   });

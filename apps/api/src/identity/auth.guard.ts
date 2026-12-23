@@ -20,7 +20,9 @@ export function classifyHomologacaoRoute(method: string, path: string): Homologa
     || (method === 'POST' && normalized === '/auth/login')
     // Public storefront reads (event detail, checkout, catalog) stay public in homologação too.
     || (method === 'GET' && normalized.startsWith('/public/events/'))
-    || (method === 'GET' && normalized === '/public/events')) return 'public';
+    || (method === 'GET' && normalized === '/public/events')
+    // Public storefront beacon: anonymized campaign visits, never business data.
+    || (method === 'POST' && normalized === '/public/marketing/visits')) return 'public';
   if (normalized === '/auth' || normalized.startsWith('/auth/')) return 'auth';
   return 'protected';
 }

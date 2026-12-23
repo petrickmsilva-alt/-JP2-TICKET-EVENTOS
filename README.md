@@ -52,7 +52,7 @@ Para Docker Compose, variáveis, migrations, recovery e bloqueios de produção,
 2. [Modelo de dados e regras de integridade](docs/architecture/DATABASE_SCHEMA.md): entidades, relacionamentos, isolamento por organizador, estados, estoque atômico, webhooks idempotentes, ingressos e razão financeira.
 3. [Matriz de permissões e controle de acesso](docs/security/RBAC_MATRIX.md): quatro perfis humanos, permissões por ação, escopo por organizador/comprador, dispositivos, serviços e segregação de funções.
 4. [Roadmap de construção](docs/ROADMAP.md): fases, portas de decisão, responsabilidades e critérios de aceite.
-5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 46 paths e 55 operações da foundation e do slice comercial (inclui cupons), com cookie opaco, CSRF, idempotência e RFC 7807.
+5. [Contrato OpenAPI](docs/api/API_SPEC.yaml): 51 paths e 60 operações da foundation e do slice comercial (inclui cupons), com cookie opaco, CSRF, idempotência e RFC 7807.
 6. [Homologação privada no Render](RENDER_HOMOLOGACAO.md): Blueprint free, papel runtime, TLS, segredos, MFA, smoke, rotação e limites remoto/local.
 7. [Deployment e operação local](docs/operations/DEPLOYMENT.md): versões, comandos, variáveis, migrations e pendências de produção.
 8. [Estado e evidências da Fase 0 + Fase 1](docs/implementation/PHASE_0_1_STATUS.md): implementado, testes executados, cobertura RBAC e limites.
@@ -114,4 +114,6 @@ Essas pendências bloqueiam somente a implementação ou operação dependente; 
 - Documentos usam storage local privado apenas na homologação; Object Storage durável e backup consistente ficam para a infraestrutura de produção.
 - Redis/BullMQ e MinIO estão no Compose como planejamento, mas não integrados ao código atual.
 - RBAC-T08 e a complementação de T09 dependem de rotas administrativas/financeiras ainda não implementadas; por isso não há declaração de fase concluída.
+- Fluxo C (entrada): página operacional `/checkin` — leitura de QR Code por câmera (progressive enhancement, `BarcodeDetector`) ou credencial manual, validação via `POST /checkin/validate` (MFA obrigatório) e registro de entrada via `GET /checkin/logs`/`GET /checkin/stats` (escopo `checkin.logs.read`, limitado por organizador, sem ator/credenciais).
+- Fluxo D (promoção): captura de `?utm_campaign=`/UTM na página do evento, beacon público `POST /public/marketing/visits` (202, rate-limited por IP, sem PII), atribuição persistida no pedido (`campaignCode`) e páginas de compartilhamento em WhatsApp/Facebook/X/Telegram. Fluxo E: o painel `/admin` consome `GET /marketing/campaigns` (top 25 por receita) e `GET /marketing/events/:id/stats` (visitas, pedidos, receita, ingressos, cupons e campanhas por evento) quando a sessão tem `marketing.campaigns.read`; não há ainda split/repasse nem relatório fiscal completo.
 - Existe somente o vertical slice de checkout autenticado/Pix/ingresso/check-in online com provedor descartável. Não há homologação real, venda de terceiros, split, repasse, reembolso, ledger contábil, checkout para visitante, contingência offline ou módulos especializados.

@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@jp2/database';
+import { checkinLogsQuerySchema, type CheckinLogEntry, type CheckinLogsQueryInput, type CheckinOutcome, type CheckinStats } from '@jp2/contracts';
 import { ApiException } from '../common/api-exception';
 import { iso } from '../common/domain';
 import { DatabaseService } from '../database/database.service';
@@ -78,5 +79,68 @@ export class CheckinService {
         usedAt: iso(usedAt), correlationId,
       };
     });
+  }
+
+  /** Recent, tenant-scoped check-in entries (registro de entrada). Append-only mirror of validated tickets. */
+  async listLogs(principal: Principal, query: CheckinLogsQueryInput): Promise<{ data: CheckinLogEntry[] }> {
+    const parsed = checkinLogsQuerySchema.parse(query);
+    this.authorization.assert(principal, 'checkin.logs.read');
+    const organizerIds = this.authorization.organizerScope(principal, 'checkin.logs.read');
+    const internal = principal.isInternal;
+    if (!internal && (organizerIds === null || organizerIds.length === 0)) {
+      return { data: [] };
+    }
+    const rows = await this.database.withSystem((tx) => tx.checkin.findMany({
+      where: {
+        ...(parsed.eventId ? { eventId: parsed.eventId } : {}),
+        ...(internal ? {} : { organizerId: { in: organizerIds! } }),
+      },
+      select: { id: true, ticketId: true, eventId: true, outcome: true, detailCode: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: parsed.limit,
+    }));
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        ticketId: row.ticketId,
+        eventId: row.eventId,
+        outcome: row.outcome as CheckinOutcome,
+        detailCode: row.detailCode,
+        createdAt: iso(row.createdAt) ?? row.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  /** Per-event entry summary (counts by outcome), tenant-scoped. */
+  async stats(principal: Principal, eventId: string): Promise<CheckinStats> {
+    this.authorization.assert(principal, 'checkin.logs.read');
+    const organizerIds = this.authorization.organizerScope(principal, 'checkin.logs.read');
+    const internal = principal.isInternal;
+    const event = await this.database.withSystem((tx) => tx.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, organizerId: true } }));
+    if (!event) throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Event not found or outside the authorized scope');
+    if (!internal) {
+      const scope = organizerIds ?? [];
+      if (scope.length === 0 || !scope.includes(event.organizerId)) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'ORGANIZER_SCOPE_DENIED', 'Permission denied for this event');
+      }
+    }
+    const rows = await this.database.withSystem((tx) => tx.checkin.findMany({
+      where: { eventId },
+      select: { outcome: true, ticketId: true, createdAt: true },
+    }));
+    const count = (outcome: CheckinOutcome) => rows.filter((row) => row.outcome === outcome).length;
+    const success = count('SUCCESS');
+    const lastSuccessAt = rows.filter((row) => row.outcome === 'SUCCESS').map((row) => row.createdAt).sort((a: Date, b: Date) => b.getTime() - a.getTime())[0];
+    return {
+      eventId: event.id,
+      eventTitle: event.title,
+      total: rows.length,
+      success,
+      duplicate: count('DUPLICATE'),
+      blocked: count('BLOCKED'),
+      invalid: count('INVALID'),
+      distinctTickets: new Set(rows.filter((row) => row.outcome === 'SUCCESS' && row.ticketId).map((row) => row.ticketId)).size,
+      lastSuccessAt: lastSuccessAt ? iso(lastSuccessAt as Date) : null,
+    };
   }
 }

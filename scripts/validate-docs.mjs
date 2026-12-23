@@ -31,9 +31,23 @@ const expected = {
   '/orders': ['get', 'post'], '/orders/{id}': ['get'], '/orders/{id}/pix': ['get'],
   '/orders/{id}/refresh': ['post'], '/orders/{id}/reconcile': ['post'],
   '/tickets': ['get'], '/tickets/{id}/credential': ['get'], '/checkin/validate': ['post'],
+  '/checkin/logs': ['get'], '/checkin/stats': ['get'],
+  '/public/marketing/visits': ['post'],
+  '/marketing/campaigns': ['get'], '/marketing/events/{id}/stats': ['get'],
   '/coupons': ['get', 'post'], '/coupons/{id}': ['get'],
   '/coupons/{id}/activate': ['post'], '/coupons/{id}/deactivate': ['post'],
   '/webhooks/mercado-pago': ['post'], '/audit': ['get'],
+  '/finance/balance': ['get'], '/finance/events/{id}/report': ['get'],
+  '/finance/payouts': ['get', 'post'], '/finance/payouts/{id}': ['get'],
+  '/finance/payouts/{id}/approve': ['post'], '/finance/payouts/{id}/mark-paid': ['post'],
+  '/finance/payouts/{id}/reject': ['post'], '/finance/payouts/{id}/cancel': ['post'],
+  '/finance/payouts/{id}/process': ['post'],
+  '/finance/accounts': ['get', 'post'], '/finance/accounts/{id}': ['get', 'patch'],
+  '/finance/accounts/{id}/history': ['get'], '/finance/accounts/{id}/validate': ['post'],
+  '/finance/provider-configs': ['get', 'post'], '/finance/provider-configs/{id}': ['get', 'patch'],
+  '/finance/provider-configs/{id}/verify': ['post'],
+  '/finance/reconciliation': ['get'],
+  '/webhooks/payouts': ['post'],
 };
 const methods = new Set(['get', 'post', 'patch', 'put', 'delete']);
 const actual = Object.fromEntries(Object.entries(spec.paths ?? {}).map(([route, item]) => [
@@ -48,9 +62,9 @@ if (normalize(actual) !== normalize(expected)) {
 
 const publicRoutes = new Set([
   '/health', '/health/live', '/auth/register', '/auth/login',
-  '/public/events/{slug}', '/public/events/{slug}/checkout', '/webhooks/mercado-pago',
+  '/public/events/{slug}', '/public/events/{slug}/checkout', '/webhooks/mercado-pago', '/webhooks/payouts',
 ]);
-const csrfExempt = new Set(['/auth/register', '/auth/login', '/webhooks/mercado-pago']);
+const csrfExempt = new Set(['/auth/register', '/auth/login', '/webhooks/mercado-pago', '/webhooks/payouts', '/public/marketing/visits']);
 let operationCount = 0;
 for (const [route, item] of Object.entries(spec.paths)) {
   for (const method of Object.keys(item).filter((method) => methods.has(method))) {

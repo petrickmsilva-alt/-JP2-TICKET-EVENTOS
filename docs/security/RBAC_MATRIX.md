@@ -127,8 +127,14 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 |---|---:|---:|---:|---:|---|
 | Ler financeiro interno — `finance.read.internal` | A | C | — | — | Inclui taxa, margem e contas internas; não expor ao organizador. |
 | Ler liquidações — `finance.settlements.read` | A | C | S | — | Organizador somente próprias liquidações autorizadas pelo contrato. |
-| Criar repasse — `finance.payouts.create` | A+ | C | — | — | Liquidação fechada e conciliada, com ledger balanceado. |
+| Criar repasse — `finance.payouts.create` | A+ | C | S | — | Saldo disponível conciliado; organizador solicita só para si próprio. |
 | Aprovar repasse — `finance.payouts.approve` | A+ | C | — | — | Aprovador diferente do criador; modelo comercial aprovado. |
+| Rejeitar repasse — `finance.payouts.reject` | A+ | C | — | — | Recusa interna apenas de REQUESTED, com motivo e auditoria. |
+| Administrar repasses — `finance.payouts.manage` | A+ | C | — | — | Fila, processamento e conciliação; sem grant para organizador. |
+| Ler contas de recebimento — `finance.accounts.read` | A+ | C | S | — | Organizador somente a própria conta; dados bancários nunca saídos de escopo. |
+| Gerenciar contas de recebimento — `finance.accounts.manage` | A+ | C | — | — | Cadastro/habilitação de contas; histórico versionado e auditado. |
+| Cadastrar conta de recebimento própria — `finance.accounts.self.manage` | A+ | C | S | — | Organizador administra somente a própria conta; dados bancários/PII restritos a dono e equipes internas; habilitação e validação são internas. |
+| Configurar provedor PSP — `finance.provider.manage` | A+ | C | — | — | Credenciais cifradas, nunca em resposta ou log; habilitação LIVE é explícita. |
 | Ler ledger — `finance.ledger.read` | A+ | C | — | — | Organizador recebe relatórios, nunca a razão interna completa. |
 | Gerenciar tabelas de taxas — `finance.fees.manage` | A+ | C | — | — | Valores comerciais aprovados; mudança versionada e auditada. |
 

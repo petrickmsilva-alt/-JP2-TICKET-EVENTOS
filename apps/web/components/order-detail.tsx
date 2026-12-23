@@ -57,6 +57,7 @@ export function OrderDetail({ orderId, session, reloadKey }: { orderId: string; 
     {order.items && <section className="card"><h2>Resumo</h2><dl className="facts">
       <div><dt>Subtotal</dt><dd>{money(order.baseAmountCents)}</dd></div>
       {order.discountAmountCents > 0 && <div><dt>Cupom {order.couponCode}</dt><dd>−{money(order.discountAmountCents)}</dd></div>}
+      {order.campaignCode && <div><dt>Campanha</dt><dd>{order.campaignCode}</dd></div>}
       <div><dt>Total</dt><dd>{money(order.totalCents)}</dd></div>
     </dl></section>}
   </>;

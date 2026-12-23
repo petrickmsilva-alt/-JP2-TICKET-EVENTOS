@@ -9,6 +9,8 @@ import {
   type CreateEventPayload,
   type PortalEvent, type PortalOrganizer,
 } from '../lib/portal';
+import { FinancePanel } from './finance-panel';
+import { AccountSection } from './account-section';
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
@@ -199,7 +201,7 @@ export function OrganizerPortal() {
   const profileList = [...new Set(session.roles.map((role) => role.profileType))];
 
   return <main className="container">
-    <nav className="actions" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador">Área do organizador</Link><Link href="/admin">Administração</Link><Link href="/ingressos">Meus ingressos</Link></nav>
+    <nav className="actions" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador">Área do organizador</Link><Link href="/checkin">Check-in</Link><Link href="/admin">Administração</Link><Link href="/ingressos">Meus ingressos</Link></nav>
     <header className="hero">
       <p className="eyebrow">MASTERPLAY · ORGANIZADOR</p>
       <h1>Gestão do organizador</h1>
@@ -219,6 +221,8 @@ export function OrganizerPortal() {
       </tbody></table>}
     </section>
 
+    <AccountSection session={session} organizers={organizers} />
+    <FinancePanel session={session} organizers={organizers} events={events} />
     {showCreate && <section className="card" aria-labelledby="create-title">
       <h2 id="create-title">Criar evento</h2>
       <form className="form-grid" onSubmit={submitCreate}>

@@ -37,6 +37,7 @@ describe('homologação access guard', () => {
     expect(classifyHomologacaoRoute('POST', '/api/v1/auth/login')).toBe('public');
     expect(classifyHomologacaoRoute('GET', '/api/v1/auth/session')).toBe('auth');
     expect(classifyHomologacaoRoute('GET', '/api/v1/public/events/evento-homologacao')).toBe('public');
+    expect(classifyHomologacaoRoute('POST', '/api/v1/public/marketing/visits')).toBe('public');
   });
 
   it('keeps existing public routes unchanged outside homologação mode', async () => {

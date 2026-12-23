@@ -2,8 +2,8 @@ import {
   Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Query, Req,
 } from '@nestjs/common';
 import {
-  checkinCredentialSchema, createOrderSchema, orderListQuerySchema,
-  type CheckinCredentialInput, type CreateOrderInput, type OrderListQuery,
+  checkinCredentialSchema, checkinLogsQuerySchema, createOrderSchema, orderListQuerySchema,
+  type CheckinCredentialInput, type CheckinLogsQueryInput, type CreateOrderInput, type OrderListQuery,
 } from '@jp2/contracts';
 import { z } from 'zod';
 import { ZodPipe } from '../common/zod.pipe';
@@ -18,6 +18,8 @@ import { TicketService } from './ticket.service';
 import { WebhookService } from './webhook.service';
 
 const uuid = new ZodPipe(z.string().uuid());
+const checkinLogsQuery = new ZodPipe(checkinLogsQuerySchema);
+const checkinStatsQuery = new ZodPipe(z.object({ eventId: z.string().uuid() }).strict());
 const ticketQuery = new ZodPipe(z.object({ orderId: z.string().uuid().optional() }).strict());
 
 @Controller('orders')
@@ -95,6 +97,18 @@ export class CheckinController {
   validate(@Req() request: ContextRequest, @Body(new ZodPipe(checkinCredentialSchema)) input: CheckinCredentialInput) {
     const context = requireContext(request);
     return this.checkin.validate(context.principal, input.credential, context.correlationId, context.ip);
+  }
+
+  @Get('logs')
+  logs(@Req() request: ContextRequest, @Query(checkinLogsQuery) query: CheckinLogsQueryInput) {
+    const context = requireContext(request);
+    return this.checkin.listLogs(context.principal, query);
+  }
+
+  @Get('stats')
+  stats(@Req() request: ContextRequest, @Query(checkinStatsQuery) query: { eventId: string }) {
+    const context = requireContext(request);
+    return this.checkin.stats(context.principal, query.eventId);
   }
 }
 

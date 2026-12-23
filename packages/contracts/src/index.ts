@@ -3,8 +3,10 @@ export * from './organizers';
 export * from './events';
 export * from './documents';
 export * from './commerce';
+export * from './checkin';
 export * from './coupons';
 export * from './finance';
+export * from './marketing';
 
 export interface ApiProblem {
   type: string;

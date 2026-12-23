@@ -49,6 +49,13 @@ model User {
   checkins          Checkin[] @relation("CheckinActor")
   refundRequests    Refund[] @relation("RefundRequester")
   refundDecisions   Refund[] @relation("RefundDecider")
+  payoutRequests    Payout[] @relation("PayoutRequester")
+  payoutDecisions   Payout[] @relation("PayoutDecider")
+  providerConfigsCreated PSPProviderConfig[] @relation("ProviderConfigCreatedBy")
+  providerConfigsUpdated PSPProviderConfig[] @relation("ProviderConfigUpdatedBy")
+  payoutAccountsCreated PayoutAccount[] @relation("PayoutAccountCreatedBy")
+  payoutAccountsUpdated PayoutAccount[] @relation("PayoutAccountUpdatedBy")
+  payoutAccountHistory  PayoutAccountHistory[] @relation("PayoutAccountHistoryActor")
 
   @@map("users")
 }
@@ -177,6 +184,8 @@ model Organizer {
   coupons              Coupon[]
   ledgerEntries        LedgerEntry[] @relation("LedgerOrganizer")
   refunds              Refund[] @relation("RefundOrganizer")
+  payouts              Payout[] @relation("PayoutOrganizer")
+  payoutAccount        PayoutAccount? @relation("PayoutAccountOrganizer")
 
   @@map("organizers")
 }
@@ -286,6 +295,7 @@ model Event {
   revisions        EventRevision[]
   documents        EventDocument[]
   documentChecks   EventDocumentCheck[]
+  marketingVisits  MarketingVisit[]
   orders           Order[]
   tickets          Ticket[]
   checkins         Checkin[]
@@ -423,6 +433,7 @@ model Order {
   currencyCode     String    @map("currency_code") @db.Char(3)
   totalAmount      BigInt    @map("total_amount") @db.BigInt
   couponCode       String?   @map("coupon_code")
+  campaignCode     String?   @map("campaign_code")
   discountAmount   BigInt    @default(0) @map("discount_amount") @db.BigInt
   expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
   paidAt           DateTime? @map("paid_at") @db.Timestamptz(6)
@@ -468,6 +479,25 @@ model Coupon {
 
   @@index([organizerId, active])
   @@map("coupons")
+}
+
+model MarketingVisit {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId         String?   @map("event_id") @db.Uuid
+  slug            String
+  originPath      String?   @map("origin_path")
+  referrerHost    String?   @map("referrer_host")
+  utmSource       String?   @map("utm_source")
+  utmMedium       String?   @map("utm_medium")
+  utmCampaign     String?   @map("utm_campaign")
+  utmTerm         String?   @map("utm_term")
+  utmContent      String?   @map("utm_content")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  event           Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, createdAt])
+  @@index([utmCampaign])
+  @@map("marketing_visits")
 }
 
 model OrderItem {
@@ -843,3 +873,111 @@ model Refund {
   @@index([requestedBy])
   @@map("refunds")
 }
+
+model Payout {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId     String    @map("organizer_id") @db.Uuid
+  requestedBy     String    @map("requested_by") @db.Uuid
+  decidedBy       String?   @map("decided_by") @db.Uuid
+  amount          BigInt
+  currencyCode    String    @default("BRL") @map("currency_code") @db.Char(3)
+  status          String    @default("REQUESTED")
+  reason          String
+  providerPayoutId String?  @map("provider_payout_id")
+  providerFailureReason String? @map("provider_failure_reason")
+  correlationId   String    @map("correlation_id") @db.Uuid
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organizer       Organizer @relation("PayoutOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+  requester       User      @relation("PayoutRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
+  decider         User?     @relation("PayoutDecider", fields: [decidedBy], references: [id], onDelete: Restrict)
+
+  @@unique([organizerId, correlationId], name: "payouts_organizer_correlation_idx")
+  @@index([organizerId, status])
+  @@index([requestedBy])
+  @@map("payouts")
+}
+
+model PSPProviderConfig {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerCode         String    @map("provider_code")
+  environment          String
+  enabled              Boolean   @default(false)
+  apiKeyEncrypted      String?   @map("api_key_encrypted")
+  apiSecretEncrypted   String?   @map("api_secret_encrypted")
+  webhookSecretEncrypted String? @map("webhook_secret_encrypted")
+  externalAccountId    String?   @map("external_account_id")
+  transferParams       Json?     @map("transfer_params")
+  lastVerifiedAt       DateTime? @map("last_verified_at") @db.Timestamptz(6)
+  version              Int       @default(1)
+  createdBy            String    @map("created_by") @db.Uuid
+  updatedBy            String    @map("updated_by") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  creator              User      @relation("ProviderConfigCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updater              User      @relation("ProviderConfigUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+
+  @@unique([providerCode, environment], name: "psp_provider_configs_provider_environment_idx")
+  @@map("psp_provider_configs")
+}
+
+model PayoutAccount {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId          String    @unique @map("organizer_id") @db.Uuid
+  beneficiaryName      String    @map("beneficiary_name")
+  documentType         String    @map("document_type")
+  documentEncrypted    String    @map("document_encrypted")
+  documentHash         String    @map("document_hash")
+  bankType             String    @map("bank_type")
+  pixKeyEncrypted      String?   @map("pix_key_encrypted")
+  bankCode             String?   @map("bank_code")
+  bankBranch           String?   @map("bank_branch")
+  bankAccountEncrypted String?   @map("bank_account_encrypted")
+  bankAccountType      String?   @map("bank_account_type")
+  pspAccountId         String?   @map("psp_account_id")
+  validationStatus     String    @default("PENDING_VALIDATION") @map("validation_status")
+  payoutEnabled        Boolean   @default(false) @map("payout_enabled")
+  version              Int       @default(1)
+  createdBy            String    @map("created_by") @db.Uuid
+  updatedBy            String    @map("updated_by") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organizer            Organizer @relation("PayoutAccountOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+  creator              User      @relation("PayoutAccountCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updater              User      @relation("PayoutAccountUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+  history              PayoutAccountHistory[]
+
+  @@map("payout_accounts")
+}
+
+model PayoutAccountHistory {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  accountId   String   @map("account_id") @db.Uuid
+  action      String
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  before      Json?
+  after       Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  account     PayoutAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  actor       User          @relation("PayoutAccountHistoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, createdAt])
+  @@map("payout_account_history")
+}
+model PayoutWebhookEvent {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider        String
+  providerEventId String   @map("provider_event_id")
+  providerPayoutId String  @map("provider_payout_id")
+  event           String
+  payloadHash     String?  @map("payload_hash")
+  status          String   @default("PROCESSED")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([provider, providerEventId], name: "payout_webhook_events_provider_event_unique")
+  @@index([providerPayoutId])
+  @@map("payout_webhook_events")
+}
+

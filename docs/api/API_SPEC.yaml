@@ -46,6 +46,7 @@ tags:
   - name: Eventos
   - name: Comércio
   - name: Auditoria
+  - name: Financeiro
 security:
   - cookieSession: []
 paths:
@@ -750,6 +751,83 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CommerceTicketCredential'}
         default: {$ref: '#/components/responses/Problem'}
+  /checkin/logs:
+    get:
+      tags: [Comércio]
+      summary: Listar registros de entrada (check-in)
+      description: Logs append-only de entradas, scoped por organizador (`checkin.logs.read`). Opcionalmente filtrado por evento e paginação por limite. Não inclui ator nem credenciais.
+      parameters:
+        - name: eventId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        '200':
+          description: Logs recentes de entrada, mais recente primeiro
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckinLogList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /checkin/stats:
+    get:
+      tags: [Comércio]
+      summary: Estatísticas de entrada por evento
+      description: Agregação por evento (total, confirmadas, duplicatas, bloqueadas, inválidas, ingressos únicos e última confirmação). Escopo por `checkin.logs.read`.
+      parameters:
+        - name: eventId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Estatísticas de entrada do evento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckinStats'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketing/visits:
+    post:
+      tags: [Marketing]
+      summary: Beacon de visita pública para atribuição de campanha
+      description: Endpoint público anônimo, idempotente e sem PII (sem IP, sem credenciais). Registra somente UTM e hostname de origem; no modo homologação nenhum dado é persistido. Rate-limited por IP.
+      security: []
+      parameters: []
+      requestBody: {$ref: '#/components/requestBodies/MarketingVisitCreate'}
+      responses:
+        '202':
+          description: Beacon recebido (recorded indica se o evento foi reconhecido)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketingVisitResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/campaigns:
+    get:
+      tags: [Marketing]
+      summary: Resumo de campanhas por receita (top 25)
+      description: Escopado pelo organizador (`marketing.campaigns.read`). Apenas pedidos PAID entram em receita; visitas e pedidos por campanha.
+      parameters: []
+      responses:
+        '200':
+          description: Campanhas agregadas
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketingCampaignList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/events/{id}/stats:
+    get:
+      tags: [Marketing]
+      summary: Estatísticas por evento (visitas, pedidos, receita, ingressos, cupons)
+      description: Escopo por `reports.operational.read` (organizador ou interno).
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Estatísticas do evento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventMarketingStats'}
+        default: {$ref: '#/components/responses/Problem'}
   /checkin/validate:
     post:
       tags: [Comércio]
@@ -905,6 +983,436 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AuditList'}
         default: {$ref: '#/components/responses/Problem'}
+  /finance/balance:
+    get:
+      tags: [Financeiro]
+      summary: Ler saldo conciliado do organizador
+      description: Composto pelo backend a partir do ledger imutável, pedidos pendentes/bloqueados e repasses commitados (REQUESTED, PROCESSING, PAID). Interno exige organizerId explícito; organizador vê apenas o próprio escopo.
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+      responses:
+        '200':
+          description: Saldo conciliado do organizador
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizerBalance'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/events/{id}/report:
+    get:
+      tags: [Financeiro]
+      summary: Relatório financeiro do evento
+      description: Agrega ledger e pedidos do evento no escopo do organizador ou interno. Não expõe registros individuais.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Relatório financeiro do evento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventFinanceReport'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts:
+    get:
+      tags: [Financeiro]
+      summary: Listar repasses no escopo
+      description: Interno lista sem filtro (ou por organizerId); organizador vê apenas os próprios repasses (requestedBy próprio).
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+        - name: status
+          in: query
+          schema: {type: string, enum: [REQUESTED, APPROVED, PROCESSING, PAID, REJECTED, CANCELLED, FAILED, REQUIRES_ACTION]}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Repasses mais recentes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Solicitar repasse do saldo disponível
+      description: Cria repasse REQUESTED do saldo disponível do organizador. Organizador S só solicita para o próprio escopo; exige organizador APPROVED e Idempotency-Key.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutRequest'}
+      responses:
+        '201':
+          description: Repasse REQUESTED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '409':
+          description: Valor acima do saldo disponível (`PAYOUT_EXCEEDS_AVAILABLE`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '422':
+          description: Organizador não aprovado (`ORGANIZER_NOT_APPROVED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}:
+    get:
+      tags: [Financeiro]
+      summary: Ler repasse no escopo
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Repasse encontrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/approve:
+    post:
+      tags: [Financeiro]
+      summary: Aprovar repasse pendente
+      description: Somente interno (`finance.payouts.approve` — Master A+/Operador C). Reserva financeira no ledger (PAYOUT_HOLD), valida conta de recebimento habilitada e envia a transferência ao provedor. Transiciona REQUESTED → APPROVED (aceitação do PSP). O KYC/validação e a habilitação LIVE são fora do escopo de desenvolvimento.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse PROCESSING
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '403':
+          description: Permissão negada (`finance.payouts.approve`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '409':
+          description: Apenas REQUESTED pode ser aprovado (`PAYOUT_NOT_REQUESTED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/mark-paid:
+    post:
+      tags: [Financeiro]
+      summary: Confirmar repasse como pago
+      description: Somente interno (`finance.payouts.approve`). Consulta o PSP e só transiciona para PAID quando o provedor confirma (response ou webhook). Transiciona APPROVED/PROCESSING/REQUIRES_ACTION → PAID ou FAILED.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse PAID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '409':
+          description: Apenas PROCESSING pode ser marcado pago (`PAYOUT_NOT_PROCESSING`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/reject:
+    post:
+      tags: [Financeiro]
+      summary: Rejeitar repasse pendente
+      description: Somente interno. Transiciona REQUESTED → REJECTED com motivo.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutReject'}
+      responses:
+        '200':
+          description: Repasse REJECTED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '409':
+          description: Apenas REQUESTED pode ser rejeitado (`PAYOUT_NOT_REQUESTED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/cancel:
+    post:
+      tags: [Financeiro]
+      summary: Cancelar solicitação de repasse
+      description: Dono do repasse ou interno. Transiciona REQUESTED → CANCELLED. Repasses PROCESSING/PAID/REJECTED/CANCELLED não podem ser cancelados.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse CANCELLED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '403':
+          description: Permissão negada no escopo (`ORGANIZER_SCOPE_DENIED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '409':
+          description: Apenas REQUESTED pode ser cancelado (`PAYOUT_NOT_REQUESTABLE`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/process:
+    post:
+      tags: [Financeiro]
+      summary: Processar repasse (confirmar transferência via PSP)
+      description: Somente interno (`finance.payouts.approve`). Envia a transferência ao PSP com Idempotency-Key e transiciona APPROVED → PROCESSING (ou marca REQUIRES_ACTION em falha de captura). Exige `finance.accounts.read` do escopo para confirmar conta habilitada.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse PROCESSING
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '403':
+          description: Permissão negada
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '409':
+          description: Estado inválido para processamento ou conta não habilitada (`PAYOUT_NOT_APPROVED`, `PAYOUT_ACCOUNT_NOT_ENABLED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts:
+    get:
+      tags: [Financeiro]
+      summary: Listar contas de recebimento
+      description: Organizador S lista a própria conta. Equipe interna lista conforme o escopo (sem filtro ou por organizerId). Nunca expõe documentKey nem pixKey completos.
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+      responses:
+        '200':
+          description: Contas do escopo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Criar conta de recebimento
+      description: Somente `finance.accounts.self.manage` (própria organização) ou `finance.accounts.manage`. Exige Idempotency-Key e CSRF. Contas criadas entram como PENDING_VALIDATION.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/AccountCreate'}
+      responses:
+        '201':
+          description: Conta criada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        '422':
+          description: Document/documentType inválido ou organização não validada
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts/{id}:
+    get:
+      tags: [Financeiro]
+      summary: Ler conta de recebimento
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Conta encontrada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [Financeiro]
+      summary: Atualizar conta de recebimento
+      description: Somente `finance.accounts.self.manage` (próprio escopo) ou `finance.accounts.manage`. Atualiza apenas dados da conta; mudanças de validationStatus ou payoutEnabled são restritas a equipe interna e passam pelo endpoint `/validate`. Exige CSRF, Idempotency-Key e version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/AccountUpdate'}
+      responses:
+        '200':
+          description: Conta atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        '409':
+          description: Conflito de version
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts/{id}/history:
+    get:
+      tags: [Financeiro]
+      summary: Histórico de validação da conta
+      description: Equipe interna apenas (`finance.accounts.manage`). Retorna as submissões de validação da conta com versões, motivos e decisões.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Histórico de validação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidationHistory'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts/{id}/validate:
+    post:
+      tags: [Financeiro]
+      summary: Validar/habilitar/suspender conta
+      description: Somente `finance.accounts.manage`. Transiciona PENDING_VALIDATION → VALIDATED, REJECTED → PENDING_VALIDATION (reabrir), ou marca SUSPENDED. Exige version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/AccountValidate'}
+      responses:
+        '200':
+          description: Conta atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        '409':
+          description: Conflito de version ou transição inválida (`ACCOUNT_INVALID_TRANSITION`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/provider-configs:
+    get:
+      tags: [Financeiro]
+      summary: Listar configurações de provedor PSP
+      description: Equipe interna apenas (`finance.provider.manage`). Nunca expõe apiKey, apiSecret ou webhookSecret — somente apiKeyLast4 e flags `configured`.
+      responses:
+        '200':
+          description: Configurações do PSP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfigList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Criar configuração de provedor PSP
+      description: Somente `finance.provider.manage`. Exige CSRF e Idempotency-Key. apiKey/apiSecret/webhookSecret são enviados uma única vez e nunca reexibidos.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/ProviderConfigCreate'}
+      responses:
+        '201':
+          description: Configuração criada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/provider-configs/{id}:
+    get:
+      tags: [Financeiro]
+      summary: Ler configuração de provedor PSP
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Configuração encontrada (sem segredos)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [Financeiro]
+      summary: Atualizar parâmetros não-sensíveis da configuração
+      description: Somente `finance.provider.manage`. Permite alterar transferParams, enabled e rotação de secrets (reenvio do segredo). Exige version e CSRF.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/ProviderConfigUpdate'}
+      responses:
+        '200':
+          description: Configuração atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        '409':
+          description: Conflito de version ou rotação de segredo exige re-autenticação
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/provider-configs/{id}/verify:
+    post:
+      tags: [Financeiro]
+      summary: Verificar/rodar healthcheck da configuração do provedor PSP
+      description: Somente `finance.provider.manage`. Testa as credenciais contra o PSP e atualiza lastVerifiedAt.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/EmptyJson'}
+      responses:
+        '200':
+          description: Resultado da verificação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        '422':
+          description: Credenciais inválidas ou provedor indisponível
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/reconciliation:
+    get:
+      tags: [Financeiro]
+      summary: Relatório de reconciliação PSP
+      description: Equipe interna apenas (`finance.payouts.manage`). Retorna totais (total de repasses rastreados, por status, divergentes) e os itens divergentes entre ledger e PSP.
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+      responses:
+        '200':
+          description: Relatório de reconciliação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReconciliationReport'}
+        default: {$ref: '#/components/responses/Problem'}
+  /webhooks/payouts:
+    post:
+      tags: [Comércio]
+      summary: Receber notificação de transferência de repasse assinada do PSP
+      description: Rota pública autenticada por HMAC, não por cookie/CSRF. Exige `x-payout-signature` e `x-payout-timestamp` e corpo JSON (até 32 KiB) com `providerPayoutId`, `providerEventId`, `event` e `occurredAt`. O aceite não confirma repasse; o serviço aplica o evento ao repasse na mesma transação que marca o webhook como processado.
+      security: []
+      parameters:
+        - name: x-payout-signature
+          in: header
+          required: true
+          description: 'HMAC-SHA256 do manifesto `providerPayoutId:providerEventId:event:occurredAt:ts`'
+          schema: {type: string}
+        - name: x-payout-timestamp
+          in: header
+          required: true
+          description: 'Timestamp de emissão do evento, em segundos (10 dígitos) ou milissegundos (13 dígitos)'
+          schema: {type: string, pattern: '^[0-9]+$'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutWebhook'}
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutWebhookAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     cookieSession:
@@ -952,6 +1460,120 @@ components:
       description: Escopo por principal, organizador quando aplicável e endpoint; replay com payload diferente retorna 409.
       schema: {type: string, pattern: '^[A-Za-z0-9._~-]{8,128}$'}
   requestBodies:
+    PayoutAction:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              note: {type: string, maxLength: 500}
+    AccountCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [organizerId, beneficiaryName, documentType, document, bankType]
+            properties:
+              organizerId: {type: string, format: uuid}
+              beneficiaryName: {type: string, maxLength: 200, minLength: 2}
+              documentType: {type: string, enum: [CPF, CNPJ]}
+              document: {type: string, minLength: 10, maxLength: 20}
+              bankType: {type: string, enum: [pix, bank]}
+              pixKey: {type: string, maxLength: 200, minLength: 3}
+              bankCode: {type: string, maxLength: 8, minLength: 2}
+              bankBranch: {type: string, maxLength: 20}
+              bankAccountNumber: {type: string, maxLength: 30, minLength: 5}
+              bankAccountType: {type: string, enum: [CHECKING, SAVINGS]}
+              pspAccountId: {type: string, maxLength: 200}
+              validationStatus: {type: string, enum: [PENDING_VALIDATION, VALIDATED, REJECTED, SUSPENDED]}
+              payoutEnabled: {type: boolean}
+    AccountUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: integer, minimum: 1}
+              beneficiaryName: {type: string, maxLength: 200, minLength: 2}
+              document: {type: string, minLength: 10, maxLength: 20}
+              bankType: {type: string, enum: [pix, bank]}
+              pixKey: {type: string, maxLength: 200, minLength: 3}
+              bankCode: {type: string, maxLength: 8, minLength: 2}
+              bankBranch: {type: string, maxLength: 20}
+              bankAccountNumber: {type: string, maxLength: 30, minLength: 5}
+              bankAccountType: {type: string, enum: [CHECKING, SAVINGS]}
+              pspAccountId: {type: string, maxLength: 200}
+    AccountValidate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: integer, minimum: 1}
+              validationStatus: {type: string, enum: [PENDING_VALIDATION, VALIDATED, REJECTED, SUSPENDED]}
+              payoutEnabled: {type: boolean}
+    ProviderConfigCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerCode, environment]
+            properties:
+              providerCode: {type: string, minLength: 2, maxLength: 64}
+              environment: {type: string, enum: [test, live]}
+              apiKey: {type: string, minLength: 1, maxLength: 500}
+              apiSecret: {type: string, minLength: 1, maxLength: 500}
+              webhookSecret: {type: string, minLength: 1, maxLength: 500}
+              externalAccountId: {type: string, minLength: 1, maxLength: 200}
+              transferParams:
+                type: object
+                properties:
+                  maxTransferAmountCents: {type: integer, minimum: 1, maximum: 100000000}
+              enabled: {type: boolean}
+    ProviderConfigUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: integer, minimum: 1}
+              apiKey: {type: string, minLength: 1, maxLength: 500}
+              apiSecret: {type: string, minLength: 1, maxLength: 500}
+              webhookSecret: {type: string, minLength: 1, maxLength: 500}
+              externalAccountId: {type: string, minLength: 1, maxLength: 200}
+              transferParams:
+                type: object
+                properties:
+                  maxTransferAmountCents: {type: integer, minimum: 1, maximum: 100000000}
+              enabled: {type: boolean}
+    EmptyJson:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: {}
+    PayoutWebhook:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerPayoutId, providerEventId, event, occurredAt]
+            properties:
+              providerPayoutId: {type: string, minLength: 1, maxLength: 200}
+              providerEventId: {type: string, minLength: 1, maxLength: 200}
+              event: {type: string, enum: [approved, processing, paid, failed, requires_action]}
+              occurredAt: {type: string, format: date-time}
     RegisterBuyer:
       required: true
       content:
@@ -962,6 +1584,11 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/CreateOrderInput'}
+    MarketingVisitCreate:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MarketingVisitCreate'}
     CheckinCredential:
       required: true
       content:
@@ -993,6 +1620,16 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/MfaCodeInput'}
+    PayoutRequest:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PayoutRequestInput'}
+    PayoutReject:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PayoutRejectInput'}
     OrganizerCreate:
       required: true
       content:
@@ -1705,6 +2342,84 @@ components:
       required: [version]
       properties:
         version: {type: integer, minimum: 1}
+    MarketingVisitCreate:
+      type: object
+      required: [slug]
+      properties:
+        slug: {type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', maxLength: 120}
+        path: {type: string, maxLength: 200}
+        referrerHost: {type: string, maxLength: 200}
+        utmSource: {type: string, maxLength: 120}
+        utmMedium: {type: string, maxLength: 120}
+        utmCampaign: {type: string, maxLength: 120}
+        utmTerm: {type: string, maxLength: 120}
+        utmContent: {type: string, maxLength: 120}
+    MarketingVisitResult:
+      type: object
+      required: [recorded, eventId]
+      properties:
+        recorded: {type: boolean}
+        eventId: {type: string, format: uuid, nullable: true}
+        campaignCode: {type: string, nullable: true}
+    MarketingCampaignSummary:
+      type: object
+      required: [campaignCode, visits, ordersPaid, revenueCents]
+      properties:
+        campaignCode: {type: string}
+        visits: {type: integer, minimum: 0}
+        ordersPaid: {type: integer, minimum: 0}
+        revenueCents: {type: integer, minimum: 0}
+    MarketingCampaignList:
+      type: object
+      required: [campaigns]
+      properties:
+        campaigns:
+          type: array
+          items: {$ref: '#/components/schemas/MarketingCampaignSummary'}
+    EventMarketingStats:
+      type: object
+      required: [eventId, views, ordersPaid, ordersPending, revenueCents, ticketsIssued, couponsUsed, campaigns]
+      properties:
+        eventId: {type: string, format: uuid}
+        views: {type: integer, minimum: 0}
+        ordersPaid: {type: integer, minimum: 0}
+        ordersPending: {type: integer, minimum: 0}
+        revenueCents: {type: integer, minimum: 0}
+        ticketsIssued: {type: integer, minimum: 0}
+        couponsUsed: {type: integer, minimum: 0}
+        campaigns:
+          type: array
+          items: {$ref: '#/components/schemas/MarketingCampaignSummary'}
+    CheckinLogEntry:
+      type: object
+      required: [id, ticketId, eventId, outcome, detailCode, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        ticketId: {type: string, format: uuid, nullable: true}
+        eventId: {type: string, format: uuid}
+        outcome: {type: string, enum: [SUCCESS, DUPLICATE, BLOCKED, INVALID]}
+        detailCode: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+    CheckinLogList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/CheckinLogEntry'}
+    CheckinStats:
+      type: object
+      required: [eventId, eventTitle, total, success, duplicate, blocked, invalid, distinctTickets, lastSuccessAt]
+      properties:
+        eventId: {type: string, format: uuid}
+        eventTitle: {type: string}
+        total: {type: integer, minimum: 0}
+        success: {type: integer, minimum: 0}
+        duplicate: {type: integer, minimum: 0}
+        blocked: {type: integer, minimum: 0}
+        invalid: {type: integer, minimum: 0}
+        distinctTickets: {type: integer, minimum: 0}
+        lastSuccessAt: {type: string, format: date-time, nullable: true}
     CheckinResult:
       type: object
       required: [outcome, detailCode]
@@ -1734,6 +2449,110 @@ components:
           required: [id]
           properties:
             id: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+
+    PayoutAccount:
+      type: object
+      required: [id, organizerId, beneficiaryName, documentType, bankType, validationStatus, payoutEnabled, version, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        beneficiaryName: {type: string, maxLength: 200}
+        documentType: {type: string, enum: [CPF, CNPJ]}
+        documentLast4: {type: string, maxLength: 4, nullable: true}
+        bankType: {type: string, enum: [pix, bank]}
+        pixKeyLast4: {type: string, maxLength: 4, nullable: true}
+        bankCode: {type: string, maxLength: 8, nullable: true}
+        bankAccountLast4: {type: string, maxLength: 4, nullable: true}
+        bankAccountType: {type: string, nullable: true}
+        pspAccountId: {type: string, nullable: true}
+        validationStatus: {type: string, enum: [PENDING_VALIDATION, VALIDATED, REJECTED, SUSPENDED]}
+        payoutEnabled: {type: boolean}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    AccountList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PayoutAccount'}}
+    PayoutAccountHistoryEntry:
+      type: object
+      required: [id, action, actorUserId, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string, enum: [CREATED, UPDATED, STATUS_CHANGED, RETIRED]}
+        actorUserId: {type: string, format: uuid}
+        before: {type: object, nullable: true}
+        after: {type: object, nullable: true}
+        createdAt: {type: string, format: date-time}
+    ValidationHistory:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PayoutAccountHistoryEntry'}}
+    ProviderConfig:
+      type: object
+      required: [id, providerCode, environment, enabled, apiKeyLast4, apiSecretConfigured, webhookSecretConfigured, transferParams, version, lastVerifiedAt, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        providerCode: {type: string, maxLength: 64}
+        environment: {type: string, enum: [test, live]}
+        enabled: {type: boolean}
+        apiKeyLast4: {type: string, maxLength: 4, nullable: true}
+        apiSecretConfigured: {type: boolean}
+        webhookSecretConfigured: {type: boolean}
+        externalAccountId: {type: string, maxLength: 200, nullable: true}
+        transferParams:
+          type: object
+          properties:
+            maxTransferAmountCents: {type: integer}
+          additionalProperties: true
+        lastVerifiedAt: {type: string, format: date-time, nullable: true}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ProviderConfigList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ProviderConfig'}}
+    ReconciliationReport:
+      type: object
+      required: [generatedAt, summary, items]
+      properties:
+        generatedAt: {type: string, format: date-time}
+        summary:
+          type: object
+          required: [total, byStatus, diverged]
+          properties:
+            total: {type: integer}
+            byStatus:
+              type: object
+              additionalProperties: {type: integer}
+            diverged: {type: integer}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ReconciliationItem'}
+    ReconciliationItem:
+      type: object
+      required: [payoutId, organizerId, status, amountCents, providerPayoutId, providerStatus, divergent, detail]
+      properties:
+        payoutId: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        status: {type: string}
+        amountCents: {type: integer}
+        providerPayoutId: {type: string, nullable: true}
+        providerStatus: {type: string, nullable: true}
+        divergent: {type: boolean}
+        detail: {type: string, nullable: true}
+    PayoutWebhookAccepted:
+      type: object
+      required: [received, duplicate]
+      properties:
+        received: {type: boolean, enum: [true]}
+        duplicate: {type: boolean}
+        payoutId: {type: string, format: uuid}
+
     WebhookAccepted:
       type: object
       required: [received, duplicate, status]
@@ -1757,6 +2576,79 @@ components:
         createdAt: {type: string, format: date-time}
         before: {type: object, nullable: true, description: Somente master}
         after: {type: object, nullable: true, description: Somente master}
+    PayoutRequestInput:
+      type: object
+      additionalProperties: false
+      required: [amountCents, reason]
+      properties:
+        amountCents: {type: integer, minimum: 1, maximum: 100000000}
+        reason: {type: string, minLength: 1, maxLength: 500}
+        organizerId: {type: string, format: uuid}
+    PayoutActionInput:
+      type: object
+      additionalProperties: false
+      required: []
+      properties: {}
+    PayoutRejectInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+    Payout:
+      type: object
+      required: [id, organizerId, requestedBy, amountCents, currencyCode, status, reason, correlationId, version, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        requestedBy: {type: string, format: uuid}
+        decidedBy: {type: string, format: uuid, nullable: true}
+        amountCents: {type: integer}
+        currencyCode: {type: string, pattern: '^[A-Z]{3}$'}
+        status: {type: string, enum: [REQUESTED, APPROVED, PROCESSING, PAID, REJECTED, CANCELLED, FAILED, REQUIRES_ACTION]}
+        providerFailureReason: {type: string, nullable: true}
+        reason: {type: string}
+        providerPayoutId: {type: string, nullable: true}
+        correlationId: {type: string, format: uuid}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    PayoutList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Payout'}}
+    OrganizerBalance:
+      type: object
+      required: [organizerId, grossCents, refundedCents, platformFeesCents, pspFeesCents, netAccruedCents, requestedOrProcessingCents, availableCents, pendingCents, blockedCents, refundsCompleted, payoutsRequested, payoutsPaid]
+      properties:
+        organizerId: {type: string, format: uuid}
+        grossCents: {type: integer}
+        refundedCents: {type: integer}
+        platformFeesCents: {type: integer}
+        pspFeesCents: {type: integer}
+        netAccruedCents: {type: integer}
+        requestedOrProcessingCents: {type: integer}
+        availableCents: {type: integer}
+        pendingCents: {type: integer}
+        blockedCents: {type: integer}
+        refundsCompleted: {type: integer}
+        payoutsRequested: {type: integer}
+        payoutsPaid: {type: integer}
+    EventFinanceReport:
+      type: object
+      required: [eventId, eventTitle, grossCents, platformFeesCents, pspFeesCents, netAccruedCents, refundedCents, ordersTotal, ordersPaid, ordersPending]
+      properties:
+        eventId: {type: string, format: uuid}
+        eventTitle: {type: string}
+        grossCents: {type: integer}
+        platformFeesCents: {type: integer}
+        pspFeesCents: {type: integer}
+        netAccruedCents: {type: integer}
+        refundedCents: {type: integer}
+        ordersTotal: {type: integer}
+        ordersPaid: {type: integer}
+        ordersPending: {type: integer}
     AuditList:
       type: array
       items: {$ref: '#/components/schemas/AuditEntry'}

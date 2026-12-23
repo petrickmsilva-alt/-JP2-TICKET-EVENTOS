@@ -58,3 +58,57 @@ export async function recordRefundAdjustment(
     )
     ON CONFLICT ("order_id", "kind", "correlation_id") WHERE "order_id" IS NOT NULL DO NOTHING`;
 }
+
+/** Records the financial reservation for an approved payout. */
+export async function recordPayoutHold(
+  tx: Prisma.TransactionClient,
+  input: { organizerId: string; payoutId: string; amount: bigint; correlationId: string },
+): Promise<'inserted'> {
+  await tx.$executeRaw`
+    INSERT INTO "ledger_entries" ("id", "organizer_id", "kind", "amount", "currency_code", "correlation_id")
+    VALUES (
+      gen_random_uuid(), ${input.organizerId}::uuid, 'PAYOUT_HOLD', ${input.amount}, 'BRL', ${input.correlationId}::uuid
+    )
+    ON CONFLICT DO NOTHING`;
+  return 'inserted';
+}
+
+/** Records the release/reversal of an approved payout reservation. */
+export async function recordPayoutRelease(
+  tx: Prisma.TransactionClient,
+  input: { organizerId: string; payoutId: string; amount: bigint; correlationId: string },
+): Promise<'inserted'> {
+  await tx.$executeRaw`
+    INSERT INTO "ledger_entries" ("id", "organizer_id", "kind", "amount", "currency_code", "correlation_id")
+    VALUES (
+      gen_random_uuid(), ${input.organizerId}::uuid, 'PAYOUT_RELEASE', ${input.amount}, 'BRL', ${input.correlationId}::uuid
+    )
+    ON CONFLICT DO NOTHING`;
+  return 'inserted';
+}
+
+/** True when an existing reservation/release exists for the correlation. */
+export async function ledgerHasPayoutState(
+  tx: Prisma.TransactionClient,
+  input: { organizerId: string; kind: 'PAYOUT_HOLD' | 'PAYOUT_RELEASE' | 'PAYOUT_PAID'; correlationId: string },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "ledger_entries"
+    WHERE "organizer_id" = ${input.organizerId}::uuid AND "kind" = ${input.kind} AND "correlation_id" = ${input.correlationId}::uuid
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
+/** Records the final payout debit once (once per correlation) — the accounting finalization of an approved payout. */
+export async function recordPayoutPaid(
+  tx: Prisma.TransactionClient,
+  input: { organizerId: string; payoutId: string; amount: bigint; correlationId: string },
+): Promise<'inserted'> {
+  await tx.$executeRaw`
+    INSERT INTO "ledger_entries" ("id", "organizer_id", "kind", "amount", "currency_code", "correlation_id")
+    VALUES (
+      gen_random_uuid(), ${input.organizerId}::uuid, 'PAYOUT_PAID', ${input.amount}, 'BRL', ${input.correlationId}::uuid
+    )
+    ON CONFLICT DO NOTHING`;
+  return 'inserted';
+}

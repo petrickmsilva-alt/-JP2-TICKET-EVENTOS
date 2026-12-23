@@ -16,7 +16,7 @@ export function configureApplication(app: INestApplication): void {
     limit: '32kb',
     verify: (request, _response, buffer) => {
       const path = (request.url ?? '').split('?')[0] ?? '';
-      if (request.method === 'POST' && /^\/api\/v1\/webhooks\/mercado-pago\/?$/u.test(path)) {
+      if (request.method === 'POST' && /^\/api\/v1\/webhooks\/(mercado-pago|payouts)\/?$/u.test(path)) {
         (request as typeof request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
       }
     },

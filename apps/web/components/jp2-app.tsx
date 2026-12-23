@@ -6,6 +6,9 @@ import type { SessionResponse } from '@jp2/contracts';
 import { ApiError, apiFetch } from '../lib/api';
 import { PermissionBadges, PublicEventCard, type PublicEventView } from './views';
 import { CouponsPanel } from './coupons-panel';
+import { MarketingPanel } from './marketing-panel';
+import { FinancePanel } from './finance-panel';
+import { AdminFinancePanel } from './admin-finance-panel';
 
 interface OrganizerView {
   id: string; legalName: string; tradeName: string | null; status: string; version: number; isFictitious: boolean;
@@ -143,7 +146,7 @@ export function Jp2App() {
 
   return (
     <main className="container">
-      <nav className="actions" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador">Área do organizador</Link><Link href="/ingressos">Meus ingressos</Link></nav>
+      <nav className="actions" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador">Área do organizador</Link><Link href="/checkin">Check-in</Link><Link href="/ingressos">Meus ingressos</Link></nav>
       <header className="hero">
         <p className="eyebrow">JP2 BUSINESS HOLDINGS · MASTERPLAY · HOMOLOGAÇÃO</p>
         <h1>Operação centralizada, com controles verificáveis.</h1>
@@ -205,6 +208,9 @@ export function Jp2App() {
           </tbody></table></div> : <p className="muted">Nenhum registro ou permissão de leitura.</p>}
         </section>
         {session.permissions.includes('coupons.read.internal') && <CouponsPanel session={session} organizers={organizers} />}
+        <MarketingPanel session={session} events={events} />
+        {session.permissions.includes('finance.settlements.read') && <FinancePanel session={session} organizers={organizers} events={events} />}
+        <AdminFinancePanel session={session} organizers={organizers} />
         {session.permissions.includes('audit.read') && <section className="card" aria-labelledby="audit-title">
           <h2 id="audit-title">Trilha de auditoria</h2>
           <p className="muted">Leitores operacionais devem informar tipo e ID da entidade. O master pode deixar os filtros vazios.</p>

@@ -481,7 +481,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -489,6 +489,72 @@ export const generatedPermissions = [
   {
     "code": "finance.payouts.approve",
     "description": "Aprovar repasse",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.payouts.reject",
+    "description": "Rejeitar repasse",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.payouts.manage",
+    "description": "Administrar repasses",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.accounts.read",
+    "description": "Ler contas de recebimento",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.accounts.manage",
+    "description": "Gerenciar contas de recebimento",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.accounts.self.manage",
+    "description": "Cadastrar conta de recebimento própria",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.provider.manage",
+    "description": "Configurar provedor PSP",
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
