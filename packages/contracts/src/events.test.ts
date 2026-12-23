@@ -4,13 +4,13 @@ import { createEventSchema } from './events';
 const validEvent = {
   organizerId: '2f36bb4d-50f4-4f3c-94f3-e8f48a153cb5',
   categoryCode: 'GENERAL',
-  title: 'Evento fictício',
+  title: 'Evento de teste',
   startsAt: '2027-01-10T20:00:00-03:00',
   salesStartsAt: '2026-12-01T12:00:00-03:00',
   timezone: 'America/Sao_Paulo',
   currencyCode: 'brl',
   venue: {
-    name: 'Local fictício', addressSnapshot: {}, city: 'Goiânia', state: 'GO',
+    name: 'Local de teste', addressSnapshot: {}, city: 'Goiânia', state: 'GO',
     countryCode: 'br', timezone: 'America/Sao_Paulo',
   },
   sectors: [{

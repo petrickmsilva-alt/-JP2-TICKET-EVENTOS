@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Status | Baseline lógica do Marco 1 da Fase 0 |
-| Produto | JP2 TICKET-EVENTOS |
+| Produto | JP2 BUSINESS Holdings · PLATAFORMA MASTERPLAY |
 | Banco-alvo | PostgreSQL, com Prisma e migrações versionadas |
 | Escopo | Entidades, relacionamentos, estados e invariantes; não é migração executável |
 | Documentos relacionados | [Arquitetura](ARCHITECTURE.md) · [Matriz RBAC](../security/RBAC_MATRIX.md) · [Roadmap](../ROADMAP.md) · [Índice](../README.md) |
@@ -346,10 +346,12 @@ CREATE UNIQUE INDEX uq_ticket_successful_validation
 - `status`: `OPEN`, `CLOSED`, `RECONCILED`, `CANCELLED`.
 - Fechamento e conciliação são transições privilegiadas; valores derivam de ledger e transações, não de edição manual livre.
 
-**`payouts`**: `organizer_id`, `settlement_id`, `amount`, `currency_code`, `status`, `psp_transfer_id NULL`, `created_by`, `approved_by NULL`, `scheduled_at NULL`, `paid_at NULL`, `version`.
+**`payouts`**: `organizer_id`, `requested_by`, `decided_by NULL`, `amount`, `currency_code`, `status`, `reason`, `provider_payout_id NULL`, `correlation_id`, `version`, `created_at`, `updated_at`.
 
-- `status`: `PENDING`, `APPROVED`, `PAID`, `FAILED`, `CANCELLED`.
-- Criador e aprovador diferentes; execução exige liquidação fechada e conciliada, ledger balanceado e modelo comercial aprovado.
+- `status`: `REQUESTED`, `PROCESSING`, `PAID`, `REJECTED`, `CANCELLED`.
+- Criador e aprovador diferentes; apenas o organizador aprovado solicita e apenas interno aprova/paga; o saldo disponível é derivado do ledger (net acumulado menos repasses commitados REQUESTED/PROCESSING/PAID e refund adjustments), jamais de campo manual.
+- Apenas `REQUESTED` pode ser cancelado. `REQUESTED` → `PROCESSING` → `PAID` é o ciclo feliz; `REQUESTED` → `REJECTED` para recusa; `REQUESTED` → `CANCELLED` para cancelamento do dono.
+- `UNIQUE (organizer_id, correlation_id)`; índice por `(organizer_id, status)` e por `requested_by`.
 
 **`ledger_entries`**: `entry_group_id`, `organizer_id NULL`, `order_id NULL`, `payment_intent_id NULL`, `settlement_id NULL`, `payout_id NULL`, `account_code`, `direction` (`DEBIT`, `CREDIT`), `amount > 0`, `currency_code`, `description`, `occurred_at`, `reversal_of_entry_id NULL`, `created_by`, `created_at`.
 

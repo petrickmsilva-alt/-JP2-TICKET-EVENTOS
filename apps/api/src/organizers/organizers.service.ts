@@ -77,7 +77,10 @@ export class OrganizersService {
                 legalName: input.legalName, tradeName: input.tradeName ?? null,
                 taxIdEncrypted: this.crypto.encrypt(input.taxId), taxIdHash: this.crypto.hash(input.taxId),
                 primaryContactUserId: input.primaryContactUserId ?? null,
+                representativeName: input.representativeName ?? null,
+                representativeDocumentHash: input.representativeDocument ? this.crypto.hash(input.representativeDocument) : null,
                 createdBy: principal.id, status: 'DRAFT', isFictitious: true,
+                registrationType: input.registrationType ?? 'PJ', onboardingStatus: 'INCOMPLETE',
               } });
             } catch (error) {
               if (this.errorCode(error) === 'P2002') conflict('ORGANIZER_ALREADY_EXISTS', 'An organizer with this tax ID already exists');
@@ -114,7 +117,7 @@ export class OrganizersService {
             if (organizer.status !== 'DRAFT') conflict('INVALID_ORGANIZER_STATE', 'Only DRAFT organizers can be submitted');
             this.assertVersion(organizer.version, version);
             const updated = await tx.organizer.updateMany({ where: { id, version }, data: {
-              status: 'PENDING_VALIDATION', version: { increment: 1 },
+              status: 'PENDING_VALIDATION', onboardingStatus: 'PENDING_VALIDATION', version: { increment: 1 },
             } });
             if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Organizer changed concurrently');
             const current = await this.getOrganizer(tx, id);
@@ -173,7 +176,8 @@ export class OrganizersService {
               validatedBy: principal.id, validatedAt: new Date(), validationNotes: input.note ?? null,
               version: { increment: 1 },
             } : {
-              status: 'APPROVED', approvedBy: principal.id, approvedAt: new Date(), version: { increment: 1 },
+              status: 'APPROVED', onboardingStatus: 'APPROVED',
+              approvedBy: principal.id, approvedAt: new Date(), version: { increment: 1 },
             } });
             if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Organizer changed concurrently');
             const current = await this.getOrganizer(tx, id);

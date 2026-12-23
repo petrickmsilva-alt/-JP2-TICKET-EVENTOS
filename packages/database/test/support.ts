@@ -62,7 +62,10 @@ export async function startTestDatabase(seed = true): Promise<TestDatabase> {
     await pg.start();
     const client = new Client({ connectionString: adminUrl });
     await client.connect();
-    await client.query(`CREATE ROLE jp2_runtime LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`);
+    await client.query(`CREATE ROLE jp2_runtime LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
+    await client.query('CREATE ROLE jp2_commerce_definer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS');
+    await client.query('GRANT jp2_runtime TO jp2_commerce_definer');
+    await client.query('GRANT jp2_commerce_definer TO postgres');
     await client.end();
     const env = {
       ...process.env,

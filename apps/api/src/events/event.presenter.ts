@@ -31,6 +31,34 @@ export const publicEventSelect = {
 
 export type PublicEventDetails = Prisma.EventGetPayload<{ select: typeof publicEventSelect }>;
 
+export const publicCheckoutEventSelect = {
+  ...publicEventSelect,
+  sectors: {
+    where: { status: 'ACTIVE' }, orderBy: { sortOrder: 'asc' },
+    select: {
+      id: true, name: true, description: true, sortOrder: true,
+      inventory: { select: { capacity: true, reservedQuantity: true, soldQuantity: true } },
+      ticketTypes: {
+        where: { status: 'ACTIVE' }, orderBy: { name: 'asc' },
+        select: {
+          id: true, name: true, description: true,
+          minQuantityPerOrder: true, maxQuantityPerOrder: true,
+          batches: {
+            where: { status: 'ACTIVE' }, orderBy: { salesStartsAt: 'asc' },
+            select: {
+              id: true, name: true, priceAmount: true, currencyCode: true,
+              salesStartsAt: true, salesEndsAt: true,
+              inventory: { select: { totalQuantity: true, reservedQuantity: true, soldQuantity: true } },
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.EventSelect;
+
+export type PublicCheckoutEventDetails = Prisma.EventGetPayload<{ select: typeof publicCheckoutEventSelect }>;
+
 function person(value: { id: string; fullName: string } | null) {
   return value ? { id: value.id, fullName: value.fullName } : null;
 }
@@ -96,5 +124,31 @@ export function presentPublicEvent(event: PublicEventDetails): Record<string, un
       countryCode: event.venue.countryCode, timezone: event.venue.timezone,
     },
     isFictitious: event.isFictitious,
+  };
+}
+
+export function presentPublicCheckoutEvent(event: PublicCheckoutEventDetails, now = new Date()): Record<string, unknown> {
+  return {
+    ...presentPublicEvent(event),
+    onSale: now >= event.salesStartsAt && (!event.salesEndsAt || now <= event.salesEndsAt) && now < event.startsAt,
+    sectors: event.sectors.map((sector) => ({
+      id: sector.id, name: sector.name, description: sector.description, sortOrder: sector.sortOrder,
+      availableQuantity: sector.inventory
+        ? Math.max(0, sector.inventory.capacity - sector.inventory.reservedQuantity - sector.inventory.soldQuantity)
+        : 0,
+      ticketTypes: sector.ticketTypes.map((type) => ({
+        id: type.id, name: type.name, description: type.description,
+        minQuantityPerOrder: type.minQuantityPerOrder, maxQuantityPerOrder: type.maxQuantityPerOrder,
+        batches: type.batches.map((batch) => ({
+          id: batch.id, name: batch.name, priceCents: safeInteger(batch.priceAmount),
+          currencyCode: batch.currencyCode,
+          salesStartsAt: iso(batch.salesStartsAt), salesEndsAt: iso(batch.salesEndsAt),
+          onSale: now >= batch.salesStartsAt && (!batch.salesEndsAt || now <= batch.salesEndsAt),
+          availableQuantity: batch.inventory
+            ? Math.max(0, batch.inventory.totalQuantity - batch.inventory.reservedQuantity - batch.inventory.soldQuantity)
+            : 0,
+        })),
+      })),
+    })),
   };
 }

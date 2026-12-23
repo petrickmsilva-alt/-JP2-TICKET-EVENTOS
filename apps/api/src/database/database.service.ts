@@ -36,6 +36,11 @@ export class DatabaseService implements OnModuleDestroy {
     return this.withContext({ userId: null, isInternal: false, organizerIds: [] }, callback);
   }
 
+  /** Server-only workload context. Never derive this context from request input. */
+  withSystem<T>(callback: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return this.withContext({ userId: null, isInternal: true, organizerIds: [] }, callback);
+  }
+
   withPrincipal<T>(principal: Principal, callback: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
     return this.withContext({
       userId: principal.id,

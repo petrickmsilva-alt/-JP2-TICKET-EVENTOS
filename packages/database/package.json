@@ -10,7 +10,7 @@
     "validate": "node ../../scripts/prisma-offline.mjs validate",
     "migrate:deploy": "node ../../scripts/prisma-offline.mjs migrate deploy",
     "seed": "tsx src/seed.ts",
-    "seed:demo": "tsx src/demo-seed.ts",
+    "seed:homologação": "tsx src/homologacao-seed.ts",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "corepack pnpm generate && vitest run --project unit",

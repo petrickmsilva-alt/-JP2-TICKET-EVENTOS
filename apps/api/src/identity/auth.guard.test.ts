@@ -1,14 +1,14 @@
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthGuard, classifyDemoRoute } from './auth.guard';
+import { AuthGuard, classifyHomologacaoRoute } from './auth.guard';
 import type { AuthService } from './auth.service';
 import type { Principal } from './principal';
 
-const originalDemoMode = process.env.DEMO_MODE;
+const originalHomologacaoMode = process.env.HOMOLOGACAO_MODE;
 afterEach(() => {
-  if (originalDemoMode === undefined) delete process.env.DEMO_MODE;
-  else process.env.DEMO_MODE = originalDemoMode;
+  if (originalHomologacaoMode === undefined) delete process.env.HOMOLOGACAO_MODE;
+  else process.env.HOMOLOGACAO_MODE = originalHomologacaoMode;
   vi.restoreAllMocks();
 });
 
@@ -27,58 +27,59 @@ function guard(isPublic: boolean, principal?: Principal) {
   return { instance: new AuthGuard(auth, reflector), auth };
 }
 
-const principal = (verified: boolean, email = 'master@jp2.local') => ({
+const principal = (verified: boolean, email = 'master@masterplay.local') => ({
   email, mfaVerifiedAt: verified ? new Date() : null,
 }) as Principal;
 
-describe('demo access guard', () => {
-  it('classifies health and login as public but demo data as protected', () => {
-    expect(classifyDemoRoute('GET', '/api/v1/health')).toBe('public');
-    expect(classifyDemoRoute('POST', '/api/v1/auth/login')).toBe('public');
-    expect(classifyDemoRoute('GET', '/api/v1/auth/session')).toBe('auth');
-    expect(classifyDemoRoute('GET', '/api/v1/public/events/demo')).toBe('protected');
+describe('homologação access guard', () => {
+  it('classifies health and login as public but homologação data as protected', () => {
+    expect(classifyHomologacaoRoute('GET', '/api/v1/health')).toBe('public');
+    expect(classifyHomologacaoRoute('POST', '/api/v1/auth/login')).toBe('public');
+    expect(classifyHomologacaoRoute('GET', '/api/v1/auth/session')).toBe('auth');
+    expect(classifyHomologacaoRoute('GET', '/api/v1/public/events/evento-homologacao')).toBe('public');
+    expect(classifyHomologacaoRoute('POST', '/api/v1/public/marketing/visits')).toBe('public');
   });
 
-  it('keeps existing public routes unchanged outside demo mode', async () => {
-    delete process.env.DEMO_MODE;
+  it('keeps existing public routes unchanged outside homologação mode', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
     const { instance, auth } = guard(true);
-    await expect(instance.canActivate(context('GET', '/api/v1/public/events/demo'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('GET', '/api/v1/public/events/evento-homologacao'))).resolves.toBe(true);
     expect(auth.resolvePrincipal).not.toHaveBeenCalled();
   });
 
-  it('leaves health and login public in demo mode', async () => {
-    process.env.DEMO_MODE = 'true';
+  it('leaves health and login public in homologação mode', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
     const { instance } = guard(true);
     await expect(instance.canActivate(context('GET', '/api/v1/health'))).resolves.toBe(true);
     await expect(instance.canActivate(context('POST', '/api/v1/auth/login'))).resolves.toBe(true);
   });
 
-  it('requires a session for a normally public event in demo mode', async () => {
-    process.env.DEMO_MODE = 'true';
-    const { instance } = guard(true);
-    await expect(instance.canActivate(context('GET', '/api/v1/public/events/demo'))).rejects.toMatchObject({
-      code: 'SESSION_REQUIRED',
-    });
+  it('keeps public storefront reads public in homologação mode', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const { instance, auth } = guard(true);
+    await expect(instance.canActivate(context('GET', '/api/v1/public/events/evento-homologacao'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('GET', '/api/v1/public/events'))).resolves.toBe(true);
+    expect(auth.resolvePrincipal).not.toHaveBeenCalled();
   });
 
-  it('requires verified MFA for demo data but not for auth flows', async () => {
-    process.env.DEMO_MODE = 'true';
-    const pending = guard(true, principal(false));
-    await expect(pending.instance.canActivate(context('GET', '/api/v1/public/events/demo', 'token'))).rejects.toMatchObject({
+  it('requires verified MFA for homologação data but not for auth flows', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const pending = guard(false, principal(false));
+    await expect(pending.instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
       code: 'MFA_REQUIRED',
     });
     const authFlow = guard(false, principal(false));
     await expect(authFlow.instance.canActivate(context('GET', '/api/v1/auth/session', 'token'))).resolves.toBe(true);
   });
 
-  it('allows protected demo reads after verified MFA', async () => {
-    process.env.DEMO_MODE = 'true';
-    const { instance } = guard(true, principal(true));
-    await expect(instance.canActivate(context('GET', '/api/v1/public/events/demo', 'token'))).resolves.toBe(true);
+  it('allows protected homologação reads after verified MFA', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const { instance } = guard(false, principal(true));
+    await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).resolves.toBe(true);
   });
 
-  it('rejects a pre-existing session for any non-demo identity', async () => {
-    process.env.DEMO_MODE = 'true';
+  it('rejects a pre-existing session for any non-homologação identity', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
     const { instance } = guard(false, principal(true, 'docs-master@jp2.local'));
     await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
       status: 401,
@@ -86,8 +87,8 @@ describe('demo access guard', () => {
     });
   });
 
-  it('rejects every data mutation in demo mode, including audited document downloads', async () => {
-    process.env.DEMO_MODE = 'true';
+  it('rejects every data mutation in homologação mode, including audited document downloads', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
     const { instance } = guard(false, principal(true));
     for (const [method, path] of [
       ['POST', '/api/v1/organizers'],
@@ -103,8 +104,8 @@ describe('demo access guard', () => {
     }
   });
 
-  it('keeps MFA enrollment and session rotation available in demo mode', async () => {
-    process.env.DEMO_MODE = 'true';
+  it('keeps MFA enrollment and session rotation available in homologação mode', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
     const { instance } = guard(false, principal(false));
     await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/enroll', 'token'))).resolves.toBe(true);
     await expect(instance.canActivate(context('POST', '/api/v1/auth/session/refresh', 'token'))).resolves.toBe(true);

@@ -1,26 +1,36 @@
 openapi: 3.0.3
 info:
-  title: JP2 TICKET-EVENTOS — Foundation API
-  version: 0.1.0
+  title: Masterplay — Foundation e vertical slice Pix API
+  version: 0.2.0
   description: |
-    API da foundation executável com dados exclusivamente fictícios. Não contém checkout,
-    pagamentos, vendas, repasses, reembolsos ou aprovações jurídicas reais.
+    API da foundation e do vertical slice de comércio com Mercado Pago Orders/Pix comum.
+    O checkout autenticado, a reserva, a conciliação server-to-server, os ingressos e o
+    check-in online estão implementados e testados com provedor descartável. Nenhum sandbox
+    ou produção do Mercado Pago foi chamado; não há venda, repasse, reembolso ou aprovação
+    jurídica real. Vendas LIVE permanecem bloqueadas por configuração e gates G2-G8.
 
     Autenticação usa cookie opaco HttpOnly `jp2_session`. Toda mutação autenticada exige
     `X-CSRF-Token` igual ao cookie legível `jp2_csrf` e Origin permitido. Mutações de negócio
     exigem `Idempotency-Key`. A autorização por ação, escopo de organizador, MFA e SoD é
     aplicada no backend; ocultar botões na web não é controle de acesso.
 
-    Com `DEMO_MODE=true`, somente `master@jp2.local` pode autenticar e toda leitura de dados
+    Com `HOMOLOGACAO_MODE=true`, somente `master@masterplay.local` pode autenticar e toda leitura de dados
     exige MFA verificada, inclusive `/public/events/{slug}`. Mutações de negócio e downloads
     documentais retornam 503 `REAL_WORKFLOW_LOCKED` antes dos serviços e não criam auditoria
     ou idempotência de negócio. Login, rotação/logout de sessão, enrollment/verificação MFA,
     rate limit e auditoria necessária à autenticação permanecem distintos e disponíveis.
 
+    No comércio, criar pedido ou exibir QR Code não confirma pagamento. Somente uma consulta
+    autenticada server-to-server que valida referência, vendedor, IDs, valor, BRL, Pix e
+    status nos níveis order/transação pode emitir ingressos. Webhook exige query `data.id`
+    e `type=order`, headers de assinatura e raw body de até 32 KiB; o body não é prova de
+    pagamento. A compatibilidade desse contrato estrito com o simulador oficial continua
+    pendente de validação na conta de teste.
+
     Erros usam RFC 7807 (`application/problem+json`). Convenções: 401 sessão ausente/inválida;
     403 permissão/MFA/SoD negada; 404 recurso inexistente ou fora do tenant; 409 estado,
     versão ou idempotência em conflito; 422 regra de negócio/documental; 413 upload acima de
-    5 MiB; 429 rate limit. No demo, operações de negócio bloqueadas usam 503
+    5 MiB; 429 rate limit. No homologação, operações de negócio bloqueadas usam 503
     `REAL_WORKFLOW_LOCKED`; quando o health não consegue consultar o banco, usa 503
     `DATABASE_UNAVAILABLE`. Toda resposta de erro possui `code` e `correlationId`.
   contact:
@@ -34,7 +44,10 @@ tags:
   - name: Organizadores
   - name: Documentos
   - name: Eventos
+  - name: Comércio
   - name: Auditoria
+  - name: Financeiro
+  - name: CRM
 security:
   - cookieSession: []
 paths:
@@ -70,11 +83,25 @@ paths:
                 required: [status]
                 properties: {status: {type: string, example: ok}}
         default: {$ref: '#/components/responses/Problem'}
+  /auth/register:
+    post:
+      tags: [Identidade]
+      summary: Cadastrar comprador com perfil BUYER global
+      description: Rota pública com rate limit; não está disponível com HOMOLOGACAO_MODE=true. A função SQL fixa status ACTIVE e papel buyer_global, sem permitir que o chamador escolha permissões.
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/RegisterBuyer'}
+      responses:
+        '201':
+          description: Comprador cadastrado; fazer login para criar a sessão
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegisterBuyerResponse'}
+        default: {$ref: '#/components/responses/Problem'}
   /auth/login:
     post:
       tags: [Identidade]
       summary: Autenticar com Argon2id e criar sessão opaca
-      description: No modo demo, aceita somente a conta fictícia `master@jp2.local`; outras identidades recebem 401 `INVALID_CREDENTIALS`.
+      description: No modo homologação, aceita somente a conta da homologação `master@masterplay.local`; outras identidades recebem 401 `INVALID_CREDENTIALS`.
       security: []
       requestBody: {$ref: '#/components/requestBodies/Login'}
       responses:
@@ -182,7 +209,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     post:
       tags: [Organizadores]
-      summary: Cadastrar organizador fictício em DRAFT
+      summary: Cadastrar organizador homologação em DRAFT
       description: Requer permissão `organizers.create`, acesso interno e MFA aplicável. O identificador fiscal é criptografado; somente hash e dados minimizados são expostos.
       parameters:
         - {$ref: '#/components/parameters/CsrfToken'}
@@ -242,7 +269,7 @@ paths:
   /organizers/{id}/approve:
     post:
       tags: [Organizadores]
-      summary: Aprovar organizador fictício após validação e documentos vigentes
+      summary: Aprovar organizador homologação após validação e documentos vigentes
       parameters:
         - {$ref: '#/components/parameters/Id'}
         - {$ref: '#/components/parameters/CsrfToken'}
@@ -258,7 +285,7 @@ paths:
   /organizers/{id}/contracts:
     get:
       tags: [Organizadores]
-      summary: Listar versões de contratos fictícios
+      summary: Listar versões de contratos homologaçãos
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200':
@@ -269,7 +296,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     post:
       tags: [Organizadores]
-      summary: Criar nova versão de contrato fictício sem efeito jurídico
+      summary: Criar nova versão de contrato homologação sem efeito jurídico
       description: A versão anterior ativa é suspensa. `fictitiousConfirmation` deve ser literalmente true.
       parameters:
         - {$ref: '#/components/parameters/Id'}
@@ -278,7 +305,7 @@ paths:
       requestBody: {$ref: '#/components/requestBodies/ContractCreate'}
       responses:
         '201':
-          description: Contrato fictício criado
+          description: Contrato homologação criado
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Contract'}
@@ -406,11 +433,11 @@ paths:
     get:
       tags: [Documentos]
       summary: Baixar documento privado após autorização e auditoria
-      description: Fora do demo, registra `documents.downloaded` na mesma transação. No demo, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
+      description: Fora do homologação, registra `documents.downloaded` na mesma transação. No homologação, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '503':
-          description: Download bloqueado no modo demo somente leitura
+          description: Download bloqueado no modo homologação somente leitura
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/ApiProblem'}
@@ -427,11 +454,11 @@ paths:
     get:
       tags: [Documentos]
       summary: Baixar documento privado do evento após autorização e auditoria
-      description: Fora do demo, registra `documents.downloaded` na mesma transação. No demo, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
+      description: Fora do homologação, registra `documents.downloaded` na mesma transação. No homologação, retorna 503 `REAL_WORKFLOW_LOCKED` antes da leitura ou auditoria.
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '503':
-          description: Download bloqueado no modo demo somente leitura
+          description: Download bloqueado no modo homologação somente leitura
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/ApiProblem'}
@@ -464,7 +491,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     post:
       tags: [Eventos]
-      summary: Criar evento fictício, local, setores, tipos, lotes e inventários
+      summary: Criar evento homologação, local, setores, tipos, lotes e inventários
       parameters:
         - {$ref: '#/components/parameters/CsrfToken'}
         - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -556,7 +583,7 @@ paths:
     post:
       tags: [Eventos]
       summary: Publicar revisão aprovada com contrato e documentos vigentes
-      description: Exige approvedRevision igual à revision atual, organizador aprovado, contrato fictício ativo e documentos obrigatórios satisfeitos.
+      description: Exige approvedRevision igual à revision atual, organizador aprovado, contrato homologação ativo e documentos obrigatórios satisfeitos.
       parameters:
         - {$ref: '#/components/parameters/Id'}
         - {$ref: '#/components/parameters/CsrfToken'}
@@ -585,19 +612,619 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Event'}
         default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/batches/{batchId}:
+    patch:
+      tags: [Eventos]
+      summary: Alterar preço de um lote de tickets
+      description: events.update.configuration — interno ou organizador do evento; apenas eventos em rascunho/suspensão. A mudança dispara a automação price_change.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: batchId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        description: Novo preço em centavos
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priceCents]
+              properties:
+                priceCents:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventBatchPriceUpdate'}
+        default: {$ref: '#/components/responses/Problem'}
   /public/events/{slug}:
     get:
       tags: [Eventos]
       summary: Ler projeção pública de evento PUBLISHED
-      description: Não requer sessão fora do modo demo. Com DEMO_MODE=true, exige sessão com MFA verificada. RLS só permite evento publicado e local relacionado; a query seleciona somente categoria/local e campos públicos, sem atores, documentos, estoque ou setores.
+      description: Não requer sessão fora do modo homologação. Com HOMOLOGACAO_MODE=true, exige sessão com MFA verificada. RLS só permite evento publicado e local relacionado; a query seleciona somente categoria/local e campos públicos, sem atores, documentos, estoque ou setores.
       security: []
       parameters: [{$ref: '#/components/parameters/Slug'}]
       responses:
         '200':
-          description: Evento público fictício
+          description: Evento público homologação
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PublicEvent'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/events/{slug}/checkout:
+    get:
+      tags: [Eventos, Comércio]
+      summary: Ler catálogo mínimo e disponibilidade agregada para compra
+      description: Projeção separada da rota pública legada. Expõe setores, tipos, lotes, preços e disponibilidade, sem atores, documentos ou credenciais. Não requer sessão fora do modo homologação.
+      security: []
+      parameters: [{$ref: '#/components/parameters/Slug'}]
+      responses:
+        '200':
+          description: Catálogo de checkout; os campos ficam na raiz, sem envelope `event`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceCatalog'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders:
+    get:
+      tags: [Comércio]
+      summary: Listar pedidos do comprador ou do escopo operacional autorizado
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/OrderLimit'}
+      responses:
+        '200':
+          description: Página de pedidos
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceOrderList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Comércio]
+      summary: Reservar estoque e criar ou recuperar o Pix da ordem
+      description: Exige perfil BUYER e Idempotency-Key. Reserva e criação remota têm estados próprios; resultado ambíguo bloqueia retry e exige reconciliação. A resposta nunca confirma pagamento.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CreateOrder'}
+      responses:
+        '201':
+          description: Reserva/Pix criado ou recuperado; confirmação ainda pendente de servidor
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceCheckout'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}:
+    get:
+      tags: [Comércio]
+      summary: Ler pedido dentro do escopo do principal
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Pedido diretamente na raiz, sem envelope `order`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceOrder'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}/pix:
+    get:
+      tags: [Comércio]
+      summary: Recuperar QR/ticket Pix persistido do próprio pedido
+      description: SOMENTE leitura de credencial de pagamento; não consulta nem confirma status remoto.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Pix persistido e pedido
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommercePix'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}/refresh:
+    post:
+      tags: [Comércio]
+      summary: Conciliar o próprio pedido com o Mercado Pago
+      description: O comprador só pode atualizar o próprio checkout. A consulta server-to-server autenticada é a autoridade; divergências ficam em PAYMENT_REVIEW/NEEDS_REVIEW.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Resultado da reconciliação e pedido atual
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceRefresh'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orders/{id}/reconcile:
+    post:
+      tags: [Comércio]
+      summary: Conciliar pedido com autorização operacional
+      description: Requer payments.reconcile no escopo e registra auditoria. Não permite ignorar divergência de valor, moeda, vendedor, IDs ou estorno.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Resultado da reconciliação e pedido atual
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceRefresh'}
+        default: {$ref: '#/components/responses/Problem'}
+  /tickets:
+    get:
+      tags: [Comércio]
+      summary: Listar ingressos do titular atual
+      parameters:
+        - name: orderId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Ingressos do titular, sem credencial
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceTicketList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /tickets/{id}/credential:
+    get:
+      tags: [Comércio]
+      summary: Revelar credencial aleatória e QR do próprio ingresso
+      description: Exige pedido PAID/pagamento APPROVED. O QR é gerado no servidor e contém somente a credencial aleatória, sem PII.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Ingresso, credential, qrPayload, qrCodeDataUrl e privacy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommerceTicketCredential'}
+        default: {$ref: '#/components/responses/Problem'}
+  /checkin/logs:
+    get:
+      tags: [Comércio]
+      summary: Listar registros de entrada (check-in)
+      description: Logs append-only de entradas, scoped por organizador (`checkin.logs.read`). Opcionalmente filtrado por evento e paginação por limite. Não inclui ator nem credenciais.
+      parameters:
+        - name: eventId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        '200':
+          description: Logs recentes de entrada, mais recente primeiro
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckinLogList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /checkin/stats:
+    get:
+      tags: [Comércio]
+      summary: Estatísticas de entrada por evento
+      description: Agregação por evento (total, confirmadas, duplicatas, bloqueadas, inválidas, ingressos únicos e última confirmação). Escopo por `checkin.logs.read`.
+      parameters:
+        - name: eventId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Estatísticas de entrada do evento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckinStats'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketing/visits:
+    post:
+      tags: [Marketing]
+      summary: Beacon de visita pública para atribuição de campanha
+      description: Endpoint público anônimo, idempotente e sem PII (sem IP, sem credenciais). Registra somente UTM e hostname de origem; no modo homologação nenhum dado é persistido. Rate-limited por IP.
+      security: []
+      parameters: []
+      requestBody: {$ref: '#/components/requestBodies/MarketingVisitCreate'}
+      responses:
+        '202':
+          description: Beacon recebido (recorded indica se o evento foi reconhecido)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketingVisitResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/campaigns:
+    get:
+      tags: [Marketing]
+      summary: Resumo de campanhas por receita (top 25)
+      description: Escopado pelo organizador (`marketing.campaigns.read`). Apenas pedidos PAID entram em receita; visitas e pedidos por campanha.
+      parameters: []
+      responses:
+        '200':
+          description: Campanhas agregadas
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketingCampaignList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/events/{id}/stats:
+    get:
+      tags: [Marketing]
+      summary: Estatísticas por evento (visitas, pedidos, receita, ingressos, cupons)
+      description: Escopo por `reports.operational.read` (organizador ou interno).
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Estatísticas do evento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventMarketingStats'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/events:
+    get:
+      tags: [Marketing]
+      summary: Vitrine pública — lista de eventos publicados
+      description: Busca nome/organizador/cidade/categoria, filtro por data/período, faixa de preço, gratuitos e ordenação (relevância/proximidade/popularidade). Somente eventos PUBLISHED; anonimizado; projeção pública mínima (sem PII).
+      security: []
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 120}
+        - name: categoryCode
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 80}
+        - name: city
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 120}
+        - name: state
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 120}
+        - name: startsAfter
+          in: query
+          schema: {type: string, format: date-time}
+        - name: startsBefore
+          in: query
+          schema: {type: string, format: date-time}
+        - name: minPriceCents
+          in: query
+          schema: {type: integer, minimum: 0}
+        - name: maxPriceCents
+          in: query
+          schema: {type: integer, minimum: 0}
+        - name: freeOnly
+          in: query
+          schema: {type: boolean}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [relevance, date, popularity], default: relevance}
+        - name: cursor
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 48, default: 24}
+      responses:
+        '200':
+          description: Lista publicamente segura, com total para paginação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicEventList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/events/featured:
+    get:
+      tags: [Marketing]
+      summary: Vitrine pública — eventos em evidência
+      description: Eventos PUBLISHED marcados como destaque, ordenados por featured_order. Somente projeção pública.
+      security: []
+      parameters: []
+      responses:
+        '200':
+          description: Lista de destaques
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicFeaturedList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/categories:
+    get:
+      tags: [Marketing]
+      summary: Categorias com contagem de eventos publicados
+      description: Somente categorias ativas com ao menos um evento PUBLISHED.
+      security: []
+      parameters: []
+      responses:
+        '200':
+          description: Lista de categorias
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicCategoryList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/cities:
+    get:
+      tags: [Marketing]
+      summary: Cidades com eventos (contagem)
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+      responses:
+        '200':
+          description: Lista de cidades
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicCityList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/organizers/{id}:
+    get:
+      tags: [Marketing]
+      summary: Organizador aprovado (projeção pública mínima)
+      description: Projeção security-definer mínima (id/legal_name/trade_name/status/is_fictitious/onboarding_status/created_at); sem PII. Somente organizadores com status/onboarding APPROVED.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+      responses:
+        '200':
+          description: Organizador público com eventos publicados
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicOrganizer'}
+        '404':
+          description: Organizador inexistente, fora de aprovação ou fora da projeção pública
+          content:
+            application/json:
+              schema: {type: object}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/favorites:
+    post:
+      tags: [Marketing]
+      summary: Favoritar evento
+      description: "Somente usuário autenticado; somente eventos PUBLISHED; idempotente (upsert por userId+eventId). RLS garante escopo apenas ao dono."
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/FavoriteCreate'}
+      responses:
+        '201':
+          description: Favorito criado ou já presente
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FavoriteResult'}
+        default: {$ref: '#/components/responses/Problem'}
+    get:
+      tags: [Marketing]
+      summary: Listar favoritos do usuário autenticado
+      description: RLS garante escopo apenas ao dono; até 60 eventos, mais recentes primeiro.
+      parameters: []
+      responses:
+        '200':
+          description: Favoritos do usuário
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FavoriteList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/favorites/{eventId}:
+    delete:
+      tags: [Marketing]
+      summary: Remover favorito
+      description: Somente usuário autenticado; RLS garante escopo apenas ao dono.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - name: eventId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Favorito removido (idempotente)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FavoriteResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/newsletter/subscribe:
+    post:
+      tags: [Marketing]
+      summary: Inscrever e-mail para novidades (consenso obrigatório)
+      description: Endpoint público; nunca envia mensagens sem consenso; registra consent + versão; idempotente por e-mail (upsert). Retorna resposta neutral.
+      security: []
+      parameters: []
+      requestBody: {$ref: '#/components/requestBodies/NewsletterSubscribe'}
+      responses:
+        '200':
+          description: Recebido (recorded)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsletterResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/newsletter/unsubscribe:
+    post:
+      tags: [Marketing]
+      summary: Cancelar inscrição de novidades
+      description: Endpoint público; resposta neutral e idempotente; nunca confirma existência da inscrição.
+      security: []
+      parameters: []
+      requestBody: {$ref: '#/components/requestBodies/NewsletterUnsubscribe'}
+      responses:
+        '200':
+          description: Cancelado (neutral)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsletterResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/featured:
+    get:
+      tags: [Marketing]
+      summary: Listar eventos em destaque (vitrine administrativa)
+      description: Somente equipe interna com `marketing.campaigns.manage`.
+      parameters: []
+      responses:
+        '200':
+          description: Eventos em destaque, ordenados por featured_order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeaturedList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/featured/{eventId}:
+    post:
+      tags: [Marketing]
+      summary: Destacar ou remover destaque do evento (vitrine administrativa)
+      description: Somente equipe interna com `marketing.campaigns.manage`; somente eventos PUBLISHED; auditado (before/after com version bump).
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - name: eventId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: '#/components/requestBodies/FeaturedFlag'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeaturedEvent'}
+        default: {$ref: '#/components/responses/Problem'}
+  /checkin/validate:
+    post:
+      tags: [Comércio]
+      summary: Validar credencial com MFA e permissão de check-in
+      description: Online somente. A linha do ingresso é bloqueada transacionalmente; no máximo um SUCCESS por ingresso. DUPLICATE preserva o usedAt original e toda tentativa conhecida é append-only.
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody: {$ref: '#/components/requestBodies/CheckinCredential'}
+      responses:
+        '200':
+          description: SUCCESS, DUPLICATE, BLOCKED ou INVALID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckinResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons:
+    get:
+      tags: [Comércio]
+      summary: Listar cupons no escopo (internos) ou ativos para a organização (organizador/buyer)
+      description: Apenas equipe interna ou organizador autorizado. Interna lista o escopo efetivo; organizadores só enxergam seus próprios cupons. Não revela cupons de outros tenants.
+      parameters:
+        - name: organizerId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: active
+          in: query
+          schema: {type: boolean}
+        - {$ref: '#/components/parameters/OrderLimit'}
+      responses:
+        '200':
+          description: Cupons no escopo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Comércio]
+      summary: Criar cupom com idempotência e escopo único
+      description: Somente equipe interna com `coupons.manage.platform` (sem organizerId) ou `coupons.manage.organizer` (organizerId obrigatório e APPROVED). O cupom não concede desconto que esvazie o evento; o cálculo fica na reserva transacional.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CreateCoupon'}
+      responses:
+        '201':
+          description: Criação ou replay idempotente
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponMutation'}
+        '409':
+          description: Código já existe (`COUPON_ALREADY_EXISTS`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '422':
+          description: Organizador não aprovado (`ORGANIZER_NOT_APPROVED`) ou regra de negócio
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons/{id}:
+    get:
+      tags: [Comércio]
+      summary: Ler cupom no escopo
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Cupom encontrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Coupon'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons/{id}/activate:
+    post:
+      tags: [Comércio]
+      summary: Ativar cupom com versão otimizista
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CouponLifecycle'}
+      responses:
+        '200':
+          description: Cupom ativado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponMutation'}
+        default: {$ref: '#/components/responses/Problem'}
+  /coupons/{id}/deactivate:
+    post:
+      tags: [Comércio]
+      summary: Desativar cupom com versão otimizista
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CouponLifecycle'}
+      responses:
+        '200':
+          description: Cupom desativado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CouponMutation'}
+        default: {$ref: '#/components/responses/Problem'}
+  /webhooks/mercado-pago:
+    post:
+      tags: [Comércio]
+      summary: Receber notificação Order assinada do Mercado Pago
+      description: Rota pública autenticada por HMAC, não por cookie/CSRF. Exige exatamente `data.id` e `type=order` na query, `x-request-id`, `x-signature` e body JSON de até 32 KiB. O aceite não confirma pagamento; o serviço faz GET autenticado. A compatibilidade com o simulador oficial está pendente.
+      security: []
+      parameters:
+        - name: data.id
+          in: query
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+        - name: type
+          in: query
+          required: true
+          schema: {type: string, enum: [order]}
+        - name: x-request-id
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$'}
+        - name: x-signature
+          in: header
+          required: true
+          description: '`ts=<10 ou 13 dígitos>,v1=<HMAC-SHA256 hex>`; manifesto com ID da query em minúsculas.'
+          schema: {type: string}
+      requestBody: {$ref: '#/components/requestBodies/MercadoPagoNotification'}
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebhookAccepted'}
         default: {$ref: '#/components/responses/Problem'}
   /audit:
     get:
@@ -618,6 +1245,1464 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AuditList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/balance:
+    get:
+      tags: [Financeiro]
+      summary: Ler saldo conciliado do organizador
+      description: Composto pelo backend a partir do ledger imutável, pedidos pendentes/bloqueados e repasses commitados (REQUESTED, PROCESSING, PAID). Interno exige organizerId explícito; organizador vê apenas o próprio escopo.
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+      responses:
+        '200':
+          description: Saldo conciliado do organizador
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizerBalance'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/events/{id}/report:
+    get:
+      tags: [Financeiro]
+      summary: Relatório financeiro do evento
+      description: Agrega ledger e pedidos do evento no escopo do organizador ou interno. Não expõe registros individuais.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Relatório financeiro do evento
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventFinanceReport'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts:
+    get:
+      tags: [Financeiro]
+      summary: Listar repasses no escopo
+      description: Interno lista sem filtro (ou por organizerId); organizador vê apenas os próprios repasses (requestedBy próprio).
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+        - name: status
+          in: query
+          schema: {type: string, enum: [REQUESTED, APPROVED, PROCESSING, PAID, REJECTED, CANCELLED, FAILED, REQUIRES_ACTION]}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Repasses mais recentes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Solicitar repasse do saldo disponível
+      description: Cria repasse REQUESTED do saldo disponível do organizador. Organizador S só solicita para o próprio escopo; exige organizador APPROVED e Idempotency-Key.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutRequest'}
+      responses:
+        '201':
+          description: Repasse REQUESTED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '409':
+          description: Valor acima do saldo disponível (`PAYOUT_EXCEEDS_AVAILABLE`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '422':
+          description: Organizador não aprovado (`ORGANIZER_NOT_APPROVED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}:
+    get:
+      tags: [Financeiro]
+      summary: Ler repasse no escopo
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Repasse encontrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/approve:
+    post:
+      tags: [Financeiro]
+      summary: Aprovar repasse pendente
+      description: Somente interno (`finance.payouts.approve` — Master A+/Operador C). Reserva financeira no ledger (PAYOUT_HOLD), valida conta de recebimento habilitada e envia a transferência ao provedor. Transiciona REQUESTED → APPROVED (aceitação do PSP). O KYC/validação e a habilitação LIVE são fora do escopo de desenvolvimento.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse PROCESSING
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '403':
+          description: Permissão negada (`finance.payouts.approve`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '409':
+          description: Apenas REQUESTED pode ser aprovado (`PAYOUT_NOT_REQUESTED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/mark-paid:
+    post:
+      tags: [Financeiro]
+      summary: Confirmar repasse como pago
+      description: Somente interno (`finance.payouts.approve`). Consulta o PSP e só transiciona para PAID quando o provedor confirma (response ou webhook). Transiciona APPROVED/PROCESSING/REQUIRES_ACTION → PAID ou FAILED.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse PAID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '409':
+          description: Apenas PROCESSING pode ser marcado pago (`PAYOUT_NOT_PROCESSING`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/reject:
+    post:
+      tags: [Financeiro]
+      summary: Rejeitar repasse pendente
+      description: Somente interno. Transiciona REQUESTED → REJECTED com motivo.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutReject'}
+      responses:
+        '200':
+          description: Repasse REJECTED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '409':
+          description: Apenas REQUESTED pode ser rejeitado (`PAYOUT_NOT_REQUESTED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/cancel:
+    post:
+      tags: [Financeiro]
+      summary: Cancelar solicitação de repasse
+      description: Dono do repasse ou interno. Transiciona REQUESTED → CANCELLED. Repasses PROCESSING/PAID/REJECTED/CANCELLED não podem ser cancelados.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse CANCELLED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '403':
+          description: Permissão negada no escopo (`ORGANIZER_SCOPE_DENIED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '409':
+          description: Apenas REQUESTED pode ser cancelado (`PAYOUT_NOT_REQUESTABLE`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/payouts/{id}/process:
+    post:
+      tags: [Financeiro]
+      summary: Processar repasse (confirmar transferência via PSP)
+      description: Somente interno (`finance.payouts.approve`). Envia a transferência ao PSP com Idempotency-Key e transiciona APPROVED → PROCESSING (ou marca REQUIRES_ACTION em falha de captura). Exige `finance.accounts.read` do escopo para confirmar conta habilitada.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutAction'}
+      responses:
+        '200':
+          description: Repasse PROCESSING
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payout'}
+        '403':
+          description: Permissão negada
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        '409':
+          description: Estado inválido para processamento ou conta não habilitada (`PAYOUT_NOT_APPROVED`, `PAYOUT_ACCOUNT_NOT_ENABLED`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts:
+    get:
+      tags: [Financeiro]
+      summary: Listar contas de recebimento
+      description: Organizador S lista a própria conta. Equipe interna lista conforme o escopo (sem filtro ou por organizerId). Nunca expõe documentKey nem pixKey completos.
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+      responses:
+        '200':
+          description: Contas do escopo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Criar conta de recebimento
+      description: Somente `finance.accounts.self.manage` (própria organização) ou `finance.accounts.manage`. Exige Idempotency-Key e CSRF. Contas criadas entram como PENDING_VALIDATION.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/AccountCreate'}
+      responses:
+        '201':
+          description: Conta criada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        '422':
+          description: Document/documentType inválido ou organização não validada
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts/{id}:
+    get:
+      tags: [Financeiro]
+      summary: Ler conta de recebimento
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Conta encontrada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [Financeiro]
+      summary: Atualizar conta de recebimento
+      description: Somente `finance.accounts.self.manage` (próprio escopo) ou `finance.accounts.manage`. Atualiza apenas dados da conta; mudanças de validationStatus ou payoutEnabled são restritas a equipe interna e passam pelo endpoint `/validate`. Exige CSRF, Idempotency-Key e version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/AccountUpdate'}
+      responses:
+        '200':
+          description: Conta atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        '409':
+          description: Conflito de version
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts/{id}/history:
+    get:
+      tags: [Financeiro]
+      summary: Histórico de validação da conta
+      description: Equipe interna apenas (`finance.accounts.manage`). Retorna as submissões de validação da conta com versões, motivos e decisões.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Histórico de validação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidationHistory'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/accounts/{id}/validate:
+    post:
+      tags: [Financeiro]
+      summary: Validar/habilitar/suspender conta
+      description: Somente `finance.accounts.manage`. Transiciona PENDING_VALIDATION → VALIDATED, REJECTED → PENDING_VALIDATION (reabrir), ou marca SUSPENDED. Exige version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/AccountValidate'}
+      responses:
+        '200':
+          description: Conta atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutAccount'}
+        '409':
+          description: Conflito de version ou transição inválida (`ACCOUNT_INVALID_TRANSITION`)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/provider-configs:
+    get:
+      tags: [Financeiro]
+      summary: Listar configurações de provedor PSP
+      description: Equipe interna apenas (`finance.provider.manage`). Nunca expõe apiKey, apiSecret ou webhookSecret — somente apiKeyLast4 e flags `configured`.
+      responses:
+        '200':
+          description: Configurações do PSP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfigList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Criar configuração de provedor PSP
+      description: Somente `finance.provider.manage`. Exige CSRF e Idempotency-Key. apiKey/apiSecret/webhookSecret são enviados uma única vez e nunca reexibidos.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/ProviderConfigCreate'}
+      responses:
+        '201':
+          description: Configuração criada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/provider-configs/{id}:
+    get:
+      tags: [Financeiro]
+      summary: Ler configuração de provedor PSP
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Configuração encontrada (sem segredos)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [Financeiro]
+      summary: Atualizar parâmetros não-sensíveis da configuração
+      description: Somente `finance.provider.manage`. Permite alterar transferParams, enabled e rotação de secrets (reenvio do segredo). Exige version e CSRF.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/ProviderConfigUpdate'}
+      responses:
+        '200':
+          description: Configuração atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        '409':
+          description: Conflito de version ou rotação de segredo exige re-autenticação
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/provider-configs/{id}/verify:
+    post:
+      tags: [Financeiro]
+      summary: Verificar/rodar healthcheck da configuração do provedor PSP
+      description: Somente `finance.provider.manage`. Testa as credenciais contra o PSP e atualiza lastVerifiedAt.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/EmptyJson'}
+      responses:
+        '200':
+          description: Resultado da verificação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderConfig'}
+        '422':
+          description: Credenciais inválidas ou provedor indisponível
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /finance/reconciliation:
+    get:
+      tags: [Financeiro]
+      summary: Relatório de reconciliação PSP
+      description: Equipe interna apenas (`finance.payouts.manage`). Retorna totais (total de repasses rastreados, por status, divergentes) e os itens divergentes entre ledger e PSP.
+      parameters:
+        - {$ref: '#/components/parameters/OrganizerIdQuery'}
+      responses:
+        '200':
+          description: Relatório de reconciliação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReconciliationReport'}
+        default: {$ref: '#/components/responses/Problem'}
+  /webhooks/payouts:
+    post:
+      tags: [Comércio]
+      summary: Receber notificação de transferência de repasse assinada do PSP
+      description: Rota pública autenticada por HMAC, não por cookie/CSRF. Exige `x-payout-signature` e `x-payout-timestamp` e corpo JSON (até 32 KiB) com `providerPayoutId`, `providerEventId`, `event` e `occurredAt`. O aceite não confirma repasse; o serviço aplica o evento ao repasse na mesma transação que marca o webhook como processado.
+      security: []
+      parameters:
+        - name: x-payout-signature
+          in: header
+          required: true
+          description: 'HMAC-SHA256 do manifesto `providerPayoutId:providerEventId:event:occurredAt:ts`'
+          schema: {type: string}
+        - name: x-payout-timestamp
+          in: header
+          required: true
+          description: 'Timestamp de emissão do evento, em segundos (10 dígitos) ou milissegundos (13 dígitos)'
+          schema: {type: string, pattern: '^[0-9]+$'}
+      requestBody: {$ref: '#/components/requestBodies/PayoutWebhook'}
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutWebhookAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/onboarding/queue:
+    get:
+      tags: [Organizadores]
+      summary: Fila de habilitação dos organizadores
+      description: Equipe interna (`organizers.onboarding.read`). Retorna itens filtrados por onboardingStatus e indicadores APTOS/PENDENTES/BLOQUEADOS/EM_REVISAO/EM_CORRECAO sobre a página (não sobre o universo completo).
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [INCOMPLETE, PENDING_VALIDATION, UNDER_REVIEW, APPROVED, REJECTED, REQUIRES_ACTION]}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Fila de habilitação com indicadores
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OnboardingQueue'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding:
+    get:
+      tags: [Organizadores]
+      summary: Detalhe da habilitação do organizador
+      description: Dono enxerga status, correções pendentes e KYC sem dados sensíveis (sem representante/notas internas); equipe interna enxerga também representativeName, validationNotes, kyc interno e histórico.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Detalhe de habilitação do organizador
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OnboardingDetail'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/history:
+    get:
+      tags: [Organizadores]
+      summary: Histórico de eventos de habilitação do organizador
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Eventos de habilitação (mais recentes primeiro, até 50)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OnboardingEventList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/register:
+    post:
+      tags: [Organizadores]
+      summary: Cadastrar/atualizar PF/PJ, representante e notas do organizador
+      description: Somente `organizers.onboarding.manage`. Qualquer mudança sensível de cadastro (tipo, representante, documento) reinicia o ciclo como PENDING_VALIDATION. Exige CSRF, Idempotency-Key e version atual.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingRegister'}
+      responses:
+        '200':
+          description: Cadastro atualizado (e re-validado)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/approve:
+    post:
+      tags: [Organizadores]
+      summary: Aprovar a habilitação cadastral do organizador
+      description: 'Somente `organizers.onboarding.manage`. Exige CSRF, Idempotency-Key e version. SoD: o criador do cadastro não aprova o próprio organizador.'
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingDecision'}
+      responses:
+        '200':
+          description: Habilitação aprovada — exige evidência KYC PASSED anterior ou manual review interno
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/reject:
+    post:
+      tags: [Organizadores]
+      summary: Rejeitar a habilitação cadastral do organizador
+      description: Somente `organizers.onboarding.manage`. Exige CSRF, Idempotency-Key e version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingDecision'}
+      responses:
+        '200':
+          description: Habilitação rejeitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/complement:
+    post:
+      tags: [Organizadores]
+      summary: Exigir complementação cadastral (REQUIRES_ACTION)
+      description: Somente `organizers.onboarding.manage`. Envia o organizador para REQUIRES_ACTION; o representante poderá abrir correção.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingDecision'}
+      responses:
+        '200':
+          description: Complementação solicitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/block:
+    post:
+      tags: [Organizadores]
+      summary: Bloquear cadastro/repasse com justificativa
+      description: Somente `organizers.onboarding.manage`. Exige reason (>= 3) e version; organiza SUSPENDED (BLOQUEADO) e cancela contas/repasses ativos.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingBlock'}
+      responses:
+        '200':
+          description: Cadastro bloqueado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/unblock:
+    post:
+      tags: [Organizadores]
+      summary: Desbloquear cadastro previamente bloqueado
+      description: Somente `organizers.onboarding.manage`. Exige version e reason opcional (>= 3).
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingUnblock'}
+      responses:
+        '200':
+          description: Cadastro desbloqueado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/corrections:
+    post:
+      tags: [Organizadores]
+      summary: Registrar solicitação de correção cadastral
+      description: Dono envia `organizers.onboarding.correct` (próprios escopo); equipe envia `organizers.onboarding.manage`. Sem correção aberta duplicada; só em estado de revisão/correção.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CorrectionRequestCreate'}
+      responses:
+        '201':
+          description: Correção solicitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrectionRequest'}
+        '409':
+          description: Correção já aberta ou status inválido
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/corrections/{correctionId}/review:
+    post:
+      tags: [Organizadores]
+      summary: Revisar correção cadastral (aprovar/rejeitar)
+      description: Somente `organizers.onboarding.manage`. Exige version do organizador e reason (>= 3) para reafirmação.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CorrectionId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CorrectionReview'}
+      responses:
+        '200':
+          description: Resultado da revisão
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrectionRequest'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc:
+    get:
+      tags: [Organizadores]
+      summary: Casos KYC do organizador
+      description: Dono enxerga o público (status, referência, manualReviewRequired); equipe interna enxerga dados internos (manualReviewBy, decisionNote) protegidos por RBAC.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Casos KYC
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCaseList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc/start:
+    post:
+      tags: [Organizadores]
+      summary: Iniciar caso KYC
+      description: Somente equipe interna (`kyc.cases.manage`) ou dono no próprio escopo. Nunca aprova por dados submetidos pelo próprio organizador — o resultado final exige evidência do provedor ou review humano interno.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '201':
+          description: Caso KYC criado (status PENDING)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCase'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc/simulate/{caseId}:
+    post:
+      tags: [Organizadores]
+      summary: Simular resultado de um caso KYC (somente ambiente TEST)
+      description: Somente `kyc.cases.manage`. Simulador de TESTE; em ambiente LIVE a rota retorna 422. Nunca decide a habilitação por conta própria — o resultado final permanece REQUIRES_ACTION até revisão administrativa.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/KycCaseId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycSimulate'}
+      responses:
+        '200':
+          description: Caso atualizado (resultado simulado)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCase'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc/cases/{caseId}/review:
+    post:
+      tags: [Organizadores]
+      summary: Revisão manual administrativa de caso KYC
+      description: Somente `kyc.cases.manage`. Decisão humana (PASSED/FAILED) auditada; nunca é auto-aprovada pelo organizador.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/KycCaseId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycReview'}
+      responses:
+        '200':
+          description: Caso atualizado (review manual)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCase'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers:
+    get:
+      tags: [Financeiro]
+      summary: Listar provedores KYC
+      description: Equipe interna apenas (`kyc.providers.manage`). Senhas nunca são reexibidas.
+      responses:
+        '200':
+          description: Provedores KYC configurados
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Registrar provedor KYC (TEST por padrão)
+      description: Somente `kyc.providers.manage`. Nunca dispara ativação LIVE — LIVE exige `/activate-live` com justificativa e execução explícita. Exige CSRF e Idempotency-Key.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycProviderCreate'}
+      responses:
+        '201':
+          description: Provedor registrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers/{id}:
+    patch:
+      tags: [Financeiro]
+      summary: Atualizar configuração de provedor KYC
+      description: Somente `kyc.providers.manage`. Nunca altera ambiente ou providerCode; requer CSRF, Idempotency-Key e version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycProviderUpdate'}
+      responses:
+        '200':
+          description: Configuração atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers/{id}/verify:
+    post:
+      tags: [Financeiro]
+      summary: Verificar conectividade/credenciais do provedor KYC
+      description: Somente `kyc.providers.manage`. Healthcheck TEST; atualiza lastVerifiedAt. Exige CSRF.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/EmptyJson'}
+      responses:
+        '200':
+          description: Resultado da verificação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        '422':
+          description: Credenciais inválidas ou provedor indisponível
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers/{id}/activate-live:
+    post:
+      tags: [Financeiro]
+      summary: Ativar provedor KYC em LIVE (ação explícita do diretor/admin)
+      description: Somente `kyc.providers.manage` E `finance.provider.manage`. Exige reason (>= 20 caracteres), CSRF, Idempotency-Key e version. LIVE só entra via este passo explícito; a plataforma permanece TEST até então.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycLiveActivation'}
+      responses:
+        '200':
+          description: Provedor ativado em LIVE
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/webhooks/{providerCode}:
+    post:
+      tags: [Financeiro]
+      summary: Receber evento KYC assinado pelo provedor
+      description: Rota pública autenticada por HMAC sobre raw body (`x-kyc-signature` e `x-kyc-timestamp`), não por cookie/CSRF. Idempotente por (providerCode, providerEventId); evento ambíguo retorna 503 até revisar manualmente.
+      security: []
+      parameters:
+        - name: providerCode
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]+$'}
+        - name: x-kyc-signature
+          in: header
+          required: true
+          description: 'HMAC-SHA256 do manifesto `referenceId:providerEventId:outcome:occurredAt:ts`'
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+        - name: x-kyc-timestamp
+          in: header
+          required: true
+          description: 'Timestamp do evento em segundos (10 dígitos) ou milissegundos (13 dígitos)'
+          schema: {type: string, pattern: '^[0-9]+$'}
+      requestBody: {$ref: '#/components/requestBodies/KycWebhook'}
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutWebhookAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/me:
+    get:
+      tags: [CRM]
+      summary: Perfil CRM do comprador autenticado
+      description: crm.buyers.read — somente próprio perfil
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/buyers:
+    get:
+      tags: [CRM]
+      summary: Lista de compradores no escopo
+      description: crm.buyers.read — interno ou organizador com escopo
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/buyers/{id}:
+    get:
+      tags: [CRM]
+      summary: Perfil 360° de um comprador
+      description: crm.buyers.read — autorizado (próprio, interno ou organizador do escopo do comprador)
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/exports/buyers.csv:
+    get:
+      tags: [CRM]
+      summary: Exportar compradores (CSV)
+      description: crm.exports.read — interno recebe linhas identificáveis; organizador recebe export não-identificável (sem e-mail/nome completo)
+      responses:
+        '200':
+          description: Export CSV (somente leitura; não identifica organizador)
+          content:
+            text/csv:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/segments:
+    get:
+      tags: [CRM]
+      summary: Listar segmentos
+      description: crm.segments.read — escopo interno ou próprio
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/segments/{id}:
+    get:
+      tags: [CRM]
+      summary: Ler segmento
+      description: crm.segments.read
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [CRM]
+      summary: Atualizar segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/segments/{id}/recompute:
+    post:
+      tags: [CRM]
+      summary: Recalcular membros do segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns:
+    get:
+      tags: [CRM]
+      summary: Listar campanhas
+      description: crm.campaigns.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}:
+    get:
+      tags: [CRM]
+      summary: Ler campanha
+      description: crm.campaigns.read
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [CRM]
+      summary: Atualizar campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/schedule:
+    post:
+      tags: [CRM]
+      summary: Agendar campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/preview:
+    get:
+      tags: [CRM]
+      summary: Pré-visualizar campanha
+      description: crm.campaigns.read — destinatários elegíveis/suprimidos, sem enviar
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/send:
+    post:
+      tags: [CRM]
+      summary: Enviar campanha
+      description: crm.campaigns.manage — somente provedor configurado; nunca envia sem configuração
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/results:
+    get:
+      tags: [CRM]
+      summary: Resultados de campanha
+      description: crm.campaigns.read
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/templates:
+    get:
+      tags: [CRM]
+      summary: Listar templates
+      description: crm.campaigns.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar template
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/templates/{id}:
+    patch:
+      tags: [CRM]
+      summary: Atualizar template
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir template
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/suppressions:
+    get:
+      tags: [CRM]
+      summary: Listar supressões
+      description: crm.admin.manage — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar supressão
+      description: crm.admin.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/suppressions/{id}:
+    delete:
+      tags: [CRM]
+      summary: Excluir supressão
+      description: crm.admin.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations:
+    get:
+      tags: [CRM]
+      summary: Listar automações
+      description: crm.automations.read — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar automação
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/{id}:
+    get:
+      tags: [CRM]
+      summary: Ler automação
+      description: crm.automations.read — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [CRM]
+      summary: Atualizar automação
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir automação
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/{id}/run:
+    post:
+      tags: [CRM]
+      summary: Executar automação agora
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/runs:
+    get:
+      tags: [CRM]
+      summary: Listar execuções de automação
+      description: crm.automations.read — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/runs/process:
+    post:
+      tags: [CRM]
+      summary: Processar fila de execuções
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/abandonments:
+    get:
+      tags: [CRM]
+      summary: Listar abandonos de checkout
+      description: crm.buyers.read — interno, organizador no escopo ou comprador próprio
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/sweep:
+    post:
+      tags: [CRM]
+      summary: Varredura de abandonos (idempotente)
+      description: crm.admin.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/abandonments/{id}/recover:
+    post:
+      tags: [CRM]
+      summary: Marcar abandono como recuperado
+      description: crm.buyers.read — comprador próprio ou interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/eligibility:
+    get:
+      tags: [CRM]
+      summary: Elegíveis para recuperação
+      description: crm.buyers.read — escopo, consentimento e supressão aplicados
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/metrics:
+    get:
+      tags: [CRM]
+      summary: Métricas de recuperação
+      description: crm.analytics.read — interno ou organizador do escopo
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/overview:
+    get:
+      tags: [CRM]
+      summary: Visão geral de inteligência CRM
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/events:
+    get:
+      tags: [CRM]
+      summary: Evolução de eventos
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/categories:
+    get:
+      tags: [CRM]
+      summary: Evolução por categoria
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/origin:
+    get:
+      tags: [CRM]
+      summary: Origem UTM
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/campaigns:
+    get:
+      tags: [CRM]
+      summary: Campanhas com melhor desempenho
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/reports-by-organizer:
+    get:
+      tags: [CRM]
+      summary: Relatórios por organizador
+      description: crm.analytics.read — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/providers:
+    get:
+      tags: [CRM]
+      summary: Provedores de e-mail do CRM
+      description: crm.admin.manage — somente leitura; nunca inventa credenciais
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/providers/check:
+    get:
+      tags: [CRM]
+      summary: Verificar conectividade do provedor de e-mail
+      description: crm.admin.manage — somente leitura interno; nunca envia e-mails de verdade.
+      responses:
+        '200':
+          description: Sucesso — estado honesto da conectividade
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmEmailConnectivity'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/providers/webhooks/email:
+    post:
+      tags: [CRM]
+      summary: Webhook de eventos de entrega/bounce/rejeicao do provedor de e-mail
+      description: Rota publica autenticada por HMAC (`x-jp2-email-signature`), não por cookie/CSRF. Processa apenas provedor configurado e verifica a assinatura — nunca confia em payload sem assinatura. Rejeitado de forma honesta quando o provedor não está configurado.
+      security: []
+      parameters:
+        - name: x-jp2-email-signature
+          in: header
+          required: true
+          description: 'HMAC-SHA256 do corpo, formato `sha256=<hex>`'
+          schema: {type: string}
+      requestBody:
+        description: Evento do provedor
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event]
+              properties:
+                event:
+                  type: string
+                  enum: [delivered, opened, clicked, failed, hard_bounce, rejected]
+                providerMessageId: {type: string}
+                email: {type: string}
+                campaignId: {type: string, format: uuid}
+                userId: {type: string, format: uuid}
+                reason: {type: string}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmEmailWebhookAccepted'}
         default: {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
@@ -641,6 +2726,10 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    OrderLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 50, default: 20}
     Cursor:
       name: cursor
       in: query
@@ -661,7 +2750,225 @@ components:
       required: true
       description: Escopo por principal, organizador quando aplicável e endpoint; replay com payload diferente retorna 409.
       schema: {type: string, pattern: '^[A-Za-z0-9._~-]{8,128}$'}
+    CorrectionId:
+      name: correctionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    KycCaseId:
+      name: caseId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
   requestBodies:
+    CrmBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+    FavoriteCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [eventId]
+            properties:
+              eventId:
+                type: string
+                format: uuid
+            additionalProperties: false
+    NewsletterSubscribe:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, consent]
+            properties:
+              email: {type: string, format: email, maxLength: 254}
+              consent: {type: boolean, enum: [true]}
+              consentVersion: {type: string, minLength: 2, maxLength: 40, default: '2026-12'}
+              path: {type: string, maxLength: 200}
+            additionalProperties: false
+    NewsletterUnsubscribe:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email]
+            properties:
+              email:
+                type: string
+                format: email
+                maxLength: 254
+            additionalProperties: false
+
+    FeaturedFlag:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [enabled]
+            properties:
+              enabled: {type: boolean}
+              order: {type: integer, minimum: 0, maximum: 9999}
+              version: {type: integer, minimum: 1}
+            additionalProperties: false
+    PayoutAction:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              note: {type: string, maxLength: 500}
+    AccountCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [organizerId, beneficiaryName, documentType, document, bankType]
+            properties:
+              organizerId: {type: string, format: uuid}
+              beneficiaryName: {type: string, maxLength: 200, minLength: 2}
+              documentType: {type: string, enum: [CPF, CNPJ]}
+              document: {type: string, minLength: 10, maxLength: 20}
+              bankType: {type: string, enum: [pix, bank]}
+              pixKey: {type: string, maxLength: 200, minLength: 3}
+              bankCode: {type: string, maxLength: 8, minLength: 2}
+              bankBranch: {type: string, maxLength: 20}
+              bankAccountNumber: {type: string, maxLength: 30, minLength: 5}
+              bankAccountType: {type: string, enum: [CHECKING, SAVINGS]}
+              pspAccountId: {type: string, maxLength: 200}
+              validationStatus: {type: string, enum: [PENDING_VALIDATION, VALIDATED, REJECTED, SUSPENDED]}
+              payoutEnabled: {type: boolean}
+    AccountUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: integer, minimum: 1}
+              beneficiaryName: {type: string, maxLength: 200, minLength: 2}
+              document: {type: string, minLength: 10, maxLength: 20}
+              bankType: {type: string, enum: [pix, bank]}
+              pixKey: {type: string, maxLength: 200, minLength: 3}
+              bankCode: {type: string, maxLength: 8, minLength: 2}
+              bankBranch: {type: string, maxLength: 20}
+              bankAccountNumber: {type: string, maxLength: 30, minLength: 5}
+              bankAccountType: {type: string, enum: [CHECKING, SAVINGS]}
+              pspAccountId: {type: string, maxLength: 200}
+    AccountValidate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: integer, minimum: 1}
+              validationStatus: {type: string, enum: [PENDING_VALIDATION, VALIDATED, REJECTED, SUSPENDED]}
+              payoutEnabled: {type: boolean}
+    ProviderConfigCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerCode, environment]
+            properties:
+              providerCode: {type: string, minLength: 2, maxLength: 64}
+              environment: {type: string, enum: [test, live]}
+              apiKey: {type: string, minLength: 1, maxLength: 500}
+              apiSecret: {type: string, minLength: 1, maxLength: 500}
+              webhookSecret: {type: string, minLength: 1, maxLength: 500}
+              externalAccountId: {type: string, minLength: 1, maxLength: 200}
+              transferParams:
+                type: object
+                properties:
+                  maxTransferAmountCents: {type: integer, minimum: 1, maximum: 100000000}
+              enabled: {type: boolean}
+    ProviderConfigUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: integer, minimum: 1}
+              apiKey: {type: string, minLength: 1, maxLength: 500}
+              apiSecret: {type: string, minLength: 1, maxLength: 500}
+              webhookSecret: {type: string, minLength: 1, maxLength: 500}
+              externalAccountId: {type: string, minLength: 1, maxLength: 200}
+              transferParams:
+                type: object
+                properties:
+                  maxTransferAmountCents: {type: integer, minimum: 1, maximum: 100000000}
+              enabled: {type: boolean}
+    EmptyJson:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: {}
+    PayoutWebhook:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerPayoutId, providerEventId, event, occurredAt]
+            properties:
+              providerPayoutId: {type: string, minLength: 1, maxLength: 200}
+              providerEventId: {type: string, minLength: 1, maxLength: 200}
+              event: {type: string, enum: [approved, processing, paid, failed, requires_action]}
+              occurredAt: {type: string, format: date-time}
+    RegisterBuyer:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RegisterBuyerInput'}
+    CreateOrder:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CreateOrderInput'}
+    MarketingVisitCreate:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MarketingVisitCreate'}
+    CheckinCredential:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CheckinCredentialInput'}
+    CreateCoupon:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CreateCouponInput'}
+    CouponLifecycle:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CouponLifecycleInput'}
+    MercadoPagoNotification:
+      required: true
+      description: Raw body preservado para hash e validação; campos de status no body não confirmam pagamento.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MercadoPagoNotification'}
     Login:
       required: true
       content:
@@ -672,6 +2979,16 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/MfaCodeInput'}
+    PayoutRequest:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PayoutRequestInput'}
+    PayoutReject:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PayoutRejectInput'}
     OrganizerCreate:
       required: true
       content:
@@ -742,6 +3059,135 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/EventSuspendInput'}
+    OnboardingRegister:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              registrationType: {type: string, enum: [PF, PJ]}
+              representativeName: {type: string, maxLength: 200, minLength: 2}
+              representativeDocument: {type: string, maxLength: 64, minLength: 5}
+              validationNotes: {type: string, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    OnboardingDecision:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              note: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    OnboardingBlock:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, version]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    OnboardingUnblock:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    CorrectionRequestCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 2000}
+    CorrectionReview:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [approve, version]
+            properties:
+              approve: {type: boolean}
+              note: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    KycSimulate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              outcome: {type: string, enum: [PASSED, FAILED, REQUIRES_ACTION], default: PASSED}
+              note: {type: string, maxLength: 1000}
+    KycReview:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [decision, version]
+            properties:
+              decision: {type: string, enum: [PASSED, FAILED]}
+              note: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    KycProviderCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerCode, environment]
+            properties:
+              providerCode: {type: string, pattern: '^[a-z0-9][a-z0-9_-]+$', maxLength: 64}
+              environment: {type: string, enum: [test, live]}
+              enabled: {type: boolean}
+              webhookSecret: {type: string, minLength: 16, maxLength: 256}
+    KycProviderUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              enabled: {type: boolean}
+              webhookSecret: {type: string, minLength: 16, maxLength: 256}
+              version: {type: integer, minimum: 1}
+    KycLiveActivation:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, version]
+            properties:
+              reason: {type: string, minLength: 20, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    KycWebhook:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerEventId, referenceId, outcome, occurredAt]
+            properties:
+              providerEventId: {type: string, maxLength: 200, minLength: 1}
+              referenceId: {type: string, maxLength: 200, minLength: 1}
+              outcome: {type: string, enum: [PASSED, FAILED, REQUIRES_ACTION]}
+              occurredAt: {type: string, format: date-time}
+              notes: {type: string, maxLength: 1000}
   responses:
     Problem:
       description: Erro RFC 7807; o status e o code concreto dependem da operação e do estado do recurso.
@@ -749,6 +3195,277 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/ApiProblem'}
   schemas:
+    EventBatchPriceUpdate:
+      type: object
+      properties:
+        eventId: {type: string, format: uuid}
+        batchId: {type: string, format: uuid}
+        previousPriceCents: {type: integer}
+        priceCents: {type: integer}
+        currencyCode: {type: string}
+        changed: {type: boolean}
+    CrmEmailConnectivity:
+      type: object
+      properties:
+        providerCode: {type: string}
+        ready: {type: boolean}
+        checkedAt: {type: string, format: date-time}
+        errorCode: {type: string}
+        note: {type: string}
+    CrmEmailWebhookAccepted:
+      type: object
+      properties:
+        received: {type: boolean}
+        duplicate: {type: boolean}
+        applied: {type: boolean}
+    CrmResponse:
+      type: object
+      additionalProperties: true
+    PublicEventSummary:
+      type: object
+      required: [id, title, slug, startsAt, timezone, currencyCode, isFictitious, isFeatured, category, venue, organizer, minPriceCents, maxPriceCents, availableQuantity, free, salePhase]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        description:
+          type: [string, 'null']
+        ageRating:
+          type: [string, 'null']
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: [string, 'null']
+          format: date-time
+        salesStartsAt:
+          type: string
+          format: date-time
+        salesEndsAt:
+          type: [string, 'null']
+          format: date-time
+        timezone:
+          type: string
+        currencyCode:
+          type: string
+        isFictitious:
+          type: boolean
+        isFeatured:
+          type: boolean
+        category:
+          type: object
+          required: [code, name]
+          properties:
+            code:
+              type: string
+            name:
+              type: string
+        venue:
+          type: object
+          required: [name, city, state, countryCode, timezone]
+          properties:
+            name:
+              type: string
+            city:
+              type: string
+            state:
+              type: string
+            countryCode:
+              type: string
+            timezone:
+              type: string
+        organizer:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            tradeName:
+              type: [string, 'null']
+        minPriceCents:
+          type: integer
+          minimum: 0
+        maxPriceCents:
+          type: integer
+          minimum: 0
+        availableQuantity:
+          type: integer
+          minimum: 0
+        free:
+          type: boolean
+        salePhase:
+          type: string
+          enum: [pre_sale, selling, sold_out, closed]
+        visits:
+          type: integer
+          minimum: 0
+    PublicEventList:
+      type: object
+      required: [items, nextCursor, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicEventSummary'
+        nextCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+        categories:
+          type: array
+          items:
+            type: object
+            required: [code, name, eventCount]
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              eventCount:
+                type: integer
+    PublicFeaturedList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicEventSummary'
+        total:
+          type: integer
+          minimum: 0
+    PublicCategoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [code, name, eventCount]
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              eventCount:
+                type: integer
+    PublicCityList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [city, state, eventCount]
+            properties:
+              city:
+                type: string
+              state:
+                type: string
+              eventCount:
+                type: integer
+    PublicOrganizer:
+      type: object
+      required: [id, name, isFictitious, publishedEventsCount, upcomingEventsCount, events]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        tradeName:
+          type: [string, 'null']
+        isFictitious:
+          type: boolean
+        publishedEventsCount:
+          type: integer
+          minimum: 0
+        upcomingEventsCount:
+          type: integer
+          minimum: 0
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicEventSummary'
+    FavoriteResult:
+      type: object
+      required: [favorited, eventId]
+      properties:
+        favorited:
+          type: boolean
+        eventId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+    FavoriteList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+        total:
+          type: integer
+          minimum: 0
+    NewsletterResult:
+      type: object
+      required: [subscribed, unsubscribed]
+      properties:
+        subscribed:
+          type: boolean
+        unsubscribed:
+          type: boolean
+    FeaturedList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeaturedEvent'
+        total:
+          type: integer
+          minimum: 0
+    FeaturedEvent:
+      type: object
+      required: [id, title, slug, isFeatured, featuredOrder]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        isFeatured:
+          type: boolean
+        featuredOrder:
+          type: [integer, 'null']
+        category:
+          type: object
+          required: [code, name]
+          properties:
+            code:
+              type: string
+            name:
+              type: string
     ApiProblem:
       type: object
       required: [type, title, status, detail, code, correlationId]
@@ -769,13 +3486,13 @@ components:
               message: {type: string}
     Health:
       type: object
-      required: [status, database, mode, demoMode, version]
+      required: [status, database, mode, homologacaoMode, version]
       properties:
         status: {type: string, example: ok}
         database: {type: string, example: up}
-        mode: {type: string, enum: [fictitious-only], description: Aprovações reais permanecem bloqueadas nos gates G2/G3.}
-        demoMode: {type: boolean, description: Quando true, rotas de dados exigem sessão com MFA verificada, inclusive a projeção antes pública.}
-        version: {type: string, example: 0.1.0}
+        mode: {type: string, enum: [homologacao-only], description: Fluxo administrativo real permanece bloqueado; o slice Pix é testado com provedor descartável e não altera este indicador.}
+        homologacaoMode: {type: boolean, description: Quando true, rotas de dados exigem sessão com MFA verificada, inclusive a projeção antes pública.}
+        version: {type: string, example: 0.2.0}
     LoginInput:
       type: object
       additionalProperties: false
@@ -1143,6 +3860,467 @@ components:
             countryCode: {type: string}
             timezone: {type: string}
         isFictitious: {type: boolean, enum: [true]}
+    RegisterBuyerInput:
+      type: object
+      additionalProperties: false
+      required: [fullName, email, password]
+      properties:
+        fullName: {type: string, minLength: 2, maxLength: 120}
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 12, maxLength: 128, format: password}
+    RegisterBuyerResponse:
+      type: object
+      required: [id, email, status]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        status: {type: string, enum: [ACTIVE]}
+    CreateOrderInput:
+      type: object
+      additionalProperties: false
+      required: [eventId, items]
+      properties:
+        eventId: {type: string, format: uuid}
+        couponCode: {type: string, pattern: '^[A-Z0-9]([A-Z0-9_-]{2,63})$', description: Código do cupom aplicado atomicamente na reserva.}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: Cada ticketBatchId pode aparecer somente uma vez.
+          items:
+            type: object
+            additionalProperties: false
+            required: [ticketBatchId, quantity]
+            properties:
+              ticketBatchId: {type: string, format: uuid}
+              quantity: {type: integer, minimum: 1, maximum: 10}
+    CheckinCredentialInput:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+    CommerceCatalog:
+      allOf:
+        - {$ref: '#/components/schemas/PublicEvent'}
+        - type: object
+          required: [onSale, sectors]
+          properties:
+            onSale: {type: boolean}
+            sectors:
+              type: array
+              description: Setores/tipos/lotes ativos com availableQuantity agregada e priceCents em centavos.
+              items: {type: object, additionalProperties: true}
+    CommercePayment:
+      type: object
+      required: [id, mode, isFictitious, status, amount, amountCents, currencyCode]
+      properties:
+        id: {type: string, format: uuid}
+        mode: {type: string, enum: [TEST, LIVE, FICTITIOUS]}
+        isFictitious: {type: boolean}
+        status: {type: string}
+        statusDetail: {type: string, nullable: true}
+        amount: {type: string, description: Decimal exato em BRL.}
+        amountCents: {$ref: '#/components/schemas/Money'}
+        currencyCode: {type: string, enum: [BRL]}
+        expiresAt: {type: string, format: date-time, nullable: true}
+        paidAt: {type: string, format: date-time, nullable: true}
+        lastVerifiedAt: {type: string, format: date-time, nullable: true}
+    CommerceOrder:
+      type: object
+      required: [id, orderNumber, eventId, saleMode, isFictitious, status, inventoryStatus, currencyCode, totalAmount, totalCents, expiresAt, paidAt, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        orderNumber: {type: string}
+        eventId: {type: string, format: uuid}
+        saleMode: {type: string, enum: [OWN_EVENT]}
+        isFictitious: {type: boolean}
+        status: {type: string, enum: [PENDING_PAYMENT, PAID, PAYMENT_FAILED, PAYMENT_REVIEW, EXPIRED, CANCELLED, REFUNDED]}
+        inventoryStatus: {type: string, enum: [RESERVED, CONFIRMED, RELEASED]}
+        currencyCode: {type: string, enum: [BRL]}
+        couponCode: {type: string, nullable: true, description: Código do cupom aplicado ou nulo.}
+        baseAmountCents: {$ref: '#/components/schemas/Money', description: Subtotal do pedido antes do desconto.}
+        discountAmountCents: {$ref: '#/components/schemas/Money', description: Desconto aplicado em centavos.}
+        totalAmount: {type: string}
+        totalCents: {$ref: '#/components/schemas/Money'}
+        expiresAt: {type: string, format: date-time}
+        paidAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        event:
+          type: object
+          required: [title, slug, startsAt, timezone]
+          properties:
+            title: {type: string}
+            slug: {type: string}
+            startsAt: {type: string, format: date-time}
+            timezone: {type: string}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, ticketBatchId, ticketTypeName, batchName, quantity, unitPriceCents, totalCents]
+            properties:
+              id: {type: string, format: uuid}
+              ticketBatchId: {type: string, format: uuid}
+              ticketTypeName: {type: string}
+              batchName: {type: string}
+              quantity: {type: integer, minimum: 1}
+              unitPriceCents: {$ref: '#/components/schemas/Money'}
+              totalCents: {$ref: '#/components/schemas/Money'}
+        payment:
+          nullable: true
+          oneOf: [{$ref: '#/components/schemas/CommercePayment'}]
+    CommerceOrderList:
+      type: object
+      required: [data, nextCursor]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CommerceOrder'}}
+        nextCursor: {type: string, format: uuid, nullable: true}
+    CommerceCheckoutPayment:
+      type: object
+      required: [status, mode, confirmation]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string}
+        mode: {type: string, enum: [TEST, LIVE, FICTITIOUS]}
+        confirmation: {type: string, description: SERVER_RECONCILIATION_REQUIRED, SYNTHETIC_RESERVATION_ONLY ou ORDER_STATUS_REQUIRES_SERVER_RECONCILIATION; nunca prova de pagamento.}
+        qrCode: {type: string, nullable: true}
+        qrCodeBase64: {type: string, nullable: true}
+        ticketUrl: {type: string, format: uri, nullable: true}
+        expiresAt: {type: string, format: date-time, nullable: true}
+    CommerceCheckout:
+      type: object
+      required: [order, payment]
+      properties:
+        order: {$ref: '#/components/schemas/CommerceOrder'}
+        payment: {$ref: '#/components/schemas/CommerceCheckoutPayment'}
+        correlationId: {type: string, format: uuid}
+    CommercePix:
+      type: object
+      required: [order, payment]
+      properties:
+        order: {$ref: '#/components/schemas/CommerceOrder'}
+        payment: {$ref: '#/components/schemas/CommerceCheckoutPayment'}
+    CommerceReconciliation:
+      type: object
+      required: [ignored, orderId, orderStatus, paymentStatus, detailCode]
+      properties:
+        ignored: {type: boolean}
+        orderId: {type: string, description: UUID ou string vazia quando ignorado sem ordem local.}
+        orderStatus: {type: string}
+        paymentStatus: {type: string}
+        detailCode: {type: string}
+    CommerceRefresh:
+      type: object
+      required: [reconciliation, order]
+      properties:
+        reconciliation: {$ref: '#/components/schemas/CommerceReconciliation'}
+        order: {$ref: '#/components/schemas/CommerceOrder'}
+    CommerceTicket:
+      type: object
+      required: [id, orderId, eventId, status, ticketSequence, issuedAt, usedAt, event, sector, ticketType, batch]
+      properties:
+        id: {type: string, format: uuid}
+        orderId: {type: string, format: uuid}
+        eventId: {type: string, format: uuid}
+        status: {type: string, enum: [ISSUED, USED, CANCELLED, REFUNDED]}
+        ticketSequence: {type: integer, minimum: 1}
+        issuedAt: {type: string, format: date-time}
+        usedAt: {type: string, format: date-time, nullable: true}
+        event:
+          type: object
+          required: [title, slug, startsAt, timezone]
+          properties:
+            title: {type: string}
+            slug: {type: string}
+            startsAt: {type: string, format: date-time}
+            timezone: {type: string}
+        sector: {type: string}
+        ticketType: {type: string}
+        batch: {type: string}
+    CommerceTicketList:
+      type: object
+      required: [data]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CommerceTicket'}}
+    CommerceTicketCredential:
+      allOf:
+        - {$ref: '#/components/schemas/CommerceTicket'}
+        - type: object
+          required: [credential, qrPayload, privacy]
+          properties:
+            credential: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+            qrPayload: {type: string, description: Idêntico à credential; não contém PII.}
+            qrCodeDataUrl: {type: string, pattern: '^data:image/png;base64,'}
+            privacy: {type: string}
+    Coupon:
+      type: object
+      required: [id, code, discountType, discountValue, organizerId, startsAt, endsAt, maxUses, currentUses, active, createdAt, updatedAt, version]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string, pattern: '^[A-Z0-9]([A-Z0-9_-]{2,63})$'}
+        description: {type: string, nullable: true}
+        discountType: {type: string, enum: [PERCENTAGE, FIXED_AMOUNT]}
+        discountValue: {type: integer, minimum: 1, description: Percentual 1-100 ou centavos de FIXED_AMOUNT.}
+        organizerId: {type: string, format: uuid, nullable: true}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time, nullable: true}
+        maxUses: {type: integer, minimum: 1, nullable: true}
+        currentUses: {type: integer, minimum: 0}
+        active: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        version: {type: integer, minimum: 1}
+    CouponList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Coupon'}}
+    CouponMutation:
+      type: object
+      required: [coupon]
+      properties:
+        coupon: {$ref: '#/components/schemas/Coupon'}
+    CreateCouponInput:
+      type: object
+      additionalProperties: false
+      required: [code, discountType, discountValue]
+      properties:
+        code: {type: string, pattern: '^[A-Z0-9]([A-Z0-9_-]{2,63})$'}
+        description: {type: string, minLength: 1, maxLength: 200, nullable: true}
+        discountType: {type: string, enum: [PERCENTAGE, FIXED_AMOUNT]}
+        discountValue: {type: integer, minimum: 1}
+        organizerId: {type: string, format: uuid, nullable: true}
+        startsAt: {type: string, format: date-time, nullable: true}
+        endsAt: {type: string, format: date-time, nullable: true}
+        maxUses: {type: integer, minimum: 1, nullable: true}
+    CouponLifecycleInput:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+    MarketingVisitCreate:
+      type: object
+      required: [slug]
+      properties:
+        slug: {type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', maxLength: 120}
+        path: {type: string, maxLength: 200}
+        referrerHost: {type: string, maxLength: 200}
+        utmSource: {type: string, maxLength: 120}
+        utmMedium: {type: string, maxLength: 120}
+        utmCampaign: {type: string, maxLength: 120}
+        utmTerm: {type: string, maxLength: 120}
+        utmContent: {type: string, maxLength: 120}
+    MarketingVisitResult:
+      type: object
+      required: [recorded, eventId]
+      properties:
+        recorded: {type: boolean}
+        eventId: {type: string, format: uuid, nullable: true}
+        campaignCode: {type: string, nullable: true}
+    MarketingCampaignSummary:
+      type: object
+      required: [campaignCode, visits, ordersPaid, revenueCents]
+      properties:
+        campaignCode: {type: string}
+        visits: {type: integer, minimum: 0}
+        ordersPaid: {type: integer, minimum: 0}
+        revenueCents: {type: integer, minimum: 0}
+    MarketingCampaignList:
+      type: object
+      required: [campaigns]
+      properties:
+        campaigns:
+          type: array
+          items: {$ref: '#/components/schemas/MarketingCampaignSummary'}
+    EventMarketingStats:
+      type: object
+      required: [eventId, views, ordersPaid, ordersPending, revenueCents, ticketsIssued, couponsUsed, campaigns]
+      properties:
+        eventId: {type: string, format: uuid}
+        views: {type: integer, minimum: 0}
+        ordersPaid: {type: integer, minimum: 0}
+        ordersPending: {type: integer, minimum: 0}
+        revenueCents: {type: integer, minimum: 0}
+        ticketsIssued: {type: integer, minimum: 0}
+        couponsUsed: {type: integer, minimum: 0}
+        campaigns:
+          type: array
+          items: {$ref: '#/components/schemas/MarketingCampaignSummary'}
+    CheckinLogEntry:
+      type: object
+      required: [id, ticketId, eventId, outcome, detailCode, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        ticketId: {type: string, format: uuid, nullable: true}
+        eventId: {type: string, format: uuid}
+        outcome: {type: string, enum: [SUCCESS, DUPLICATE, BLOCKED, INVALID]}
+        detailCode: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+    CheckinLogList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/CheckinLogEntry'}
+    CheckinStats:
+      type: object
+      required: [eventId, eventTitle, total, success, duplicate, blocked, invalid, distinctTickets, lastSuccessAt]
+      properties:
+        eventId: {type: string, format: uuid}
+        eventTitle: {type: string}
+        total: {type: integer, minimum: 0}
+        success: {type: integer, minimum: 0}
+        duplicate: {type: integer, minimum: 0}
+        blocked: {type: integer, minimum: 0}
+        invalid: {type: integer, minimum: 0}
+        distinctTickets: {type: integer, minimum: 0}
+        lastSuccessAt: {type: string, format: date-time, nullable: true}
+    CheckinResult:
+      type: object
+      required: [outcome, detailCode]
+      properties:
+        outcome: {type: string, enum: [SUCCESS, DUPLICATE, BLOCKED, INVALID]}
+        detailCode: {type: string, nullable: true}
+        ticketId: {type: string, format: uuid}
+        eventId: {type: string, format: uuid}
+        eventTitle: {type: string}
+        sector: {type: string}
+        usedAt: {type: string, format: date-time, nullable: true}
+        correlationId: {type: string, format: uuid}
+    MercadoPagoNotification:
+      type: object
+      additionalProperties: true
+      required: [id, type, action, live_mode, user_id, data]
+      properties:
+        id: {oneOf: [{type: string}, {type: integer}]}
+        type: {type: string, enum: [order]}
+        action: {type: string, pattern: '^order\.[a-z_]+$'}
+        api_version: {type: string, enum: [v1]}
+        live_mode: {type: boolean}
+        user_id: {oneOf: [{type: string}, {type: integer}]}
+        data:
+          type: object
+          additionalProperties: true
+          required: [id]
+          properties:
+            id: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+
+    PayoutAccount:
+      type: object
+      required: [id, organizerId, beneficiaryName, documentType, bankType, validationStatus, payoutEnabled, version, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        beneficiaryName: {type: string, maxLength: 200}
+        documentType: {type: string, enum: [CPF, CNPJ]}
+        documentLast4: {type: string, maxLength: 4, nullable: true}
+        bankType: {type: string, enum: [pix, bank]}
+        pixKeyLast4: {type: string, maxLength: 4, nullable: true}
+        bankCode: {type: string, maxLength: 8, nullable: true}
+        bankAccountLast4: {type: string, maxLength: 4, nullable: true}
+        bankAccountType: {type: string, nullable: true}
+        pspAccountId: {type: string, nullable: true}
+        validationStatus: {type: string, enum: [PENDING_VALIDATION, VALIDATED, REJECTED, SUSPENDED]}
+        payoutEnabled: {type: boolean}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    AccountList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PayoutAccount'}}
+    PayoutAccountHistoryEntry:
+      type: object
+      required: [id, action, actorUserId, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string, enum: [CREATED, UPDATED, STATUS_CHANGED, RETIRED]}
+        actorUserId: {type: string, format: uuid}
+        before: {type: object, nullable: true}
+        after: {type: object, nullable: true}
+        createdAt: {type: string, format: date-time}
+    ValidationHistory:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PayoutAccountHistoryEntry'}}
+    ProviderConfig:
+      type: object
+      required: [id, providerCode, environment, enabled, apiKeyLast4, apiSecretConfigured, webhookSecretConfigured, transferParams, version, lastVerifiedAt, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        providerCode: {type: string, maxLength: 64}
+        environment: {type: string, enum: [test, live]}
+        enabled: {type: boolean}
+        apiKeyLast4: {type: string, maxLength: 4, nullable: true}
+        apiSecretConfigured: {type: boolean}
+        webhookSecretConfigured: {type: boolean}
+        externalAccountId: {type: string, maxLength: 200, nullable: true}
+        transferParams:
+          type: object
+          properties:
+            maxTransferAmountCents: {type: integer}
+          additionalProperties: true
+        lastVerifiedAt: {type: string, format: date-time, nullable: true}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ProviderConfigList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ProviderConfig'}}
+    ReconciliationReport:
+      type: object
+      required: [generatedAt, summary, items]
+      properties:
+        generatedAt: {type: string, format: date-time}
+        summary:
+          type: object
+          required: [total, byStatus, diverged]
+          properties:
+            total: {type: integer}
+            byStatus:
+              type: object
+              additionalProperties: {type: integer}
+            diverged: {type: integer}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ReconciliationItem'}
+    ReconciliationItem:
+      type: object
+      required: [payoutId, organizerId, status, amountCents, providerPayoutId, providerStatus, divergent, detail]
+      properties:
+        payoutId: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        status: {type: string}
+        amountCents: {type: integer}
+        providerPayoutId: {type: string, nullable: true}
+        providerStatus: {type: string, nullable: true}
+        divergent: {type: boolean}
+        detail: {type: string, nullable: true}
+    PayoutWebhookAccepted:
+      type: object
+      required: [received, duplicate]
+      properties:
+        received: {type: boolean, enum: [true]}
+        duplicate: {type: boolean}
+        payoutId: {type: string, format: uuid}
+
+    WebhookAccepted:
+      type: object
+      required: [received, duplicate, status]
+      properties:
+        received: {type: boolean, enum: [true]}
+        duplicate: {type: boolean}
+        status: {type: string, enum: [PROCESSED, IGNORED, RECEIVED, PROCESSING, FAILED]}
+        orderStatus: {type: string}
+        paymentStatus: {type: string}
     AuditEntry:
       type: object
       required: [id, action, entityType, correlationId, createdAt]
@@ -1157,6 +4335,194 @@ components:
         createdAt: {type: string, format: date-time}
         before: {type: object, nullable: true, description: Somente master}
         after: {type: object, nullable: true, description: Somente master}
+    PayoutRequestInput:
+      type: object
+      additionalProperties: false
+      required: [amountCents, reason]
+      properties:
+        amountCents: {type: integer, minimum: 1, maximum: 100000000}
+        reason: {type: string, minLength: 1, maxLength: 500}
+        organizerId: {type: string, format: uuid}
+    PayoutActionInput:
+      type: object
+      additionalProperties: false
+      required: []
+      properties: {}
+    PayoutRejectInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+    Payout:
+      type: object
+      required: [id, organizerId, requestedBy, amountCents, currencyCode, status, reason, correlationId, version, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        requestedBy: {type: string, format: uuid}
+        decidedBy: {type: string, format: uuid, nullable: true}
+        amountCents: {type: integer}
+        currencyCode: {type: string, pattern: '^[A-Z]{3}$'}
+        status: {type: string, enum: [REQUESTED, APPROVED, PROCESSING, PAID, REJECTED, CANCELLED, FAILED, REQUIRES_ACTION]}
+        providerFailureReason: {type: string, nullable: true}
+        reason: {type: string}
+        providerPayoutId: {type: string, nullable: true}
+        correlationId: {type: string, format: uuid}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    PayoutList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Payout'}}
+    OrganizerBalance:
+      type: object
+      required: [organizerId, grossCents, refundedCents, platformFeesCents, pspFeesCents, netAccruedCents, requestedOrProcessingCents, availableCents, pendingCents, blockedCents, refundsCompleted, payoutsRequested, payoutsPaid]
+      properties:
+        organizerId: {type: string, format: uuid}
+        grossCents: {type: integer}
+        refundedCents: {type: integer}
+        platformFeesCents: {type: integer}
+        pspFeesCents: {type: integer}
+        netAccruedCents: {type: integer}
+        requestedOrProcessingCents: {type: integer}
+        availableCents: {type: integer}
+        pendingCents: {type: integer}
+        blockedCents: {type: integer}
+        refundsCompleted: {type: integer}
+        payoutsRequested: {type: integer}
+        payoutsPaid: {type: integer}
+    EventFinanceReport:
+      type: object
+      required: [eventId, eventTitle, grossCents, platformFeesCents, pspFeesCents, netAccruedCents, refundedCents, ordersTotal, ordersPaid, ordersPending]
+      properties:
+        eventId: {type: string, format: uuid}
+        eventTitle: {type: string}
+        grossCents: {type: integer}
+        platformFeesCents: {type: integer}
+        pspFeesCents: {type: integer}
+        netAccruedCents: {type: integer}
+        refundedCents: {type: integer}
+        ordersTotal: {type: integer}
+        ordersPaid: {type: integer}
+        ordersPending: {type: integer}
     AuditList:
       type: array
       items: {$ref: '#/components/schemas/AuditEntry'}
+    OnboardingQueue:
+      type: object
+      required: [items, indicators]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OnboardingQueueItem'}}
+        indicators: {type: array, items: {$ref: '#/components/schemas/OnboardingIndicator'}}
+    OnboardingIndicator:
+      type: object
+      required: [label, code, count]
+      properties:
+        label: {type: string}
+        code: {type: string, enum: [APTOS, PENDENTES, BLOQUEADOS, EM_REVISAO, EM_CORRECAO]}
+        count: {type: integer}
+    OnboardingQueueItem:
+      type: object
+      required: [organizerId, legalName, status, onboardingStatus, registrationType, kycStatus, version]
+      properties:
+        organizerId: {type: string, format: uuid}
+        legalName: {type: string}
+        tradeName: {type: string, nullable: true}
+        status: {type: string}
+        onboardingStatus: {type: string, enum: [INCOMPLETE, PENDING_VALIDATION, UNDER_REVIEW, APPROVED, REJECTED, REQUIRES_ACTION]}
+        registrationType: {type: string, enum: [PF, PJ]}
+        kycStatus: {type: string}
+        kycReferenceId: {type: string, nullable: true}
+        accountValidated: {type: boolean}
+        payoutEnabled: {type: boolean}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+    OnboardingDetail:
+      type: object
+      required: [organizerId, legalName, status, onboardingStatus, registrationType, version]
+      properties:
+        organizerId: {type: string, format: uuid}
+        legalName: {type: string}
+        tradeName: {type: string, nullable: true}
+        status: {type: string}
+        onboardingStatus: {type: string, enum: [INCOMPLETE, PENDING_VALIDATION, UNDER_REVIEW, APPROVED, REJECTED, REQUIRES_ACTION]}
+        registrationType: {type: string, enum: [PF, PJ]}
+        representativeName: {type: string, nullable: true}
+        validationNotes: {type: string, nullable: true}
+        version: {type: integer}
+        isFictitious: {type: boolean}
+        kyc: {$ref: '#/components/schemas/KycCase', nullable: true}
+        corrections: {type: array, items: {$ref: '#/components/schemas/CorrectionRequest'}}
+        history: {type: array, items: {$ref: '#/components/schemas/OnboardingEvent'}}
+    OnboardingEvent:
+      type: object
+      required: [id, type, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        type: {type: string}
+        actorId: {type: string, format: uuid, nullable: true}
+        payload: {type: object, nullable: true}
+        createdAt: {type: string, format: date-time}
+    OnboardingEventList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OnboardingEvent'}}
+    CorrectionRequest:
+      type: object
+      required: [id, organizerId, status, reason, submittedBy, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        status: {type: string, enum: [REQUESTED, IN_REVIEW, APPLIED, REJECTED, CANCELLED]}
+        reason: {type: string}
+        submittedBy: {type: string, format: uuid}
+        reviewedBy: {type: string, format: uuid, nullable: true}
+        reviewNotes: {type: string, nullable: true}
+        decidedAt: {type: string, format: date-time, nullable: true}
+        onboardingStatus: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    KycCase:
+      type: object
+      required: [id, organizerId, status, environment, referenceId, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        providerCode: {type: string}
+        environment: {type: string, enum: [test, live]}
+        status: {type: string, enum: [PENDING, UNDER_REVIEW, PASSED, FAILED, REQUIRES_ACTION, MANUAL_REVIEW]}
+        referenceId: {type: string}
+        manualReviewRequired: {type: boolean}
+        manualReviewBy: {type: string, format: uuid, nullable: true}
+        manualReviewAt: {type: string, format: date-time, nullable: true}
+        decisionNote: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        version: {type: integer}
+    KycCaseList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/KycCase'}}
+    KycProviderConfig:
+      type: object
+      required: [id, providerCode, environment, enabled, webhookSecretConfigured, version]
+      properties:
+        id: {type: string, format: uuid}
+        providerCode: {type: string}
+        environment: {type: string, enum: [test, live]}
+        enabled: {type: boolean}
+        webhookSecretConfigured: {type: boolean}
+        lastVerifiedAt: {type: string, format: date-time, nullable: true}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    KycProviderList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/KycProviderConfig'}}

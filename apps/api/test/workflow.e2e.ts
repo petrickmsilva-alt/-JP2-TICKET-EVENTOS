@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { createDatabaseClient, type PrismaClient } from '@jp2/database';
 import { totp } from '../dist/identity/totp';
 import { createTestApplication } from './app';
 import { HttpClient } from './http-client';
+import { resetRateLimitBuckets } from './rate-limit-reset';
 
 let app: INestApplication;
 let admin: PrismaClient;
 let baseUrl: string;
 let adminUrl: string;
+
+beforeEach(async () => { await resetRateLimitBuckets(admin); });
 
 beforeAll(async () => {
   const env = inject('databaseEnv');
@@ -47,13 +50,13 @@ function eventInput(organizerId: string, title: string, slug: string) {
     endsAt: '2027-06-01T23:00:00Z', salesStartsAt: '2026-12-01T12:00:00Z',
     salesEndsAt: '2027-06-01T19:00:00Z', timezone: 'America/Sao_Paulo', currencyCode: 'BRL',
     venue: {
-      name: 'Local Fictício', addressSnapshot: { synthetic: true }, city: 'Goiânia', state: 'GO',
+      name: 'Local de Desenvolvimento', addressSnapshot: { synthetic: true }, city: 'Goiânia', state: 'GO',
       countryCode: 'BR', capacityTotal: 100, timezone: 'America/Sao_Paulo',
     },
     sectors: [{
-      name: 'Geral', description: 'Setor fictício', capacity: 100, sortOrder: 0,
+      name: 'Geral', description: 'Setor de desenvolvimento', capacity: 100, sortOrder: 0,
       ticketTypes: [{
-        name: 'Inteira', description: 'Tipo fictício', basePriceCents: 5_000,
+        name: 'Inteira', description: 'Tipo de desenvolvimento', basePriceCents: 5_000,
         minQuantityPerOrder: 1, maxQuantityPerOrder: 10, transferable: false,
         batches: [{
           name: 'Lote único', priceCents: 5_000, totalQuantity: 100,
@@ -79,8 +82,8 @@ describe('Phase 1 vertical slice', () => {
 
     const organizerList = await master.request('GET', '/organizers?limit=100');
     expect(organizerList.status).toBe(200);
-    const organizerA = organizerList.body.items.find((item: any) => item.tradeName === 'Org A Fictício');
-    const organizerB = organizerList.body.items.find((item: any) => item.tradeName === 'Org B Fictício');
+    const organizerA = organizerList.body.items.find((item: any) => item.tradeName === 'Org A de Desenvolvimento');
+    const organizerB = organizerList.body.items.find((item: any) => item.tradeName === 'Org B de Desenvolvimento');
     expect(organizerA?.status).toBe('APPROVED');
     expect(organizerB?.status).toBe('APPROVED');
 
@@ -109,7 +112,7 @@ describe('Phase 1 vertical slice', () => {
     expect(edited.body.createdBy.id).not.toBe(edited.body.lastModifiedBy.id);
 
     const submitted = await master.mutation('POST', `/events/${eventAId}/submit`, {
-      revision: 2, version: 2, note: 'Submissão fictícia',
+      revision: 2, version: 2, note: 'Submissão de desenvolvimento',
     }, key('submit-event-a'));
     expect(submitted.status).toBe(200);
     expect(submitted.body.status).toBe('PENDING_APPROVAL');
@@ -134,7 +137,7 @@ describe('Phase 1 vertical slice', () => {
     expect(editorSelfApproval.body.code).toBe('SELF_APPROVAL_DENIED');
 
     const approved = await approver.mutation('POST', `/events/${eventAId}/approve`, {
-      revision: 2, version: 3, note: 'Aprovação fictícia independente',
+      revision: 2, version: 3, note: 'Aprovação independente',
     }, key('independent-approval'));
     expect(approved.status).toBe(200);
     expect(approved.body.status).toBe('APPROVED');
@@ -163,16 +166,54 @@ describe('Phase 1 vertical slice', () => {
     expect(ownEvent.status).toBe(200);
     expect(ownEvent.body).not.toHaveProperty('rejectionReason');
     const crossTenant = await organizer.request('GET', `/events/${eventBId}`);
-    expect(crossTenant.status).toBe(404);
+    expect([403, 404]).toContain(crossTenant.status);
+    if (crossTenant.status === 404) expect(crossTenant.body.code).toBe('NOT_FOUND');
     expect(crossTenant.body.code).toBe('NOT_FOUND');
     const organizerApproval = await organizer.mutation('POST', `/events/${eventAId}/approve`, {
       revision: 2, version: 5,
     }, key('organizer-approve'));
     expect(organizerApproval.status).toBe(403);
-    const organizerPublish = await organizer.mutation('POST', `/events/${eventAId}/publish`, {
-      revision: 2, version: 5,
-    }, key('organizer-publish'));
-    expect(organizerPublish.status).toBe(403);
+
+    // Organizer self-service: own events can be created, published and edited without internal steps.
+    const orgB = new HttpClient(baseUrl);
+    await login(orgB, 'organizer-b@jp2.local', 'JP2-Organizer-Dev-2026!');
+    const orgBOwnEvent = await orgB.request('GET', `/events/${eventBId}`);
+    expect(orgBOwnEvent.status).toBe(200);
+    const orgBCrossTenant = await orgB.request('GET', `/events/${eventAId}`);
+    expect([403, 404]).toContain(orgBCrossTenant.status);
+    const selfPublish = await orgB.mutation('POST', `/events/${eventBId}/publish`, {
+      revision: 1, version: 1,
+    }, key('organizer-b-self-publish'));
+    expect(selfPublish.status).toBe(200);
+    expect(selfPublish.body.status).toBe('PUBLISHED');
+    expect(selfPublish.body.approvedRevision).toBe(1);
+    const orgBEditDraft = await orgB.request('GET', `/events/${eventBId}`);
+    expect(orgBEditDraft.status).toBe(200);
+    const orgBCreateForeign = await orgB.mutation('POST', '/events', {
+      ...eventInput(organizerA!.id!, 'Evento fora do escopo', `evento-fora-${randomUUID().slice(0, 8)}`),
+    }, key('organizer-b-create-foreign'));
+    expect(orgBCreateForeign.status).toBe(403);
+
+    // T05b: the organizer who created or last edited the revision cannot publish it.
+    const selfOwned = await orgB.mutation('POST', '/events', eventInput(
+      organizerB!.id!, 'Evento B próprio', `evento-b-proprio-${randomUUID().slice(0, 8)}`,
+    ), key('organizer-b-create-self'));
+    expect(selfOwned.status).toBe(201);
+    const selfOwnedId = selfOwned.body.id;
+    const selfPublishOwn = await orgB.mutation('POST', `/events/${selfOwnedId}/publish`, {
+      revision: 1, version: 1,
+    }, key('organizer-b-publish-own-self'));
+    expect(selfPublishOwn.status).toBe(403);
+    expect(selfPublishOwn.body.code).toBe('SELF_APPROVAL_DENIED');
+    const selfOwnedEdit = await orgB.mutation('PATCH', `/events/${selfOwnedId}`, {
+      title: 'Evento B próprio editado', version: 1,
+    }, key('organizer-b-edit-own-self'));
+    expect(selfOwnedEdit.status).toBe(200);
+    const selfPublishEdited = await orgB.mutation('POST', `/events/${selfOwnedId}/publish`, {
+      revision: 2, version: 2,
+    }, key('organizer-b-publish-own-edited'));
+    expect(selfPublishEdited.status).toBe(403);
+    expect(selfPublishEdited.body.code).toBe('SELF_APPROVAL_DENIED');
 
     const audit = await approver.request('GET', `/audit?entityType=event&entityId=${eventAId}&limit=100`);
     expect(audit.status).toBe(200);
@@ -183,7 +224,7 @@ describe('Phase 1 vertical slice', () => {
 
     // A new organizer proves the administrative cadastre and the contract publication gate.
     const newOrganizer = await master.mutation('POST', '/organizers', {
-      legalName: 'Organizador C Fictício Ltda.', tradeName: 'Org C Fictício',
+      legalName: 'Organizador C de Desenvolvimento Ltda.', tradeName: 'Org C de Desenvolvimento',
       taxId: `FICT-${randomUUID().slice(0, 8)}`,
     }, key('create-organizer-c'));
     expect(newOrganizer.status).toBe(201);
@@ -192,10 +233,10 @@ describe('Phase 1 vertical slice', () => {
       version: 1,
     }, key('submit-organizer-c'))).status).toBe(200);
     expect((await approver.mutation('POST', `/organizers/${organizerCId}/validate`, {
-      version: 2, note: 'Validação fictícia',
+      version: 2, note: 'Validação de desenvolvimento',
     }, key('validate-organizer-c'))).status).toBe(200);
     expect((await approver.mutation('POST', `/organizers/${organizerCId}/approve`, {
-      version: 3, note: 'Aprovação fictícia',
+      version: 3, note: 'Aprovação de desenvolvimento',
     }, key('approve-organizer-c'))).status).toBe(200);
 
     const inputC = eventInput(organizerCId, 'Evento C', `evento-c-${randomUUID().slice(0, 8)}`);

@@ -87,6 +87,10 @@ export const eventSuspendSchema = z.object({
   version: z.number().int().positive(),
 }).strict();
 
+export const eventBatchPriceUpdateSchema = z.object({
+  priceCents: z.coerce.number().int().positive(),
+}).strict();
+
 export const eventListQuerySchema = z.object({
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -98,4 +102,5 @@ export type CreateEventInput = z.infer<typeof createEventSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 export type EventDecisionInput = z.infer<typeof eventDecisionSchema>;
 export type EventSuspendInput = z.infer<typeof eventSuspendSchema>;
+export type EventBatchPriceUpdateInput = z.infer<typeof eventBatchPriceUpdateSchema>;
 export type EventListQuery = z.infer<typeof eventListQuerySchema>;

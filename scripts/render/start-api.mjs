@@ -7,8 +7,8 @@ async function start() {
     throw new Error('Render API start requires NODE_ENV=production; refusing to lower environment guards');
   }
   if (process.env.SEED_DEV_USERS === 'true') throw new Error('SEED_DEV_USERS=true is forbidden at runtime');
-  if (process.env.DEMO_MODE === 'true' && process.env.ENABLE_REAL_APPROVALS === 'true') {
-    throw new Error('DEMO_MODE=true requires ENABLE_REAL_APPROVALS=false');
+  if (process.env.HOMOLOGACAO_MODE === 'true' && process.env.ENABLE_REAL_APPROVALS === 'true') {
+    throw new Error('HOMOLOGACAO_MODE=true requires ENABLE_REAL_APPROVALS=false');
   }
   if (!['require', 'no-verify', 'verify-full'].includes(process.env.DATABASE_SSL)) {
     throw new Error('Production API requires explicit DATABASE_SSL=require, no-verify or verify-full; plaintext is forbidden');
@@ -28,9 +28,9 @@ async function start() {
   // The web process receives only the least-privilege runtime credential.
   delete env.DATABASE_URL;
   delete env.RUNTIME_DATABASE_PASSWORD;
-  delete env.DEMO_MASTER_PASSWORD;
-  delete env.DEMO_TOTP_SECRET;
-  delete env.DEMO_SEED;
+  delete env.HOMOLOGACAO_MASTER_PASSWORD;
+  delete env.HOMOLOGACAO_TOTP_SECRET;
+  delete env.HOMOLOGACAO_SEED;
   delete env.SEED_DEV_USERS;
   process.exitCode = await startChild(process.execPath, [entry], { env });
 }

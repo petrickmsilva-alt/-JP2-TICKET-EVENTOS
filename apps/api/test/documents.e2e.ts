@@ -2,18 +2,21 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { DOCUMENT_MAX_BYTES } from '@jp2/contracts';
 import { createDatabaseClient, type PrismaClient } from '@jp2/database';
 import { totp } from '../dist/identity/totp';
 import { createTestApplication } from './app';
 import { HttpClient, type TestResponse } from './http-client';
+import { resetRateLimitBuckets } from './rate-limit-reset';
 
 let app: INestApplication;
 let admin: PrismaClient;
 let baseUrl: string;
 let storageDir: string;
 let previousStorageDir: string | undefined;
+
+beforeEach(async () => { await resetRateLimitBuckets(admin); });
 let master: HttpClient;
 let reviewer: HttpClient;
 let publisher: HttpClient;
@@ -53,8 +56,8 @@ beforeAll(async () => {
 
   const organizers = await master.request('GET', '/organizers?limit=100');
   expect(organizers.status).toBe(200);
-  organizerAId = organizers.body.items.find((item: any) => item.tradeName === 'Org A Fictício').id;
-  organizerBId = organizers.body.items.find((item: any) => item.tradeName === 'Org B Fictício').id;
+  organizerAId = organizers.body.items.find((item: any) => item.tradeName === 'Org A de Desenvolvimento').id;
+  organizerBId = organizers.body.items.find((item: any) => item.tradeName === 'Org B de Desenvolvimento').id;
   expect(organizerAId).toBeDefined();
   expect(organizerBId).toBeDefined();
 });
@@ -106,25 +109,25 @@ async function upload(
 
 async function review(
   client: HttpClient, kind: 'organizer' | 'event', id: string,
-  decision: 'APPROVED' | 'REJECTED', version: number, idempotencyKey: string, note = 'Revisão fictícia',
+  decision: 'APPROVED' | 'REJECTED', version: number, idempotencyKey: string, note = 'Revisão de desenvolvimento',
 ) {
   return client.mutation('POST', `/${kind}-documents/${id}/review`, { decision, version, note }, idempotencyKey);
 }
 
 function eventInput(organizerId: string, slug: string) {
   return {
-    organizerId, categoryCode: 'GENERAL', title: 'Evento documental fictício', slug,
+    organizerId, categoryCode: 'GENERAL', title: 'Evento documental de desenvolvimento', slug,
     description: 'Evento sintético sem venda real', startsAt: '2027-07-01T20:00:00Z',
     endsAt: '2027-07-01T23:00:00Z', salesStartsAt: '2026-12-01T12:00:00Z',
     salesEndsAt: '2027-07-01T19:00:00Z', timezone: 'America/Sao_Paulo', currencyCode: 'BRL',
     venue: {
-      name: 'Local Documental Fictício', addressSnapshot: { synthetic: true }, city: 'Goiânia', state: 'GO',
+      name: 'Local Documental de Desenvolvimento', addressSnapshot: { synthetic: true }, city: 'Goiânia', state: 'GO',
       countryCode: 'BR', capacityTotal: 100, timezone: 'America/Sao_Paulo',
     },
     sectors: [{
-      name: 'Geral', description: 'Setor fictício', capacity: 100, sortOrder: 0,
+      name: 'Geral', description: 'Setor de desenvolvimento', capacity: 100, sortOrder: 0,
       ticketTypes: [{
-        name: 'Inteira', description: 'Tipo fictício', basePriceCents: 5_000,
+        name: 'Inteira', description: 'Tipo de desenvolvimento', basePriceCents: 5_000,
         minQuantityPerOrder: 1, maxQuantityPerOrder: 10, transferable: false,
         batches: [{
           name: 'Lote único', priceCents: 5_000, totalQuantity: 100,
@@ -157,7 +160,7 @@ describe('private document workflow', () => {
     expect(submittedOrganizer.status).toBe(200);
 
     const blockedValidation = await reviewer.mutation('POST', `/organizers/${organizerId}/validate`, {
-      version: 2, note: 'Validação fictícia',
+      version: 2, note: 'Validação de desenvolvimento',
     }, key('blocked-validation'));
     expect(blockedValidation.status).toBe(422);
     expect(blockedValidation.body.code).toBe('DOCUMENT_REQUIRED');
@@ -237,12 +240,12 @@ describe('private document workflow', () => {
     expect(staleReview.body.code).toBe('VERSION_CONFLICT');
 
     const validated = await reviewer.mutation('POST', `/organizers/${organizerId}/validate`, {
-      version: 2, note: 'Documentos fictícios verificados',
+      version: 2, note: 'Documentos de desenvolvimento verificados',
     }, key('validate-organizer'));
     expect(validated.status).toBe(200);
     expect(validated.body.version).toBe(3);
     const approvedOrganizer = await reviewer.mutation('POST', `/organizers/${organizerId}/approve`, {
-      version: 3, note: 'Aprovação fictícia',
+      version: 3, note: 'Aprovação de desenvolvimento',
     }, key('approve-organizer'));
     expect(approvedOrganizer.status).toBe(200);
     expect(approvedOrganizer.body.status).toBe('APPROVED');
@@ -270,7 +273,7 @@ describe('private document workflow', () => {
     const rejectedUpload = await upload(master, 'event', eventId,
       firstEventRequirement.id, firstEventRequirement.documentType, key('rejected-upload'));
     expect(rejectedUpload.status).toBe(201);
-    const rejected = await review(reviewer, 'event', rejectedUpload.body.id, 'REJECTED', 1, key('reject-document'), 'Documento fictício ilegível');
+    const rejected = await review(reviewer, 'event', rejectedUpload.body.id, 'REJECTED', 1, key('reject-document'), 'Documento de desenvolvimento ilegível');
     expect(rejected.status).toBe(200);
     expect(rejected.body.status).toBe('REJECTED');
     const rejectedSubmit = await master.mutation('POST', `/events/${eventId}/submit`, {
@@ -288,7 +291,7 @@ describe('private document workflow', () => {
     expect(submittedEvent.status).toBe(200);
     expect(submittedEvent.body.status).toBe('PENDING_APPROVAL');
     const approvedEvent = await reviewer.mutation('POST', `/events/${eventId}/approve`, {
-      revision: 1, version: 2, note: 'Aprovação fictícia independente',
+      revision: 1, version: 2, note: 'Aprovação independente',
     }, key('approve-event'));
     expect(approvedEvent.status).toBe(200);
     expect(approvedEvent.body.status).toBe('APPROVED');

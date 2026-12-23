@@ -5,13 +5,13 @@ import { FieldCrypto } from './field-crypto';
 import { roleDefinitions, seedCategories } from './seed-catalog';
 
 const devUsers = [
-  { key: 'MASTER', email: 'master@jp2.local', name: 'Master Fictício', password: 'JP2-Master-Dev-2026!', roles: ['master_global'] },
-  { key: 'OPERATOR', email: 'operator@jp2.local', name: 'Operador Criador Fictício', password: 'JP2-Operator-Dev-2026!', roles: ['operator_global', 'event_approver'] },
-  { key: 'APPROVER', email: 'approver@jp2.local', name: 'Aprovador Independente Fictício', password: 'JP2-Approver-Dev-2026!', roles: ['operator_global', 'event_approver', 'organizer_validator', 'organizer_approver', 'contract_manager', 'document_reviewer', 'audit_reader'] },
-  { key: 'PUBLISHER', email: 'publisher@jp2.local', name: 'Publicador Independente Fictício', password: 'JP2-Publisher-Dev-2026!', roles: ['operator_global', 'event_publisher', 'event_approver'] },
-  { key: 'DOC_MASTER', email: 'docs-master@jp2.local', name: 'Master de Documentos Fictício', password: 'JP2-Docs-Master-Dev-2026!', roles: ['master_global'] },
-  { key: 'DOC_REVIEWER', email: 'docs-reviewer@jp2.local', name: 'Revisor de Documentos Fictício', password: 'JP2-Docs-Reviewer-Dev-2026!', roles: ['document_reviewer', 'organizer_validator', 'organizer_approver', 'contract_manager', 'event_approver'] },
-  { key: 'DOC_PUBLISHER', email: 'docs-publisher@jp2.local', name: 'Publicador de Documentos Fictício', password: 'JP2-Docs-Publisher-Dev-2026!', roles: ['event_publisher'] },
+  { key: 'MASTER', email: 'master@jp2.local', name: 'Master de Desenvolvimento', password: 'JP2-Master-Dev-2026!', roles: ['master_global'] },
+  { key: 'OPERATOR', email: 'operator@jp2.local', name: 'Operador de Desenvolvimento', password: 'JP2-Operator-Dev-2026!', roles: ['operator_global', 'event_approver'] },
+  { key: 'APPROVER', email: 'approver@jp2.local', name: 'Aprovador de Desenvolvimento', password: 'JP2-Approver-Dev-2026!', roles: ['operator_global', 'event_approver', 'organizer_validator', 'organizer_approver', 'contract_manager', 'document_reviewer', 'audit_reader'] },
+  { key: 'PUBLISHER', email: 'publisher@jp2.local', name: 'Publicador de Desenvolvimento', password: 'JP2-Publisher-Dev-2026!', roles: ['operator_global', 'event_publisher', 'event_approver'] },
+  { key: 'DOC_MASTER', email: 'docs-master@jp2.local', name: 'Master de Documentos de Desenvolvimento', password: 'JP2-Docs-Master-Dev-2026!', roles: ['master_global'] },
+  { key: 'DOC_REVIEWER', email: 'docs-reviewer@jp2.local', name: 'Revisor de Documentos de Desenvolvimento', password: 'JP2-Docs-Reviewer-Dev-2026!', roles: ['document_reviewer', 'organizer_validator', 'organizer_approver', 'contract_manager', 'event_approver'] },
+  { key: 'DOC_PUBLISHER', email: 'docs-publisher@jp2.local', name: 'Publicador de Documentos de Desenvolvimento', password: 'JP2-Docs-Publisher-Dev-2026!', roles: ['event_publisher'] },
 ] as const;
 
 async function passwordHash(value: string): Promise<string> {
@@ -86,7 +86,7 @@ export async function seedDatabase(): Promise<void> {
         organizerUsers.push(await prisma.user.upsert({
           where: { emailNormalized: email },
           create: {
-            emailNormalized: email, email, fullName: `Organizador ${suffix.toUpperCase()} Fictício`,
+            emailNormalized: email, email, fullName: `Organizador ${suffix.toUpperCase()} de Desenvolvimento`,
             passwordHash: organizerPassword, status: 'ACTIVE',
           },
           update: { passwordHash: organizerPassword, status: 'ACTIVE' },
@@ -116,26 +116,39 @@ export async function seedDatabase(): Promise<void> {
       const approverId = users.get('APPROVER')!.id;
       for (const [index, suffix] of ['a', 'b'].entries()) {
         const user = organizerUsers[index]!;
-        const taxId = `FICTICIO-${suffix.toUpperCase()}-0001`;
+        const taxId = `DES-${suffix.toUpperCase()}-0001`;
         const taxIdHash = crypto.hash(taxId);
         const organizer = await prisma.organizer.upsert({
           where: { taxIdHash },
           create: {
-            legalName: `Organizador ${suffix.toUpperCase()} Fictício Ltda.`, tradeName: `Org ${suffix.toUpperCase()} Fictício`,
-            taxIdEncrypted: crypto.encrypt(taxId), taxIdHash, status: 'APPROVED', primaryContactUserId: user.id,
+            legalName: `Organizador ${suffix.toUpperCase()} de Desenvolvimento Ltda.`, tradeName: `Org ${suffix.toUpperCase()} de Desenvolvimento`,
+            taxIdEncrypted: crypto.encrypt(taxId), taxIdHash, status: 'APPROVED', onboardingStatus: 'APPROVED',
+            registrationType: 'PJ', representativeName: 'Representante Sintético de Desenvolvimento',
+            primaryContactUserId: user.id,
             validationNotes: 'Registro sintético para desenvolvimento', validatedBy: approverId, validatedAt: new Date(),
             approvedBy: approverId, approvedAt: new Date(), createdBy: operatorId, isFictitious: true,
           },
-          update: { primaryContactUserId: user.id, taxIdEncrypted: crypto.encrypt(taxId), isFictitious: true },
+          update: {
+            primaryContactUserId: user.id, taxIdEncrypted: crypto.encrypt(taxId), isFictitious: true,
+            status: 'APPROVED', onboardingStatus: 'APPROVED', registrationType: 'PJ',
+          },
         });
         await grant(user.id, 'organizer_scope', organizer.id);
-        const contractNumber = `FICT-${suffix.toUpperCase()}-001`;
+        const kycCase = await prisma.kycCase.findFirst({ where: { organizerId: organizer.id, status: 'PASSED' } });
+        if (!kycCase) {
+          await prisma.kycCase.create({ data: {
+            organizerId: organizer.id, providerCode: 'simulated-kyc', environment: 'test',
+            status: 'PASSED', referenceId: `kyc_seed_${suffix}`, evidenceHash: 'seed',
+            decisionNote: 'Caso KYC sintético para desenvolvimento',
+          } });
+        }
+        const contractNumber = `DES-${suffix.toUpperCase()}-001`;
         const contract = await prisma.organizerContract.findFirst({ where: { organizerId: organizer.id, contractNumber, version: 1 } });
         if (!contract) {
           await prisma.organizerContract.create({ data: {
             organizerId: organizer.id, contractNumber, version: 1, status: 'ACTIVE', commercialModel: 'INTERMEDIATION',
-            termsSnapshot: { synthetic: true, description: 'Contrato fictício sem efeito jurídico' },
-            contractDocumentKey: `fictitious://seed/organizer-${suffix}`, validFrom: new Date('2026-01-01T00:00:00Z'),
+            termsSnapshot: { synthetic: true, description: 'Contrato sintético sem efeito jurídico' },
+            contractDocumentKey: `synthetic://seed/organizer-${suffix}`, validFrom: new Date('2026-01-01T00:00:00Z'),
             signedAt: new Date('2026-01-01T00:00:00Z'), createdBy: approverId, isFictitious: true,
           } });
         }

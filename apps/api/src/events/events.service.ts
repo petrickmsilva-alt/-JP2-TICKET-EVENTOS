@@ -1,18 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type {
-  CreateEventInput, EventDecisionInput, EventSuspendInput, UpdateEventInput,
+  CreateEventInput, EventBatchPriceUpdateInput, EventDecisionInput, EventSuspendInput, PublicEventListQuery, UpdateEventInput,
 } from '@jp2/contracts';
 import { Prisma } from '@jp2/database';
 import { AuditService } from '../audit/audit.service';
-import { assertFictitiousWorkflow, conflict, forbidden, notFound, unprocessable } from '../common/domain';
+import { CrmService } from '../crm/crm.service';
+import { assertFictitiousWorkflow, conflict, forbidden, notFound, safeInteger, unprocessable } from '../common/domain';
 import type { RequestContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { DocumentPolicyService } from '../documents/document-policy.service';
 import { IdempotencyService } from '../idempotency/idempotency.service';
 import { AuthorizationService } from '../identity/authorization.service';
 import type { Principal } from '../identity/principal';
-import { eventInclude, presentEvent, presentPublicEvent, publicEventSelect, type EventWithDetails } from './event.presenter';
+import {
+  eventInclude, presentEvent, presentPublicCheckoutEvent, presentPublicEvent,
+  publicCheckoutEventSelect, publicEventSelect, type EventWithDetails,
+} from './event.presenter';
 
 interface MutationOptions {
   id: string;
@@ -20,6 +24,7 @@ interface MutationOptions {
   action: string;
   permission: string;
   request: unknown;
+  allowOrganizer?: boolean;
 }
 
 @Injectable()
@@ -30,6 +35,7 @@ export class EventsService {
     private readonly audit: AuditService,
     private readonly idempotency: IdempotencyService,
     private readonly documentPolicy: DocumentPolicyService,
+    private readonly crm: CrmService,
   ) {}
 
   async create(context: RequestContext, input: CreateEventInput, key: string): Promise<Record<string, unknown>> {
@@ -37,8 +43,7 @@ export class EventsService {
     return this.audit.captureDenial(principal, {
       action: 'events.create', entityType: 'event', correlationId: context.correlationId,
     }, async () => {
-      this.authorization.assertInternal(principal);
-      this.authorization.assert(principal, 'events.create');
+      this.authorization.assert(principal, 'events.create', input.organizerId);
       assertFictitiousWorkflow();
       this.assertUniqueConfiguration(input);
       return this.database.withPrincipal(principal, async (tx) => {
@@ -161,7 +166,7 @@ export class EventsService {
 
   async update(context: RequestContext, id: string, input: UpdateEventInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.update', permission: 'events.update.configuration', request: { id, ...input },
+      id, key, action: 'events.update', permission: 'events.update.configuration', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
       if (!['DRAFT', 'SUSPENDED'].includes(event.status)) conflict('EVENT_LOCKED', 'Suspend the event before editing this version');
       this.assertDecisionVersion(event, input.version, event.revision);
@@ -196,7 +201,7 @@ export class EventsService {
 
   async submit(context: RequestContext, id: string, input: EventDecisionInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.submit', permission: 'events.submit', request: { id, ...input },
+      id, key, action: 'events.submit', permission: 'events.submit', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
       if (!['DRAFT', 'SUSPENDED'].includes(event.status)) conflict('INVALID_EVENT_STATE', 'Only DRAFT or SUSPENDED events can be submitted');
       this.assertDecisionVersion(event, input.version, input.revision);
@@ -249,11 +254,24 @@ export class EventsService {
 
   async publish(context: RequestContext, id: string, input: EventDecisionInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.publish', permission: 'events.publish', request: { id, ...input },
+      id, key, action: 'events.publish', permission: 'events.publish', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
-      if (!['APPROVED', 'SUSPENDED'].includes(event.status)) conflict('INVALID_EVENT_STATE', 'Event is not approved for publication');
+      // Organizer self-service: the organizer publishes their own DRAFT/SUSPENDED event
+      // without an internal approval step. The internal flow keeps the APPROVED gate.
+      const isOrganizerSelf = !principal.isInternal
+        && principal.profileTypes.includes('ORGANIZER');
+      const selfApproveDraft = isOrganizerSelf
+        && ['DRAFT', 'SUSPENDED'].includes(event.status);
+      if (!selfApproveDraft && !['APPROVED', 'SUSPENDED'].includes(event.status)) {
+        conflict('INVALID_EVENT_STATE', 'Event is not approved for publication');
+      }
       this.assertDecisionVersion(event, input.version, input.revision);
-      if (event.approvedRevision !== event.revision) conflict('APPROVAL_REQUIRED', 'The current revision is not approved');
+      if (!selfApproveDraft && event.approvedRevision !== event.revision) conflict('APPROVAL_REQUIRED', 'The current revision is not approved');
+      if (selfApproveDraft) {
+        // Organizer self-service publication records the organizer as the revision
+        // approver; the SoD rule applies exactly as in the internal approval path.
+        this.assertIndependentApprover(event, principal);
+      }
       const organizer = await tx.organizer.findUnique({ where: { id: event.organizerId } });
       if (!organizer || organizer.status !== 'APPROVED') unprocessable('ORGANIZER_NOT_APPROVED', 'Organizer is not approved');
       const now = new Date();
@@ -266,15 +284,22 @@ export class EventsService {
       await this.documentPolicy.assertEventRequirements(tx, event, principal.id);
       const updated = await tx.event.updateMany({ where: { id, version: input.version }, data: {
         status: 'PUBLISHED', publishedBy: principal.id, publishedAt: now, version: { increment: 1 },
+        ...(selfApproveDraft
+          ? { approvedRevision: event.revision, approvedBy: principal.id, approvedAt: now }
+          : {}),
       } });
       if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Event changed concurrently');
       return this.present(tx, id, principal);
+    }).then(async (result) => {
+      await this.crm.enqueueTrigger('new_event_published', { eventId: id, organizerId: typeof result.organizerId === 'string' ? result.organizerId : null }, context.correlationId, context.principal.id);
+      await this.enqueueBatchesAvailable(id, context.correlationId, context.principal.id);
+      return result;
     });
   }
 
   async suspend(context: RequestContext, id: string, input: EventSuspendInput, key: string): Promise<Record<string, unknown>> {
     return this.mutateExisting(context, {
-      id, key, action: 'events.suspend', permission: 'events.suspend', request: { id, ...input },
+      id, key, action: 'events.suspend', permission: 'events.suspend', request: { id, ...input }, allowOrganizer: true,
     }, async (tx, event, principal) => {
       if (!['APPROVED', 'PUBLISHED'].includes(event.status)) conflict('INVALID_EVENT_STATE', 'Only approved or published events can be suspended');
       if (event.version !== input.version) conflict('VERSION_CONFLICT', 'The supplied version is stale');
@@ -283,6 +308,116 @@ export class EventsService {
       } });
       if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Event changed concurrently');
       return this.present(tx, id, principal);
+    });
+  }
+
+  /**
+   * Fires new_batch_available after publication: the batches become sellable
+   * at publication time and later batch availability is not a mutation.
+   */
+  private async enqueueBatchesAvailable(eventId: string, correlation: string, actor: string | null): Promise<void> {
+    try {
+      const batchIds = await this.database.withSystem(async (tx) => {
+        const batches = await tx.ticketBatch.findMany({ where: { eventId }, select: { id: true } });
+        return batches.map((batch) => batch.id);
+      });
+      await this.crm.enqueueTrigger('new_batch_available', { eventId, batchIds }, correlation, actor);
+    } catch {
+      // The new_batch_available run is best-effort; the publish flow must not fail.
+    }
+  }
+
+  /**
+   * Change a batch's price on a DRAFT/SUSPENDED event. Also fires the
+   * price_change CRM trigger — automations react to price changes without
+   * re-implementing the commerce flows here.
+   */
+  async updateBatchPrice(context: RequestContext, eventId: string, batchId: string, input: EventBatchPriceUpdateInput, key: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    return this.audit.captureDenial(principal, {
+      action: 'events.batch_price.update', entityType: 'ticket_batch', entityId: batchId, correlationId: context.correlationId,
+    }, async () => {
+      this.authorization.assert(principal, 'events.update.configuration');
+      const body = await this.database.withPrincipal(principal, async (tx) => {
+        const event = await this.load(tx, eventId);
+        this.authorization.assert(principal, 'events.update.configuration', event.organizerId);
+        if (!['DRAFT', 'SUSPENDED'].includes(event.status)) conflict('EVENT_LOCKED', 'Suspend the event before editing its batch price');
+        const result = await this.idempotency.run({
+          tx, principal, endpoint: 'events.batch_price.update', key,
+          organizerId: event.organizerId, request: { eventId, batchId, ...input },
+          operation: async () => {
+            const batch = await tx.ticketBatch.findUnique({ where: { id: batchId } });
+            if (!batch || batch.eventId !== eventId) notFound();
+            const previousPriceCents = safeInteger(batch.priceAmount);
+            if (previousPriceCents === input.priceCents) {
+              return { status: HttpStatus.OK, body: { eventId, batchId, previousPriceCents, priceCents: previousPriceCents, currencyCode: batch.currencyCode, changed: false } };
+            }
+            const updated = await tx.ticketBatch.update({ where: { id: batch.id }, data: { priceAmount: BigInt(input.priceCents) } });
+            await this.audit.record(tx, principal, {
+              action: 'events.batch_price.updated', entityType: 'ticket_batch', entityId: batch.id,
+              organizerId: event.organizerId,
+              before: { priceCents: previousPriceCents, currencyCode: batch.currencyCode },
+              after: { priceCents: input.priceCents, currencyCode: updated.currencyCode },
+              correlationId: context.correlationId,
+            });
+            return {
+              status: HttpStatus.OK,
+              body: { eventId, batchId: batch.id, previousPriceCents, priceCents: input.priceCents, currencyCode: updated.currencyCode, changed: true },
+            };
+          },
+        });
+        return result.body as Record<string, unknown>;
+      });
+      // Fire after the transaction commits — keyed on the event and batch.
+      if (body.changed === true) {
+        const event = await this.database.withSystem((tx) => tx.event.findUnique({ where: { id: eventId }, select: { organizerId: true } }));
+        await this.crm.enqueueTrigger('price_change', {
+          eventId: eventId, organizerId: event?.organizerId ?? null, batchId: batchId,
+          priceCents: input.priceCents, previousPriceCents: body.previousPriceCents as number,
+        }, context.correlationId, principal.id);
+      }
+      return body;
+    });
+  }
+
+  async publicList(query: PublicEventListQuery): Promise<Record<string, unknown>> {
+    return this.database.withAnonymous(async (tx) => {
+      const where: Prisma.EventWhereInput = { status: 'PUBLISHED' };
+      if (query.q) {
+        const term = query.q;
+        where.OR = [
+          { title: { contains: term, mode: 'insensitive' } },
+          { description: { contains: term, mode: 'insensitive' } },
+          { category: { is: { name: { contains: term, mode: 'insensitive' } } } },
+          { venue: { is: { name: { contains: term, mode: 'insensitive' } } } },
+          { venue: { is: { city: { contains: term, mode: 'insensitive' } } } },
+        ];
+      }
+      if (query.categoryCode) where.category = { is: { code: query.categoryCode.toUpperCase() } };
+      if (query.state) where.venue = { is: { state: { equals: query.state, mode: 'insensitive' } } };
+      if (query.startsAfter || query.startsBefore) {
+        const startsAt: Prisma.DateTimeFilter = {};
+        if (query.startsAfter) startsAt.gte = new Date(query.startsAfter);
+        if (query.startsBefore) startsAt.lte = new Date(query.startsBefore);
+        where.startsAt = startsAt;
+      }
+      const events = (await tx.event.findMany({
+        where, select: publicEventSelect,
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        take: query.limit + 1,
+        ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      })) as Prisma.EventGetPayload<{ select: typeof publicEventSelect }>[];
+      const page = events.slice(0, query.limit);
+      const categories = await tx.eventCategory.findMany({
+        where: { active: true, events: { some: { status: 'PUBLISHED' } } },
+        select: { code: true, name: true },
+        orderBy: { name: 'asc' },
+      });
+      return {
+        items: page.map((event) => presentPublicEvent(event)),
+        nextCursor: events.length > query.limit ? page[page.length - 1]?.id ?? null : null,
+        categories,
+      };
     });
   }
 
@@ -296,6 +431,16 @@ export class EventsService {
     });
   }
 
+  async publicCheckoutGet(slug: string): Promise<Record<string, unknown>> {
+    return this.database.withAnonymous(async (tx) => {
+      const event = await tx.event.findFirst({
+        where: { slug, status: 'PUBLISHED' }, select: publicCheckoutEventSelect,
+      });
+      if (!event) notFound();
+      return presentPublicCheckoutEvent(event);
+    });
+  }
+
   private async mutateExisting(
     context: RequestContext,
     options: MutationOptions,
@@ -305,7 +450,7 @@ export class EventsService {
     return this.audit.captureDenial(principal, {
       action: options.action, entityType: 'event', entityId: options.id, correlationId: context.correlationId,
     }, async () => {
-      this.authorization.assertInternal(principal);
+      if (!options.allowOrganizer) this.authorization.assertInternal(principal);
       this.authorization.assert(principal, options.permission);
       assertFictitiousWorkflow();
       return this.database.withPrincipal(principal, async (tx) => {

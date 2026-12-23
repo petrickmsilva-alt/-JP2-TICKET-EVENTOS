@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AuditModule } from './audit/audit.module';
+import { CommerceModule } from './commerce/commerce.module';
+import { CouponsModule } from './coupons/coupons.module';
 import { ProblemFilter } from './common/problem.filter';
 import { DatabaseModule } from './database/database.module';
 import { DocumentsModule } from './documents/documents.module';
@@ -11,9 +13,15 @@ import { IdempotencyModule } from './idempotency/idempotency.module';
 import { AuthGuard } from './identity/auth.guard';
 import { CsrfGuard } from './identity/csrf.guard';
 import { IdentityModule } from './identity/identity.module';
+import { FinanceModule } from './finance/finance.module';
+import { MarketingModule } from './marketing/marketing.module';
+import { OnboardingModule } from './onboarding/onboarding.module';
+import { KycModule } from './kyc/kyc.module';
+import { PublicModule } from './public/public.module';
+import { CrmModule } from './crm/crm.module';
 
 @Module({
-  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule],
+  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule, CommerceModule, CouponsModule, FinanceModule, MarketingModule, OnboardingModule, KycModule, PublicModule, CrmModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_FILTER, useClass: ProblemFilter },

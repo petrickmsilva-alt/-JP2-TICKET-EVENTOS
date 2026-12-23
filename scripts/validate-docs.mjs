@@ -16,7 +16,7 @@ if (!spec.info?.title || !spec.info?.version || !spec.components?.schemas?.ApiPr
 
 const expected = {
   '/health': ['get'], '/health/live': ['get'],
-  '/auth/login': ['post'], '/auth/session': ['get'], '/auth/session/refresh': ['post'],
+  '/auth/register': ['post'], '/auth/login': ['post'], '/auth/session': ['get'], '/auth/session/refresh': ['post'],
   '/auth/logout': ['post'], '/auth/mfa/enroll': ['post'], '/auth/mfa/confirm': ['post'], '/auth/mfa/verify': ['post'],
   '/organizers': ['get', 'post'], '/organizers/{id}': ['get'],
   '/organizers/{id}/submit': ['post'], '/organizers/{id}/validate': ['post'], '/organizers/{id}/approve': ['post'],
@@ -25,9 +25,97 @@ const expected = {
   '/organizer-documents/{id}/review': ['post'], '/event-documents/{id}/review': ['post'],
   '/organizer-documents/{id}/download': ['get'], '/event-documents/{id}/download': ['get'],
   '/events': ['get', 'post'], '/events/{id}': ['get', 'patch'],
+  '/events/{id}/batches/{batchId}': ['patch'],
   '/events/{id}/submit': ['post'], '/events/{id}/approve': ['post'], '/events/{id}/reject': ['post'],
   '/events/{id}/publish': ['post'], '/events/{id}/suspend': ['post'],
-  '/public/events/{slug}': ['get'], '/audit': ['get'],
+  '/public/events/{slug}': ['get'], '/public/events/{slug}/checkout': ['get'],
+  '/orders': ['get', 'post'], '/orders/{id}': ['get'], '/orders/{id}/pix': ['get'],
+  '/orders/{id}/refresh': ['post'], '/orders/{id}/reconcile': ['post'],
+  '/tickets': ['get'], '/tickets/{id}/credential': ['get'], '/checkin/validate': ['post'],
+  '/checkin/logs': ['get'], '/checkin/stats': ['get'],
+  '/public/marketing/visits': ['post'],
+  '/marketing/campaigns': ['get'], '/marketing/events/{id}/stats': ['get'],
+  '/coupons': ['get', 'post'], '/coupons/{id}': ['get'],
+  '/coupons/{id}/activate': ['post'], '/coupons/{id}/deactivate': ['post'],
+  '/webhooks/mercado-pago': ['post'], '/audit': ['get'],
+  '/finance/balance': ['get'], '/finance/events/{id}/report': ['get'],
+  '/finance/payouts': ['get', 'post'], '/finance/payouts/{id}': ['get'],
+  '/finance/payouts/{id}/approve': ['post'], '/finance/payouts/{id}/mark-paid': ['post'],
+  '/finance/payouts/{id}/reject': ['post'], '/finance/payouts/{id}/cancel': ['post'],
+  '/finance/payouts/{id}/process': ['post'],
+  '/finance/accounts': ['get', 'post'], '/finance/accounts/{id}': ['get', 'patch'],
+  '/finance/accounts/{id}/history': ['get'], '/finance/accounts/{id}/validate': ['post'],
+  '/finance/provider-configs': ['get', 'post'], '/finance/provider-configs/{id}': ['get', 'patch'],
+  '/finance/provider-configs/{id}/verify': ['post'],
+  '/finance/reconciliation': ['get'],
+  '/webhooks/payouts': ['post'],
+  '/organizers/onboarding/queue': ['get'],
+  '/organizers/{id}/onboarding': ['get'],
+  '/organizers/{id}/onboarding/history': ['get'],
+  '/organizers/{id}/onboarding/register': ['post'],
+  '/organizers/{id}/onboarding/approve': ['post'],
+  '/organizers/{id}/onboarding/reject': ['post'],
+  '/organizers/{id}/onboarding/complement': ['post'],
+  '/organizers/{id}/onboarding/block': ['post'],
+  '/organizers/{id}/onboarding/unblock': ['post'],
+  '/organizers/{id}/onboarding/corrections': ['post'],
+  '/organizers/{id}/onboarding/corrections/{correctionId}/review': ['post'],
+  '/organizers/{id}/kyc': ['get'],
+  '/organizers/{id}/kyc/start': ['post'],
+  '/organizers/{id}/kyc/simulate/{caseId}': ['post'],
+  '/organizers/{id}/kyc/cases/{caseId}/review': ['post'],
+  '/kyc/providers': ['get', 'post'],
+  '/kyc/providers/{id}': ['patch'],
+  '/kyc/providers/{id}/verify': ['post'],
+  '/kyc/providers/{id}/activate-live': ['post'],
+  '/public/marketplace/events': ['get'],
+  '/public/marketplace/events/featured': ['get'],
+  '/public/marketplace/categories': ['get'],
+  '/public/marketplace/cities': ['get'],
+  '/public/marketplace/organizers/{id}': ['get'],
+  '/marketplace/favorites': ['get', 'post'],
+  '/marketplace/favorites/{eventId}': ['delete'],
+  '/marketplace/newsletter/subscribe': ['post'],
+  '/marketplace/newsletter/unsubscribe': ['post'],
+  '/marketing/featured': ['get'],
+  '/marketing/featured/{eventId}': ['post'],
+  '/kyc/webhooks/{providerCode}': ['post'],
+  '/crm/me': ['get'],
+  '/crm/buyers': ['get'],
+  '/crm/buyers/{id}': ['get'],
+  '/crm/exports/buyers.csv': ['get'],
+  '/crm/segments': ['get', 'post'],
+  '/crm/segments/{id}': ['get', 'patch', 'delete'],
+  '/crm/segments/{id}/recompute': ['post'],
+  '/crm/campaigns': ['get', 'post'],
+  '/crm/campaigns/{id}': ['get', 'patch', 'delete'],
+  '/crm/campaigns/{id}/schedule': ['post'],
+  '/crm/campaigns/{id}/preview': ['get'],
+  '/crm/campaigns/{id}/send': ['post'],
+  '/crm/campaigns/{id}/results': ['get'],
+  '/crm/templates': ['get', 'post'],
+  '/crm/templates/{id}': ['patch', 'delete'],
+  '/crm/suppressions': ['get', 'post'],
+  '/crm/suppressions/{id}': ['delete'],
+  '/crm/automations': ['get', 'post'],
+  '/crm/automations/{id}': ['get', 'patch', 'delete'],
+  '/crm/automations/{id}/run': ['post'],
+  '/crm/automations/runs': ['get'],
+  '/crm/automations/runs/process': ['post'],
+  '/crm/recovery/abandonments': ['get'],
+  '/crm/recovery/sweep': ['post'],
+  '/crm/recovery/abandonments/{id}/recover': ['post'],
+  '/crm/recovery/eligibility': ['get'],
+  '/crm/recovery/metrics': ['get'],
+  '/crm/analytics/overview': ['get'],
+  '/crm/analytics/events': ['get'],
+  '/crm/analytics/categories': ['get'],
+  '/crm/analytics/origin': ['get'],
+  '/crm/analytics/campaigns': ['get'],
+  '/crm/analytics/reports-by-organizer': ['get'],
+  '/crm/providers': ['get'],
+  '/crm/providers/check': ['get'],
+  '/crm/providers/webhooks/email': ['post'],
 };
 const methods = new Set(['get', 'post', 'patch', 'put', 'delete']);
 const actual = Object.fromEntries(Object.entries(spec.paths ?? {}).map(([route, item]) => [
@@ -40,7 +128,15 @@ if (normalize(actual) !== normalize(expected)) {
   throw new Error(`Route drift.\nExpected: ${normalize(expected)}\nActual: ${normalize(actual)}`);
 }
 
-const publicRoutes = new Set(['/health', '/health/live', '/auth/login', '/public/events/{slug}']);
+const publicRoutes = new Set([
+  '/health', '/health/live', '/auth/register', '/auth/login',
+  '/public/events/{slug}', '/public/events/{slug}/checkout', '/webhooks/mercado-pago', '/webhooks/payouts',
+  '/kyc/webhooks/{providerCode}', '/crm/providers/webhooks/email',
+  '/public/marketplace/events', '/public/marketplace/events/featured', '/public/marketplace/categories',
+  '/public/marketplace/cities', '/public/marketplace/organizers/{id}',
+  '/marketplace/newsletter/subscribe', '/marketplace/newsletter/unsubscribe',
+]);
+const csrfExempt = new Set(['/auth/register', '/auth/login', '/webhooks/mercado-pago', '/webhooks/payouts', '/public/marketing/visits', '/kyc/webhooks/{providerCode}', '/marketplace/newsletter/subscribe', '/marketplace/newsletter/unsubscribe', '/crm/providers/webhooks/email']);
 let operationCount = 0;
 for (const [route, item] of Object.entries(spec.paths)) {
   for (const method of Object.keys(item).filter((method) => methods.has(method))) {
@@ -56,12 +152,13 @@ for (const [route, item] of Object.entries(spec.paths)) {
       throw new Error(`${method.toUpperCase()} ${route} must explicitly disable cookie security`);
     }
     const parameters = JSON.stringify(operation.parameters ?? []);
-    if (['post', 'patch', 'put', 'delete'].includes(method) && route !== '/auth/login'
+    if (['post', 'patch', 'put', 'delete'].includes(method) && !csrfExempt.has(route)
       && !parameters.includes('#/components/parameters/CsrfToken')) {
       throw new Error(`${method.toUpperCase()} ${route} needs CSRF documentation`);
     }
-    const businessMutation = ['post', 'patch'].includes(method)
-      && /^\/(organizers|events|document-requirements|organizer-documents|event-documents)/.test(route);
+    const businessMutation = (['post', 'patch'].includes(method)
+      && /^\/(organizers|events|document-requirements|organizer-documents|event-documents)/.test(route))
+      || (method === 'post' && route === '/orders');
     if (businessMutation && !parameters.includes('#/components/parameters/IdempotencyKey')) {
       throw new Error(`${method.toUpperCase()} ${route} needs idempotency documentation`);
     }
@@ -96,7 +193,7 @@ async function markdownFiles(directory) {
 let linkCount = 0;
 for (const file of [
   path.join(root, 'README.md'),
-  path.join(root, 'RENDER_DEMO.md'),
+  path.join(root, 'RENDER_HOMOLOGACAO.md'),
   ...await markdownFiles(path.join(root, 'docs')),
 ]) {
   const markdown = await readFile(file, 'utf8');

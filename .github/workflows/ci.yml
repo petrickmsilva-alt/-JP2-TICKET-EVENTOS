@@ -42,5 +42,5 @@ jobs:
         run: corepack pnpm test
       - name: PostgreSQL integration and HTTP E2E
         run: corepack pnpm test:integration
-      - name: Production-like Render demo smoke
+      - name: Offline Neon homologação contract tests
         run: corepack pnpm test:render

@@ -8,6 +8,10 @@ export const createOrganizerSchema = z.object({
   tradeName: z.string().trim().min(2).max(160).optional(),
   taxId: z.string().trim().min(5).max(32),
   primaryContactUserId: z.string().uuid().optional(),
+  // Fluxo H — dados de registro PF/PJ (validação/cadastro são separados).
+  registrationType: z.enum(['PF', 'PJ']).optional(),
+  representativeName: z.string().trim().min(2).max(200).optional(),
+  representativeDocument: z.string().trim().min(5).max(64).optional(),
 }).strict();
 
 export const organizerVersionSchema = z.object({

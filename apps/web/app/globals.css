@@ -2,6 +2,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 button, input, textarea { font: inherit; }
+a { color: var(--accent); font-weight: 700; }
+a.button { display: inline-block; border-radius: 9px; background: var(--accent); color: #fff; padding: 11px 16px; text-decoration: none; }
+select { font: inherit; }
 .container { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding: 40px 0 64px; }
 .hero { padding: 28px 0 32px; max-width: 800px; }
 .hero h1 { font-size: clamp(2rem, 5vw, 3.6rem); line-height: 1.05; letter-spacing: -.04em; margin: 8px 0 20px; }
@@ -27,6 +30,19 @@ button:disabled { cursor: wait; opacity: .55; }
 .badge.warning { background: var(--warning); color: #6b4b00; }
 .alert { border: 1px solid #e4a7a7; border-radius: 12px; background: #fff0f0; color: #8b2323; padding: 14px 18px; margin: 16px 0; overflow-wrap: anywhere; }
 .muted { color: var(--muted); font-size: .9rem; }
+.notice { border-left: 4px solid #a86f00; background: var(--warning); padding: 12px 14px; border-radius: 8px; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.facts dt { color: var(--muted); font-size: .75rem; font-weight: 750; text-transform: uppercase; }
+.facts dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.ticket-type { border-top: 1px solid var(--line); padding: 16px 0; }
+.batch { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 12px; margin: 8px 0; background: #f7f9fc; border-radius: 10px; }
+.batch label { width: 130px; flex: 0 0 130px; }
+.batch small { display: block; color: var(--muted); }
+.summary { border: 2px solid var(--accent); }
+.summary p { display: flex; justify-content: space-between; gap: 12px; }
+.summary .total { font-size: 1.2rem; font-weight: 800; }
+.pix-code, .ticket-code { display: block; width: min(320px, 100%); height: auto; margin: 18px auto; padding: 8px; background: #fff; border: 1px solid var(--line); }
+.ticket-credential { display: grid; gap: 12px; }
 .mfa-box { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 18px; display: grid; gap: 14px; }
 .event-card { background: #f8fbff; box-shadow: none; }
 .event-card dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
@@ -41,4 +57,46 @@ td small, .audit-list small { display: block; color: var(--muted); overflow-wrap
 .audit-list { list-style: none; padding: 0; display: grid; gap: 10px; }
 .audit-list li { border-left: 3px solid var(--accent); background: #f7f9fc; padding: 10px 12px; display: grid; gap: 3px; }
 .audit-list span { font-size: .86rem; }
-@media (max-width: 640px) { .container { width: min(100% - 20px, 1120px); padding-top: 16px; } .card { padding: 18px; } .hero h1 { font-size: 2.25rem; } }
+@media (max-width: 640px) { .container { width: min(100% - 20px, 1120px); padding-top: 16px; } .card { padding: 18px; } .hero h1 { font-size: 2.25rem; } .batch { align-items: stretch; flex-direction: column; } .batch label { width: 100%; flex-basis: auto; } }
+
+.catalog-grid, .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.catalog-grid .event-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; text-decoration: none; color: inherit; transition: transform .15s ease, box-shadow .15s ease; }
+.catalog-grid .event-card:hover { transform: translateY(-2px); box-shadow: 0 12px 36px rgb(23 35 60 / 12%); }
+.event-card h2 { font-size: 1.25rem; margin: 4px 0 2px; }
+.event-card .eyebrow { font-size: .68rem; }
+.badge.active { background: var(--accent); color: #fff; }
+.badge { display: inline-flex; align-items: center; gap: 6px; }
+
+.create-form { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.create-form label:last-of-type { grid-column: 1 / -1; }
+
+/* ---------- Fluxo I — Vitrine pública ---------- */
+.featured-strip { margin: 24px 0 20px; }
+.featured-strip .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.featured-strip h2 { font-size: 1.35rem; margin: 0; }
+.featured-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.featured-grid .event-card { background: linear-gradient(180deg, #fff8ec 0%, #fffdf8 100%); border-color: #f0ddb8; }
+
+.marketplace-side { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin: 14px 0; }
+.marketplace-side section { background: var(--surface-2, #fff); border-radius: 14px; padding: 16px; border: 1px solid var(--line, #e3e8ee); }
+.marketplace-side h2 { font-size: 1rem; margin: 0 0 8px; }
+.marketplace-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.marketplace-side a { text-decoration: none; color: inherit; display: block; padding: 4px 0; }
+.marketplace-side a strong.active { color: var(--accent, #2563eb); }
+.marketplace-side a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.checkbox-label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.checkbox-label input { width: 18px; height: 18px; accent-color: var(--accent, #2563eb); }
+
+.marketplace-filters .actions { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; grid-column: 1 / -1; }
+.price-line { font-weight: 750; font-size: 1.05rem; margin: 4px 0; }
+.price-line .muted { font-weight: 500; font-size: .85rem; }
+.badge--muted { background: #eef2f6; color: #33415c; }
+
+.inline-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.inline-form label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 600; }
+.inline-form input { padding: 8px 10px; border: 1px solid var(--line, #e3e8ee); border-radius: 8px; font: inherit; }
+.inline-form.subtle { justify-content: flex-start; margin-top: 10px; }
+
+.newsletter-section { margin-top: 24px; }
+.muted-section { margin-top: 20px; opacity: .92; }

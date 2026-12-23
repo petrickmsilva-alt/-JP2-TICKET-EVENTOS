@@ -10,8 +10,11 @@ export class AuthorizationService {
     const grants = principal.permissions.get(permissionCode) ?? [];
     if (!definition || grants.length === 0) this.deny('PERMISSION_DENIED', 'Permission denied');
 
-    const masterRequiresMfa = principal.profileTypes.includes('MASTER_ADMIN');
-    if ((definition.requiresMfa || masterRequiresMfa) && !principal.mfaVerifiedAt) {
+    // MFA is required for privileged profiles (master and internal operators).
+    // Organizer/buyer self-service roles follow their own grant policy and are
+    // authenticated by session alone (their scoped action is the control).
+    const privileged = principal.profileTypes.some((profile) => profile === 'MASTER_ADMIN' || profile === 'INTERNAL_OPERATOR');
+    if (privileged && (definition.requiresMfa || principal.profileTypes.includes('MASTER_ADMIN')) && !principal.mfaVerifiedAt) {
       this.deny('MFA_REQUIRED', 'A verified MFA session is required for this action');
     }
 

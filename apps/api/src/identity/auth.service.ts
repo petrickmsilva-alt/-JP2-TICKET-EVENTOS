@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash, verify } from 'argon2';
-import type { LoginInput, SessionResponse } from '@jp2/contracts';
-import { demoEmail, FieldCrypto, Prisma } from '@jp2/database';
+import { registerBuyerSchema, type LoginInput, type RegisterBuyerInput, type SessionResponse } from '@jp2/contracts';
+import { homologacaoEmail, FieldCrypto, Prisma } from '@jp2/database';
 import { profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
 import { AuditService } from '../audit/audit.service';
 import { ApiException } from '../common/api-exception';
@@ -109,10 +109,45 @@ export class AuthService {
     return this.buildPrincipal(record);
   }
 
+  async register(input: RegisterBuyerInput, metadata: RequestMetadata): Promise<{ id: string; email: string; status: string }> {
+    const parsed = registerBuyerSchema.parse(input);
+    if (process.env.HOMOLOGACAO_MODE === 'true') {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, 'REAL_WORKFLOW_LOCKED', 'Buyer registration is disabled in the homologação read-only');
+    }
+    await this.rateLimit.consume(`register:ip:${metadata.ip}`, 10, 60 * 60);
+    const passwordHash = await hash(parsed.password, {
+      type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+    });
+    try {
+      return await this.database.withSystem(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "jp2_commerce"."jp2_register_buyer"(${parsed.email}, ${parsed.email}, ${parsed.fullName}, ${passwordHash}) AS "id"
+        `;
+        const user = rows[0];
+        if (!user) throw new Error('Buyer registration did not return a user ID');
+        await tx.$queryRaw`SELECT set_config('app.user_id', ${user.id}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "audit_logs" (
+            "id", "actor_user_id", "organizer_id", "action", "entity_type", "entity_id", "correlation_id"
+          ) VALUES (
+            gen_random_uuid(), ${user.id}::uuid, NULL, 'identity.buyer.registered',
+            'user', ${user.id}::uuid, ${metadata.correlationId}::uuid
+          )
+        `;
+        return { id: user.id, email: parsed.email, status: 'ACTIVE' };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ApiException(HttpStatus.CONFLICT, 'EMAIL_ALREADY_REGISTERED', 'This email is already registered');
+      }
+      throw error;
+    }
+  }
+
   async login(input: LoginInput, metadata: RequestMetadata): Promise<AuthResult> {
     await this.rateLimit.consume(`login:ip:${metadata.ip}`, 30, 15 * 60);
     await this.rateLimit.consume(`login:account:${input.email}`, 5, 15 * 60);
-    if (process.env.DEMO_MODE === 'true' && input.email !== demoEmail) {
+    if (process.env.HOMOLOGACAO_MODE === 'true' && input.email !== homologacaoEmail) {
       this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
     }
     const created = await this.database.withAnonymous(async (tx) => {

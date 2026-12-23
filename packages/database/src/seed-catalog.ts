@@ -31,7 +31,7 @@ export const roleDefinitions: readonly RoleDefinition[] = [
     permissionCodes: ['organizers.read', 'organizers.approve', 'documents.read'],
   },
   {
-    code: 'contract_manager', name: 'Gestor de contratos fictícios', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
+    code: 'contract_manager', name: 'Gestor de contratos', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL',
     permissionCodes: ['organizers.read', 'organizers.contracts.read', 'organizers.contracts.manage'],
   },
   {

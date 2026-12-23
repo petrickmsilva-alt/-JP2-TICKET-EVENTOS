@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Status | Baseline normativa do Marco 1 da Fase 0 |
-| Produto | JP2 TICKET-EVENTOS |
+| Produto | JP2 BUSINESS Holdings · PLATAFORMA MASTERPLAY |
 | Escopo | Quatro perfis humanos, entidades não humanas e segregação de funções |
 | Documentos relacionados | [Arquitetura](../architecture/ARCHITECTURE.md) · [Modelo de dados](../architecture/DATABASE_SCHEMA.md) · [Roadmap](../ROADMAP.md) · [Índice](../README.md) |
 
@@ -86,6 +86,12 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 | Enviar documento de evento — `documents.event.upload` | A | A | S | — | Somente evento próprio e em estado que permita envio. |
 | Ler documento de organizador/evento — `documents.read` | A | A | S | — | Download autorizado, storage privado e URL de curta duração. |
 | Revisar/aprovar documento — `documents.review` | A+ | C | — | — | Revisor diferente de quem enviou; decisão e motivo são registrados. |
+| Ler habilitação — `organizers.onboarding.read` | A | A | S | — | Organizador somente seu próprio cadastro; notas internas e justificativas de bloqueio não são expostas. |
+| Administrar habilitação — `organizers.onboarding.manage` | A+ | C | — | — | Aprovar, rejeitar, solicitar complementação e bloquear/desbloquear exigem decisão interna; criador ≠ aprovador; MFA obrigatório no perfil master. |
+| Solicitar correção cadastral — `organizers.onboarding.correct` | A+ | C | S | — | Organizador solicita correção no próprio cadastro; a decisão do administrador é obrigatória; a correção nunca aprova sozinha. |
+| Ler casos KYC — `kyc.cases.read` | A | C | S | — | Organizador somente o próprio caso e resultado sanitizado; evidência bruta e credenciais internas não são expostas. |
+| Administrar casos KYC — `kyc.cases.manage` | A+ | C | — | — | Inicia validação KYC e registra revisão manual; nunca aprova cadastro por si só — a aprovação cadastral exige evidência KYC. |
+| Administrar provedores KYC — `kyc.providers.manage` | A+ | — | — | — | Cadastro/rotação de credenciais cifradas; habilitação LIVE explícita e justificada. |
 
 ### 4.3 Eventos e catálogo
 
@@ -93,12 +99,12 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 |---|---:|---:|---:|---:|---|
 | Ler conteúdo público — `events.read.public` | A | A | A | A | Somente campos públicos de evento `PUBLISHED`; anônimo possui a mesma restrição. |
 | Ler dados internos — `events.read.internal` | A | A | S | — | Organizador vê próprios eventos, sem notas internas restritas. |
-| Criar evento — `events.create` | A | A | — | — | Sempre vinculado a organizador cadastrado pela operação. |
-| Editar configuração — `events.update.configuration` | A+ | A | — | — | Mudança sensível invalida aprovação; pedidos existentes não são reescritos. |
-| Submeter à aprovação — `events.submit` | A | A | — | — | Valida versão, documentos e configuração mínima. |
+| Criar evento — `events.create` | A | A | S | — | Vinculado ao próprio organizador do perfil (`S`, `organizer_id`); nunca cria para outro organizador. |
+| Editar configuração — `events.update.configuration` | A+ | A | S | — | Organizador edita próprios eventos em `DRAFT`/`SUSPENDED`; mudança sensível invalida aprovação; pedidos existentes não são reescritos. |
+| Submeter à aprovação — `events.submit` | A | A | S | — | Organizador submete próprio evento a revisão interna; valida versão, documentos e configuração mínima. |
 | Aprovar evento — `events.approve` | A+ | C | — | — | Aprovador diferente de criador/último editor; requisitos obrigatórios satisfeitos. |
-| Publicar — `events.publish` | A+ | C | — | — | Versão atual `APPROVED`, contrato ativo e permissão específica. |
-| Suspender/reativar — `events.suspend` | A+ | C | — | — | Motivo obrigatório; reativação após edição sensível exige nova aprovação. |
+| Publicar — `events.publish` | A+ | C | S | — | Organizador publica próprio evento a partir de `DRAFT`/`SUSPENDED`; exige contrato ativo, documentos exigidos e `approved_revision = revision`; quem publica não pode ser quem criou/editou a versão (segregação de funções); não substitui a aprovação interna do fluxo `PENDING_APPROVAL → APPROVED`. |
+| Suspender/reativar — `events.suspend` | A+ | C | S | — | Organizador suspende próprio evento; motivo obrigatório; reativação após edição sensível exige nova aprovação. |
 | Cancelar evento — `events.cancel` | A+ | C | — | — | Organizador/comprador podem solicitar suporte, não executar a transição. |
 | Ler configuração interna — `catalog.read.internal` | A | A | S | — | Comprador usa somente disponibilidade pública. |
 | Gerenciar setores/tipos/lotes — `catalog.manage` | A+ | A | — | — | Operação interna; redução abaixo de vendido + reservado é bloqueada. |
@@ -127,8 +133,14 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 |---|---:|---:|---:|---:|---|
 | Ler financeiro interno — `finance.read.internal` | A | C | — | — | Inclui taxa, margem e contas internas; não expor ao organizador. |
 | Ler liquidações — `finance.settlements.read` | A | C | S | — | Organizador somente próprias liquidações autorizadas pelo contrato. |
-| Criar repasse — `finance.payouts.create` | A+ | C | — | — | Liquidação fechada e conciliada, com ledger balanceado. |
+| Criar repasse — `finance.payouts.create` | A+ | C | S | — | Saldo disponível conciliado; organizador solicita só para si próprio. |
 | Aprovar repasse — `finance.payouts.approve` | A+ | C | — | — | Aprovador diferente do criador; modelo comercial aprovado. |
+| Rejeitar repasse — `finance.payouts.reject` | A+ | C | — | — | Recusa interna apenas de REQUESTED, com motivo e auditoria. |
+| Administrar repasses — `finance.payouts.manage` | A+ | C | — | — | Fila, processamento e conciliação; sem grant para organizador. |
+| Ler contas de recebimento — `finance.accounts.read` | A+ | C | S | — | Organizador somente a própria conta; dados bancários nunca saídos de escopo. |
+| Gerenciar contas de recebimento — `finance.accounts.manage` | A+ | C | — | — | Cadastro/habilitação de contas; histórico versionado e auditado. |
+| Cadastrar conta de recebimento própria — `finance.accounts.self.manage` | A+ | C | S | — | Organizador administra somente a própria conta; dados bancários/PII restritos a dono e equipes internas; habilitação e validação são internas. |
+| Configurar provedor PSP — `finance.provider.manage` | A+ | C | — | — | Credenciais cifradas, nunca em resposta ou log; habilitação LIVE é explícita. |
 | Ler ledger — `finance.ledger.read` | A+ | C | — | — | Organizador recebe relatórios, nunca a razão interna completa. |
 | Gerenciar tabelas de taxas — `finance.fees.manage` | A+ | C | — | — | Valores comerciais aprovados; mudança versionada e auditada. |
 
@@ -165,6 +177,16 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 | Atualizar configurações — `settings.update` | A+ | C | — | — | Configuração financeira/global exige master; toda mudança é versionada. |
 | Criar solicitação de privacidade — `privacy.requests.create` | S | S | S | S | Somente para os próprios dados ou representante legalmente habilitado. |
 | Gerenciar solicitação de privacidade — `privacy.requests.manage` | A+ | C | — | — | Não apaga registros sujeitos a retenção legal/financeira. |
+| Ler perfil CRM — `crm.buyers.read` | A | A | S | S | Master/operador: perfis e históricos; organizador: somente compradores de eventos próprios; comprador: somente próprio perfil. |
+| Exportar CRM — `crm.exports.read` | A+ | C | S | S | Mesmo filtro de tenant e escopo do perfil; comprador somente próprios dados; exportador registrado. |
+| Ler segmentos CRM — `crm.segments.read` | A | A | S | — | Somente segmentos próprios (escopo de organizador) ou globais internos (escopo master). |
+| Gerenciar segmentos CRM — `crm.segments.manage` | A+ | C | S | — | Organizador somente segmentos de eventos próprios; versionamento obrigatório. |
+| Ler campanhas CRM — `crm.campaigns.read` | A | A | S | — | Somente campanhas próprias e autorizadas; nunca contém dados de compradores de terceiros. |
+| Gerenciar campanhas CRM — `crm.campaigns.manage` | A+ | C | S | — | Organizador somente campanhas próprias; master exige MFA. |
+| Ler automações CRM — `crm.automations.read` | A | A | — | — | Somente regras e execuções institucionais/integradas. |
+| Gerenciar automações CRM — `crm.automations.manage` | A+ | C | — | — | Regras, fila e falhas; master exige MFA. |
+| Ler inteligência CRM — `crm.analytics.read` | A | A | S | — | Organizador somente indicadores de eventos próprios; visitantes anônimos nunca viram identidade. |
+| Administrar CRM — `crm.admin.manage` | A+ | C | — | — | Supressões, filas, provedores e templates institucionais; master exige MFA. |
 
 ## 5. Segregação de funções e transições
 
@@ -174,7 +196,7 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 | Aprovação de organizador | `created_by != approved_by`; documentos obrigatórios aprovados; decisão e motivo auditados. |
 | Aprovação de documento | `uploaded_by != reviewed_by`; decisão e motivo auditados. |
 | Aprovação de evento | Aprovador diferente de `created_by` e `last_modified_by` da versão; organizador nunca aprova. |
-| Publicação | `approved_revision = revision` e a versão aprovada deve estar vigente; contrato ativo; documentos vigentes; permissão `events.publish`. |
+| Publicação | `approved_revision = revision` e a versão aprovada deve estar vigente; contrato ativo; documentos vigentes; permissão `events.publish`. No fluxo interno a aprovação é obrigatória (`PENDING_APPROVAL → APPROVED`); no fluxo organizador a partir de `DRAFT`/`SUSPENDED` quem publica não pode ser quem criou/editou a versão. |
 | Edição sensível | Preço, capacidade, status, condição financeira ou conteúdo relevante incrementa `revision` e zera `approved_revision`; evento publicado deve ser suspenso antes da nova submissão. |
 | Reembolso | `requested_by != approved_by`; execução somente após aprovação; nova tentativa não cria novo reembolso. |
 | Repasse | `created_by != approved_by`; liquidação fechada e conciliada, ledger balanceado e modelo de venda aprovado. |
@@ -244,7 +266,9 @@ A interface pode ocultar ações negadas para melhorar a usabilidade, mas o mesm
 | RBAC-T02 | Organizador A exporta pedidos B ou muda filtro de `organizer_id`. | `403` ou `404`, conforme a rota; nenhum registro de B. |
 | RBAC-T03 | Comprador consulta pedido de outro usuário pelo número do pedido. | `404`; número do pedido não é credencial. |
 | RBAC-T04 | Ex-titular acessa QR/ingresso após transferência aceita. | Acesso negado; credencial antiga revogada. |
-| RBAC-T05 | Organizador chama diretamente `events.approve` ou `events.publish`. | `403`, mesmo se o botão estiver oculto. |
+| RBAC-T05 | Organizador chama diretamente `events.approve`. | `403`, mesmo se o botão estiver oculto. |
+| RBAC-T05b | Organizador publica o próprio evento que criou ou editou (`events.publish`). | `403`; nenhuma transição. |
+| RBAC-T05c | Organizador publica evento de próprio escopo criado por outro agente (`events.publish` a partir de `DRAFT`/`SUSPENDED`). | `200`; contrato ativo e documentos exigidos satisfeitos. |
 | RBAC-T06 | Criador/último editor tenta aprovar a própria versão. | `403`; nenhuma transição. |
 | RBAC-T07 | Solicitante aprova o próprio reembolso/repasse. | Bloqueado por segregação de funções. |
 | RBAC-T08 | Operador sem permissão C tenta alterar papel, ledger ou configuração financeira. | `403`; tentativa relevante auditada. |
@@ -257,6 +281,10 @@ A interface pode ocultar ações negadas para melhorar a usabilidade, mas o mesm
 | RBAC-T15 | Uma sessão revogada tenta qualquer ação autenticada. | `401`; nenhum efeito colateral. |
 | RBAC-T16 | Nova permissão é migrada sem concessão explícita. | Negação por padrão para perfis não master, dispositivos e serviços. |
 | RBAC-T17 | Operador privilegiado tenta ação privilegiada sem MFA válido. | `403`; nenhuma transição ou efeito colateral. |
+| RBAC-T18 | Organizador solicita correção cadastral e tenta aprovar o próprio cadastro. | `200` na solicitação; `403` na aprovação; nenhuma transição de status. |
+| RBAC-T19 | Aprovação cadastral sem evidência KYC PASSED válida. | `409`; nenhum registro de aprovação e nenhum evento auditado de aprovação. |
+| RBAC-T20 | Webhook KYC com assinatura inválida, replay ou payload duplicado. | Rejeitado ou tratado idempotentemente; nenhuma transição de estado. |
+| RBAC-T21 | Habilitação LIVE sem ação explícita e justificada pelo administrador. | `403`; nenhuma alteração de estado LIVE. |
 
 ## 10. Rastreabilidade
 

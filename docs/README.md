@@ -1,14 +1,21 @@
-# JP2 TICKET-EVENTOS — Índice da especificação de engenharia
+# Masterplay — Índice da especificação de engenharia
 
 ## Status
 
 | Entrega | Estado | Resultado |
 |---|---|---|
 | Marco 1 — Arquitetura, dados e RBAC | Baseline documentada | Arquitetura, modelo lógico e matriz de permissões relacionados entre si. |
-| Foundation Fase 0 + Fase 1 | Executável, sem aceite formal | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados fictícios; fases não declaradas concluídas. |
-| Demonstração Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
+| Foundation Fase 0 + Fase 1 | Executável, fechada | API, banco/RLS, web, OpenAPI, testes e CI implementados com dados sínteticos da homologação; Fase 1 fechada em 2026-12-22 (aceite da direção, commit `4fb350e`/`d8af733`, PR #3). |
+| Homologação Render free | Preparação local; remoto pendente | Blueprint, TLS, conta única+MFA, locks e guia operacional; nenhum deploy remoto aplicado. |
 | Demais fluxos e operação | Planejado/bloqueado por gates | Não iniciar desenvolvimento dependente sem a especificação e as decisões correspondentes. |
-| Aplicações e vendas | Foundation sem comércio | Existem apps API e web; não há integração com PSP nem funcionalidade de venda. |
+| Vertical slice comercial | Implementado com provedor descartável; Fases 2/3 parcial; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online; PAYMENT_FLOW.md produzido em 2026-12-22 para a Fase 2 (não aceito). |
+| Direção Masterplay e piloto Pix | Direção registrada; operação real bloqueada | Marca Masterplay, CNPJ, recebimento inicial pela BroBond em Banco Inter via Mercado Pago, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
+| Fases 2 e 3 | Parciais, iniciadas | Fases 2/3 em andamento; cupons entregues no repo; sandbox real e visitante pendentes; transferência, offline, reembolso, ledger e repasse fora do slice. |
+| Fluxo G — Repasse (contas, repasses, ledger, PSP) | Implementado; migrar quando aprovar | Contas de recebimento (validação/suspensão/histórico), repasses (request/approve/mark-paid/reject/cancel, SoD + idempotência), ledger contábil, conciliação PSP, configuração de PSP (TEST/LIVE explícito) — sem repasse real nem ativação LIVE. |
+| Fluxo H — Habilitação de organizadores (KYC) | Implementado; migração pendente de autorização | Fila/detail/correções/histórico admin, PF/PJ + representante, KYC por adapter plugável (TEST; LIVE recusa 503), webhook HMAC idempotente, revisão manual auditada, LIVE-prep explícita — plataforma permanece TEST até o Diretor ratificar. |
+| Fluxo J — CRM (segmentos, campanhas, automações, recuperação e analytics) | Implementado; migração pendente de autorização | Inteligência comercial sobre usuários identificados: segmentos por compra, campanhas suppression-aware e auditadas, automações com retry (10 triggers), sweep idempotente de abandonos de checkout, recuperação sob restrição de comprador/PAID, 10 permissões `crm.*`, export CSV não-identificável para organizador — migrations e sem envio de campanha real sem configuração/autorização. |
+
+| Fluxo I — Vitrine pública | Implementado; migração pendente de autorização | Catálogo público filtrado (busca/categoria/cidade/estado/faixa/free), vitrine de destaques (isFeatured), categorias/cidades/organizadores, favoritos e newsletter (consentimento), sitemap/robots/OG/JSON-LD, beacon de conversão por tipo, admin de vitrine — RLS PUBLISHED-only + políticas owner-only para favoritos/newsletter/auditoria. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
 
@@ -18,12 +25,16 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 |---|---|---|
 | [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Contexto, monólito modular, propriedade dos dados, API, transações, integrações e aceite. | ARC-001 a ARC-010 |
 | [DATABASE_SCHEMA.md](architecture/DATABASE_SCHEMA.md) | Esquema lógico PostgreSQL, isolamento por organizador, estados, estoque, pagamentos, ingressos, check-in e ledger. | DB-001 a DB-010 |
-| [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 71 ações, quatro perfis humanos, entidades não humanas, SoD e 17 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T17 |
+| [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 83 ações, quatro perfis humanos, entidades não humanas, SoD e 21 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T21 |
 | [ROADMAP.md](ROADMAP.md) | Ordem de construção, dependências, responsabilidades e definição de pronto. | Planejamento e gates de execução |
-| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, segurança, schemas e RFC 7807. | 31 paths e 38 operações implementadas |
+| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, slice comercial, repasse, habilitação/KYC e CRM (Fluxo J), segurança, schemas e RFC 7807. | 134 paths e 162 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
-| [RENDER_DEMO.md](../RENDER_DEMO.md) | Demonstração privada free, papel runtime, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
+| [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
+| [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
+| [PAYMENT_FLOW.md](architecture/PAYMENT_FLOW.md) | Fluxo de pagamento normativo (Fase 2): reserva, Pix, estados, webhook, reconciliação, concorrência, segurança. | Rascunho normativo produzido em 2026-12-22; não aceito; Fase 2 iniciada |
+| [CRM_INTELLIGENCE.md](architecture/CRM_INTELLIGENCE.md) | Inteligência CRM (Fluxo J): modelo, regras de negócio, provedor de e-mail e limites. | Decreto e limite operativo deste fluxo |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
+| [PRODUCT_READINESS_AUDIT.md](implementation/PRODUCT_READINESS_AUDIT.md) | Auditoria de prontidão para produção (Fase 0): matriz de módulos, lacunas, riscos e plano de implementação. | Diagnóstico de 2026-12-22; não aceito; não autoriza produção |
 
 ## Mapa de rastreabilidade
 
@@ -41,13 +52,14 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 
 ## Próximos documentos planejados
 
-Os arquivos abaixo ainda **não foram criados**:
+Os arquivos abaixo ainda **não foram criados**. O vertical slice existe como implementação experimental e não declara retroativamente que seus pré-requisitos normativos foram aceitos:
 
 | Arquivo planejado | Finalidade | Quando produzir |
 |---|---|---|
-| `architecture/PAYMENT_FLOW.md` | Checkout, PSP, webhooks, estornos e conciliação. | Antes da Fase 2, com as decisões financeiras aplicáveis. |
-| `architecture/TICKETING_FLOW.md` | Emissão, credencial, entrega, transferência, cancelamento e validação. | Antes da Fase 3. |
-| `security/SECURITY_LGPD.md` | Segurança, privacidade, retenção e governança. | Antes dos fluxos que tratam credenciais e dados pessoais; prazos definidos pelos responsáveis. |
+| `architecture/TICKETING_FLOW.md` | Consolidar emissão, credencial, entrega, transferência, cancelamento e validação; registrar o escopo parcial atual. | Antes do aceite da Fase 3. |
+| `security/SECURITY_LGPD.md` | Segurança, privacidade, retenção e governança. | Antes de dados pessoais reais; prazos definidos pelos responsáveis. |
+
+`architecture/PAYMENT_FLOW.md` foi produzido (2026-12-22) como rascunho normativo para a Fase 2; antes do aceite da Fase 2 e de qualquer sandbox com dados reais, precisa de revisão humana e aceite formal.
 
 ## Regra de manutenção
 

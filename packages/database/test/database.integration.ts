@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { Client } from 'pg';
 import { createDatabaseClient, type PrismaClient } from '../src/index';
 
 let admin: PrismaClient;
 let runtime: PrismaClient;
+let runtimeSql: Client;
 let masterId: string;
 let organizerA: { id: string; userId: string };
 let organizerB: { id: string; userId: string };
@@ -24,6 +26,8 @@ beforeAll(async () => {
   const env = inject('databaseEnv');
   admin = createDatabaseClient(env.adminUrl);
   runtime = createDatabaseClient(env.runtimeUrl);
+  runtimeSql = new Client({ connectionString: env.runtimeUrl });
+  await runtimeSql.connect();
   const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
   masterId = master.id;
   const users = await admin.user.findMany({ where: { emailNormalized: { in: ['organizer-a@jp2.local', 'organizer-b@jp2.local'] } } });
@@ -51,6 +55,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await runtimeSql?.end().catch(() => {});
   await Promise.all([admin?.$disconnect(), runtime?.$disconnect()]);
 });
 
@@ -87,6 +92,95 @@ describe('PostgreSQL controls', () => {
     const sector = await admin.sector.create({ data: { eventId: eventA.id, organizerId: organizerA.id, name: 'Único' } });
     const inventory = await admin.sectorInventory.create({ data: { sectorId: sector.id, eventId: eventA.id, organizerId: organizerA.id, capacity: 1 } });
     await expect(admin.sectorInventory.update({ where: { sectorId: inventory.sectorId }, data: { reservedQuantity: 2 } })).rejects.toThrow();
+  });
+
+  it('pins definer ownership, search path, one-way roles and least-privilege grants', async () => {
+    const result = await runtimeSql.query<{
+      name: string; owner: string; definer: boolean; config: string; public_execute_revoked: boolean;
+      runtime_execute: boolean; runtime_schema_create: boolean; runtime_schema_usage: boolean;
+      definer_inherits_runtime: boolean; runtime_inherits_definer: boolean;
+      runtime_insert_users: boolean; definer_insert_users: boolean;
+      runtime_delete_orders: boolean; runtime_update_order_number: boolean; runtime_update_status: boolean;
+    }>(`
+      SELECT p.proname AS name, owner.rolname AS owner, p.prosecdef AS definer,
+        replace(array_to_string(p.proconfig, ','), ' ', '') AS config,
+        NOT EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute_revoked,
+        has_function_privilege('jp2_runtime', p.oid, 'EXECUTE') AS runtime_execute,
+        has_schema_privilege('jp2_runtime', 'jp2_commerce', 'CREATE') AS runtime_schema_create,
+        has_schema_privilege('jp2_runtime', 'jp2_commerce', 'USAGE') AS runtime_schema_usage,
+        pg_has_role('jp2_commerce_definer', 'jp2_runtime', 'MEMBER') AS definer_inherits_runtime,
+        pg_has_role('jp2_runtime', 'jp2_commerce_definer', 'MEMBER') AS runtime_inherits_definer,
+        has_table_privilege('jp2_runtime', 'public.users', 'INSERT') AS runtime_insert_users,
+        has_table_privilege('jp2_commerce_definer', 'public.users', 'INSERT') AS definer_insert_users,
+        has_table_privilege('jp2_runtime', 'public.orders', 'DELETE') AS runtime_delete_orders,
+        has_column_privilege('jp2_runtime', 'public.orders', 'order_number', 'UPDATE') AS runtime_update_order_number,
+        has_column_privilege('jp2_runtime', 'public.orders', 'status', 'UPDATE') AS runtime_update_status
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      JOIN pg_roles owner ON owner.oid = p.proowner
+      WHERE n.nspname = 'jp2_commerce' AND p.proname IN ('jp2_register_buyer', 'jp2_reserve_order')
+      ORDER BY p.proname
+    `);
+    expect(result.rows).toHaveLength(2);
+    for (const row of result.rows) {
+      expect(row).toMatchObject({
+        owner: 'jp2_commerce_definer', definer: true, config: 'search_path=pg_catalog,public,pg_temp',
+        public_execute_revoked: true, runtime_execute: true, runtime_schema_create: false,
+        runtime_schema_usage: true, definer_inherits_runtime: true, runtime_inherits_definer: false,
+        runtime_insert_users: false, definer_insert_users: true, runtime_delete_orders: false,
+        runtime_update_order_number: false, runtime_update_status: true,
+      });
+    }
+  });
+
+  it('blocks runtime role escalation, definer replacement and direct identity/immutable writes', async () => {
+    await expect(runtimeSql.query('SET ROLE jp2_commerce_definer')).rejects.toMatchObject({ code: '42501' });
+    await expect(runtimeSql.query(`CREATE OR REPLACE FUNCTION jp2_commerce.jp2_register_buyer(TEXT, TEXT, TEXT, TEXT)
+      RETURNS UUID LANGUAGE sql AS 'SELECT NULL::uuid'`)).rejects.toMatchObject({ code: '42501' });
+    await expect(runtimeSql.query(`INSERT INTO public.users
+      (id, email_normalized, email, full_name, password_hash, status, updated_at)
+      VALUES (gen_random_uuid(), 'blocked@jp2.local', 'blocked@jp2.local', 'Blocked', NULL, 'ACTIVE', now())`))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(runtimeSql.query("UPDATE public.orders SET order_number = 'blocked' WHERE false"))
+      .rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('restores the RLS context after definer success and a caught reservation error', async () => {
+    const email = `buyer-${randomUUID()}@jp2.local`;
+    await runtimeSql.query('BEGIN');
+    try {
+      await runtimeSql.query("SELECT set_config('app.is_internal', 'false', true)");
+      const registered = await runtimeSql.query<{ id: string }>(
+        'SELECT jp2_commerce.jp2_register_buyer($1, $1, $2, $3) AS id',
+        [email, 'Integration Buyer', `$argon2id$${'x'.repeat(60)}`],
+      );
+      expect(registered.rows[0]?.id).toBeTruthy();
+      const restored = await runtimeSql.query<{ value: string }>("SELECT current_setting('app.is_internal', true) AS value");
+      expect(restored.rows[0]?.value).toBe('false');
+      await runtimeSql.query('SELECT set_config(\'app.user_id\', $1, true)', [registered.rows[0]!.id]);
+      await runtimeSql.query(`DO $test$
+        DECLARE v_failed BOOLEAN := false;
+        BEGIN
+          BEGIN
+            PERFORM * FROM jp2_commerce.jp2_reserve_order(
+              gen_random_uuid(), '[{"ticketBatchId":"00000000-0000-0000-0000-000000000001"}]'::jsonb,
+              30, NULL, false
+            );
+          EXCEPTION WHEN OTHERS THEN
+            v_failed := true;
+            IF current_setting('app.is_internal', true) IS DISTINCT FROM 'false' THEN
+              RAISE EXCEPTION 'Definer error handler leaked app.is_internal';
+            END IF;
+          END;
+          IF NOT v_failed THEN RAISE EXCEPTION 'Expected the unknown event reservation to fail'; END IF;
+          IF current_setting('app.is_internal', true) IS DISTINCT FROM 'false' THEN
+            RAISE EXCEPTION 'Caught definer error leaked app.is_internal';
+          END IF;
+        END;
+      $test$`);
+    } finally {
+      await runtimeSql.query('ROLLBACK');
+    }
   });
 
   it('keeps audit append-only and validates role scope', async () => {

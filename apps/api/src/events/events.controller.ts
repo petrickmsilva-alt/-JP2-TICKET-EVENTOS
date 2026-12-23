@@ -1,8 +1,10 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  createEventSchema, eventDecisionSchema, eventListQuerySchema, eventSuspendSchema, updateEventSchema,
-  type CreateEventInput, type EventDecisionInput, type EventSuspendInput, type UpdateEventInput,
+  createEventSchema, eventBatchPriceUpdateSchema, eventDecisionSchema, eventListQuerySchema, eventSuspendSchema,
+  publicEventListQuerySchema, updateEventSchema,
+  type CreateEventInput, type EventBatchPriceUpdateInput, type EventDecisionInput, type EventSuspendInput, type PublicEventListQuery,
+  type UpdateEventInput,
 } from '@jp2/contracts';
 import { ZodPipe } from '../common/zod.pipe';
 import { requireContext, type ContextRequest } from '../common/request-context';
@@ -33,6 +35,15 @@ export class EventsController {
     @Headers('idempotency-key') key: string | undefined,
   ) {
     return this.events.create(requireContext(request), input, requireIdempotencyKey(key));
+  }
+
+  @Patch(':id/batches/:batchId')
+  updateBatchPrice(
+    @Req() request: ContextRequest, @Param('id', uuid) id: string, @Param('batchId', uuid) batchId: string,
+    @Body(new ZodPipe(eventBatchPriceUpdateSchema)) input: EventBatchPriceUpdateInput,
+    @Headers('idempotency-key') key: string | undefined,
+  ) {
+    return this.events.updateBatchPrice(requireContext(request), id, batchId, input, requireIdempotencyKey(key));
   }
 
   @Patch(':id')
@@ -88,6 +99,18 @@ export class EventsController {
 @Controller('public/events')
 export class PublicEventsController {
   constructor(private readonly events: EventsService) {}
+
+  @Public()
+  @Get()
+  list(@Query(new ZodPipe(publicEventListQuerySchema)) query: PublicEventListQuery) {
+    return this.events.publicList(query);
+  }
+
+  @Public()
+  @Get(':slug/checkout')
+  checkout(@Param('slug', new ZodPipe(z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(120))) slug: string) {
+    return this.events.publicCheckoutGet(slug);
+  }
 
   @Public()
   @Get(':slug')

@@ -190,6 +190,72 @@ export const generatedPermissions = [
     "requiresMfa": true
   },
   {
+    "code": "organizers.onboarding.read",
+    "description": "Ler habilitação",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "organizers.onboarding.manage",
+    "description": "Administrar habilitação",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "organizers.onboarding.correct",
+    "description": "Solicitar correção cadastral",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "kyc.cases.read",
+    "description": "Ler casos KYC",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "kyc.cases.manage",
+    "description": "Administrar casos KYC",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "kyc.providers.manage",
+    "description": "Administrar provedores KYC",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "—",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
     "code": "events.read.public",
     "description": "Ler conteúdo público",
     "grants": {
@@ -217,7 +283,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A",
       "INTERNAL_OPERATOR": "A",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": false
@@ -228,7 +294,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "A",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -239,7 +305,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A",
       "INTERNAL_OPERATOR": "A",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": false
@@ -261,7 +327,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -272,7 +338,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -481,7 +547,7 @@ export const generatedPermissions = [
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
-      "ORGANIZER": "—",
+      "ORGANIZER": "S",
       "BUYER": "—"
     },
     "requiresMfa": true
@@ -489,6 +555,72 @@ export const generatedPermissions = [
   {
     "code": "finance.payouts.approve",
     "description": "Aprovar repasse",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.payouts.reject",
+    "description": "Rejeitar repasse",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.payouts.manage",
+    "description": "Administrar repasses",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.accounts.read",
+    "description": "Ler contas de recebimento",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.accounts.manage",
+    "description": "Gerenciar contas de recebimento",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.accounts.self.manage",
+    "description": "Cadastrar conta de recebimento própria",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "finance.provider.manage",
+    "description": "Configurar provedor PSP",
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",
@@ -775,6 +907,116 @@ export const generatedPermissions = [
   {
     "code": "privacy.requests.manage",
     "description": "Gerenciar solicitação de privacidade",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "crm.buyers.read",
+    "description": "Ler perfil CRM",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "S",
+      "BUYER": "S"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "crm.exports.read",
+    "description": "Exportar CRM",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "S"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "crm.segments.read",
+    "description": "Ler segmentos CRM",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "crm.segments.manage",
+    "description": "Gerenciar segmentos CRM",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "crm.campaigns.read",
+    "description": "Ler campanhas CRM",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "crm.campaigns.manage",
+    "description": "Gerenciar campanhas CRM",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "crm.automations.read",
+    "description": "Ler automações CRM",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "crm.automations.manage",
+    "description": "Gerenciar automações CRM",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "crm.analytics.read",
+    "description": "Ler inteligência CRM",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "crm.admin.manage",
+    "description": "Administrar CRM",
     "grants": {
       "MASTER_ADMIN": "A+",
       "INTERNAL_OPERATOR": "C",

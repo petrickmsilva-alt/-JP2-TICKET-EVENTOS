@@ -70,7 +70,7 @@ export function matchTotp(secret: string, code: string, at = new Date(), periodS
 }
 
 export function provisioningUri(email: string, secret: string): string {
-  const issuer = 'JP2 TICKET-EVENTOS';
+  const issuer = 'JP2 BUSINESS Holdings · PLATAFORMA MASTERPLAY';
   const label = encodeURIComponent(`${issuer}:${email}`);
   return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
