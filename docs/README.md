@@ -13,6 +13,9 @@
 | Fases 2 e 3 | Parciais, iniciadas | Fases 2/3 em andamento; cupons entregues no repo; sandbox real e visitante pendentes; transferência, offline, reembolso, ledger e repasse fora do slice. |
 | Fluxo G — Repasse (contas, repasses, ledger, PSP) | Implementado; migrar quando aprovar | Contas de recebimento (validação/suspensão/histórico), repasses (request/approve/mark-paid/reject/cancel, SoD + idempotência), ledger contábil, conciliação PSP, configuração de PSP (TEST/LIVE explícito) — sem repasse real nem ativação LIVE. |
 | Fluxo H — Habilitação de organizadores (KYC) | Implementado; migração pendente de autorização | Fila/detail/correções/histórico admin, PF/PJ + representante, KYC por adapter plugável (TEST; LIVE recusa 503), webhook HMAC idempotente, revisão manual auditada, LIVE-prep explícita — plataforma permanece TEST até o Diretor ratificar. |
+| Fluxo J — CRM (segmentos, campanhas, automações, recuperação e analytics) | Implementado; migração pendente de autorização | Inteligência comercial sobre usuários identificados: segmentos por compra, campanhas suppression-aware e auditadas, automações com retry (10 triggers), sweep idempotente de abandonos de checkout, recuperação sob restrição de comprador/PAID, 10 permissões `crm.*`, export CSV não-identificável para organizador — migrations e sem envio de campanha real sem configuração/autorização. |
+
+| Fluxo I — Vitrine pública | Implementado; migração pendente de autorização | Catálogo público filtrado (busca/categoria/cidade/estado/faixa/free), vitrine de destaques (isFeatured), categorias/cidades/organizadores, favoritos e newsletter (consentimento), sitemap/robots/OG/JSON-LD, beacon de conversão por tipo, admin de vitrine — RLS PUBLISHED-only + políticas owner-only para favoritos/newsletter/auditoria. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
 
@@ -24,11 +27,12 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 | [DATABASE_SCHEMA.md](architecture/DATABASE_SCHEMA.md) | Esquema lógico PostgreSQL, isolamento por organizador, estados, estoque, pagamentos, ingressos, check-in e ledger. | DB-001 a DB-010 |
 | [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 83 ações, quatro perfis humanos, entidades não humanas, SoD e 21 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T21 |
 | [ROADMAP.md](ROADMAP.md) | Ordem de construção, dependências, responsabilidades e definição de pronto. | Planejamento e gates de execução |
-| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, slice comercial, repasse e habilitação/KYC, segurança, schemas e RFC 7807. | 89 paths e 104 operações implementadas |
+| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, slice comercial, repasse, habilitação/KYC e CRM (Fluxo J), segurança, schemas e RFC 7807. | 134 paths e 162 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
 | [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
 | [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |
 | [PAYMENT_FLOW.md](architecture/PAYMENT_FLOW.md) | Fluxo de pagamento normativo (Fase 2): reserva, Pix, estados, webhook, reconciliação, concorrência, segurança. | Rascunho normativo produzido em 2026-12-22; não aceito; Fase 2 iniciada |
+| [CRM_INTELLIGENCE.md](architecture/CRM_INTELLIGENCE.md) | Inteligência CRM (Fluxo J): modelo, regras de negócio, provedor de e-mail e limites. | Decreto e limite operativo deste fluxo |
 | [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md) | Evidências, testes, rastreabilidade RBAC e limites atuais. | Estado sem declaração prematura de conclusão |
 | [PRODUCT_READINESS_AUDIT.md](implementation/PRODUCT_READINESS_AUDIT.md) | Auditoria de prontidão para produção (Fase 0): matriz de módulos, lacunas, riscos e plano de implementação. | Diagnóstico de 2026-12-22; não aceito; não autoriza produção |
 

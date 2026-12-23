@@ -47,6 +47,7 @@ tags:
   - name: Comércio
   - name: Auditoria
   - name: Financeiro
+  - name: CRM
 security:
   - cookieSession: []
 paths:
@@ -611,6 +612,41 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Event'}
         default: {$ref: '#/components/responses/Problem'}
+  /events/{id}/batches/{batchId}:
+    patch:
+      tags: [Eventos]
+      summary: Alterar preço de um lote de tickets
+      description: events.update.configuration — interno ou organizador do evento; apenas eventos em rascunho/suspensão. A mudança dispara a automação price_change.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: batchId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        description: Novo preço em centavos
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priceCents]
+              properties:
+                priceCents:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventBatchPriceUpdate'}
+        default: {$ref: '#/components/responses/Problem'}
   /public/events/{slug}:
     get:
       tags: [Eventos]
@@ -827,6 +863,233 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/EventMarketingStats'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/events:
+    get:
+      tags: [Marketing]
+      summary: Vitrine pública — lista de eventos publicados
+      description: Busca nome/organizador/cidade/categoria, filtro por data/período, faixa de preço, gratuitos e ordenação (relevância/proximidade/popularidade). Somente eventos PUBLISHED; anonimizado; projeção pública mínima (sem PII).
+      security: []
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 120}
+        - name: categoryCode
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 80}
+        - name: city
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 120}
+        - name: state
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 120}
+        - name: startsAfter
+          in: query
+          schema: {type: string, format: date-time}
+        - name: startsBefore
+          in: query
+          schema: {type: string, format: date-time}
+        - name: minPriceCents
+          in: query
+          schema: {type: integer, minimum: 0}
+        - name: maxPriceCents
+          in: query
+          schema: {type: integer, minimum: 0}
+        - name: freeOnly
+          in: query
+          schema: {type: boolean}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [relevance, date, popularity], default: relevance}
+        - name: cursor
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 48, default: 24}
+      responses:
+        '200':
+          description: Lista publicamente segura, com total para paginação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicEventList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/events/featured:
+    get:
+      tags: [Marketing]
+      summary: Vitrine pública — eventos em evidência
+      description: Eventos PUBLISHED marcados como destaque, ordenados por featured_order. Somente projeção pública.
+      security: []
+      parameters: []
+      responses:
+        '200':
+          description: Lista de destaques
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicFeaturedList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/categories:
+    get:
+      tags: [Marketing]
+      summary: Categorias com contagem de eventos publicados
+      description: Somente categorias ativas com ao menos um evento PUBLISHED.
+      security: []
+      parameters: []
+      responses:
+        '200':
+          description: Lista de categorias
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicCategoryList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/cities:
+    get:
+      tags: [Marketing]
+      summary: Cidades com eventos (contagem)
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+      responses:
+        '200':
+          description: Lista de cidades
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicCityList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /public/marketplace/organizers/{id}:
+    get:
+      tags: [Marketing]
+      summary: Organizador aprovado (projeção pública mínima)
+      description: Projeção security-definer mínima (id/legal_name/trade_name/status/is_fictitious/onboarding_status/created_at); sem PII. Somente organizadores com status/onboarding APPROVED.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+      responses:
+        '200':
+          description: Organizador público com eventos publicados
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicOrganizer'}
+        '404':
+          description: Organizador inexistente, fora de aprovação ou fora da projeção pública
+          content:
+            application/json:
+              schema: {type: object}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/favorites:
+    post:
+      tags: [Marketing]
+      summary: Favoritar evento
+      description: "Somente usuário autenticado; somente eventos PUBLISHED; idempotente (upsert por userId+eventId). RLS garante escopo apenas ao dono."
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/FavoriteCreate'}
+      responses:
+        '201':
+          description: Favorito criado ou já presente
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FavoriteResult'}
+        default: {$ref: '#/components/responses/Problem'}
+    get:
+      tags: [Marketing]
+      summary: Listar favoritos do usuário autenticado
+      description: RLS garante escopo apenas ao dono; até 60 eventos, mais recentes primeiro.
+      parameters: []
+      responses:
+        '200':
+          description: Favoritos do usuário
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FavoriteList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/favorites/{eventId}:
+    delete:
+      tags: [Marketing]
+      summary: Remover favorito
+      description: Somente usuário autenticado; RLS garante escopo apenas ao dono.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - name: eventId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Favorito removido (idempotente)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FavoriteResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/newsletter/subscribe:
+    post:
+      tags: [Marketing]
+      summary: Inscrever e-mail para novidades (consenso obrigatório)
+      description: Endpoint público; nunca envia mensagens sem consenso; registra consent + versão; idempotente por e-mail (upsert). Retorna resposta neutral.
+      security: []
+      parameters: []
+      requestBody: {$ref: '#/components/requestBodies/NewsletterSubscribe'}
+      responses:
+        '200':
+          description: Recebido (recorded)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsletterResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketplace/newsletter/unsubscribe:
+    post:
+      tags: [Marketing]
+      summary: Cancelar inscrição de novidades
+      description: Endpoint público; resposta neutral e idempotente; nunca confirma existência da inscrição.
+      security: []
+      parameters: []
+      requestBody: {$ref: '#/components/requestBodies/NewsletterUnsubscribe'}
+      responses:
+        '200':
+          description: Cancelado (neutral)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsletterResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/featured:
+    get:
+      tags: [Marketing]
+      summary: Listar eventos em destaque (vitrine administrativa)
+      description: Somente equipe interna com `marketing.campaigns.manage`.
+      parameters: []
+      responses:
+        '200':
+          description: Eventos em destaque, ordenados por featured_order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeaturedList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /marketing/featured/{eventId}:
+    post:
+      tags: [Marketing]
+      summary: Destacar ou remover destaque do evento (vitrine administrativa)
+      description: Somente equipe interna com `marketing.campaigns.manage`; somente eventos PUBLISHED; auditado (before/after com version bump).
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - name: eventId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: '#/components/requestBodies/FeaturedFlag'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeaturedEvent'}
         default: {$ref: '#/components/responses/Problem'}
   /checkin/validate:
     post:
@@ -1775,6 +2038,672 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PayoutWebhookAccepted'}
         default: {$ref: '#/components/responses/Problem'}
+  /crm/me:
+    get:
+      tags: [CRM]
+      summary: Perfil CRM do comprador autenticado
+      description: crm.buyers.read — somente próprio perfil
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/buyers:
+    get:
+      tags: [CRM]
+      summary: Lista de compradores no escopo
+      description: crm.buyers.read — interno ou organizador com escopo
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/buyers/{id}:
+    get:
+      tags: [CRM]
+      summary: Perfil 360° de um comprador
+      description: crm.buyers.read — autorizado (próprio, interno ou organizador do escopo do comprador)
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/exports/buyers.csv:
+    get:
+      tags: [CRM]
+      summary: Exportar compradores (CSV)
+      description: crm.exports.read — interno recebe linhas identificáveis; organizador recebe export não-identificável (sem e-mail/nome completo)
+      responses:
+        '200':
+          description: Export CSV (somente leitura; não identifica organizador)
+          content:
+            text/csv:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/segments:
+    get:
+      tags: [CRM]
+      summary: Listar segmentos
+      description: crm.segments.read — escopo interno ou próprio
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/segments/{id}:
+    get:
+      tags: [CRM]
+      summary: Ler segmento
+      description: crm.segments.read
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [CRM]
+      summary: Atualizar segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/segments/{id}/recompute:
+    post:
+      tags: [CRM]
+      summary: Recalcular membros do segmento
+      description: crm.segments.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns:
+    get:
+      tags: [CRM]
+      summary: Listar campanhas
+      description: crm.campaigns.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}:
+    get:
+      tags: [CRM]
+      summary: Ler campanha
+      description: crm.campaigns.read
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [CRM]
+      summary: Atualizar campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/schedule:
+    post:
+      tags: [CRM]
+      summary: Agendar campanha
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/preview:
+    get:
+      tags: [CRM]
+      summary: Pré-visualizar campanha
+      description: crm.campaigns.read — destinatários elegíveis/suprimidos, sem enviar
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/send:
+    post:
+      tags: [CRM]
+      summary: Enviar campanha
+      description: crm.campaigns.manage — somente provedor configurado; nunca envia sem configuração
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/campaigns/{id}/results:
+    get:
+      tags: [CRM]
+      summary: Resultados de campanha
+      description: crm.campaigns.read
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/templates:
+    get:
+      tags: [CRM]
+      summary: Listar templates
+      description: crm.campaigns.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar template
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/templates/{id}:
+    patch:
+      tags: [CRM]
+      summary: Atualizar template
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir template
+      description: crm.campaigns.manage
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/suppressions:
+    get:
+      tags: [CRM]
+      summary: Listar supressões
+      description: crm.admin.manage — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar supressão
+      description: crm.admin.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/suppressions/{id}:
+    delete:
+      tags: [CRM]
+      summary: Excluir supressão
+      description: crm.admin.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations:
+    get:
+      tags: [CRM]
+      summary: Listar automações
+      description: crm.automations.read — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [CRM]
+      summary: Criar automação
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/{id}:
+    get:
+      tags: [CRM]
+      summary: Ler automação
+      description: crm.automations.read — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [CRM]
+      summary: Atualizar automação
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '200':
+          description: Atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [CRM]
+      summary: Excluir automação
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '200':
+          description: Excluído
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/{id}/run:
+    post:
+      tags: [CRM]
+      summary: Executar automação agora
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/runs:
+    get:
+      tags: [CRM]
+      summary: Listar execuções de automação
+      description: crm.automations.read — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/automations/runs/process:
+    post:
+      tags: [CRM]
+      summary: Processar fila de execuções
+      description: crm.automations.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/abandonments:
+    get:
+      tags: [CRM]
+      summary: Listar abandonos de checkout
+      description: crm.buyers.read — interno, organizador no escopo ou comprador próprio
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/sweep:
+    post:
+      tags: [CRM]
+      summary: Varredura de abandonos (idempotente)
+      description: crm.admin.manage — interno
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/abandonments/{id}/recover:
+    post:
+      tags: [CRM]
+      summary: Marcar abandono como recuperado
+      description: crm.buyers.read — comprador próprio ou interno
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/CrmBody'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/eligibility:
+    get:
+      tags: [CRM]
+      summary: Elegíveis para recuperação
+      description: crm.buyers.read — escopo, consentimento e supressão aplicados
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/recovery/metrics:
+    get:
+      tags: [CRM]
+      summary: Métricas de recuperação
+      description: crm.analytics.read — interno ou organizador do escopo
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/overview:
+    get:
+      tags: [CRM]
+      summary: Visão geral de inteligência CRM
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/events:
+    get:
+      tags: [CRM]
+      summary: Evolução de eventos
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/categories:
+    get:
+      tags: [CRM]
+      summary: Evolução por categoria
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/origin:
+    get:
+      tags: [CRM]
+      summary: Origem UTM
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/campaigns:
+    get:
+      tags: [CRM]
+      summary: Campanhas com melhor desempenho
+      description: crm.analytics.read
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/analytics/reports-by-organizer:
+    get:
+      tags: [CRM]
+      summary: Relatórios por organizador
+      description: crm.analytics.read — interno
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/providers:
+    get:
+      tags: [CRM]
+      summary: Provedores de e-mail do CRM
+      description: crm.admin.manage — somente leitura; nunca inventa credenciais
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmResponse'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/providers/check:
+    get:
+      tags: [CRM]
+      summary: Verificar conectividade do provedor de e-mail
+      description: crm.admin.manage — somente leitura interno; nunca envia e-mails de verdade.
+      responses:
+        '200':
+          description: Sucesso — estado honesto da conectividade
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmEmailConnectivity'}
+        default: {$ref: '#/components/responses/Problem'}
+  /crm/providers/webhooks/email:
+    post:
+      tags: [CRM]
+      summary: Webhook de eventos de entrega/bounce/rejeicao do provedor de e-mail
+      description: Rota publica autenticada por HMAC (`x-jp2-email-signature`), não por cookie/CSRF. Processa apenas provedor configurado e verifica a assinatura — nunca confia em payload sem assinatura. Rejeitado de forma honesta quando o provedor não está configurado.
+      security: []
+      parameters:
+        - name: x-jp2-email-signature
+          in: header
+          required: true
+          description: 'HMAC-SHA256 do corpo, formato `sha256=<hex>`'
+          schema: {type: string}
+      requestBody:
+        description: Evento do provedor
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event]
+              properties:
+                event:
+                  type: string
+                  enum: [delivered, opened, clicked, failed, hard_bounce, rejected]
+                providerMessageId: {type: string}
+                email: {type: string}
+                campaignId: {type: string, format: uuid}
+                userId: {type: string, format: uuid}
+                reason: {type: string}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrmEmailWebhookAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     cookieSession:
@@ -1832,6 +2761,64 @@ components:
       required: true
       schema: {type: string, format: uuid}
   requestBodies:
+    CrmBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+    FavoriteCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [eventId]
+            properties:
+              eventId:
+                type: string
+                format: uuid
+            additionalProperties: false
+    NewsletterSubscribe:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, consent]
+            properties:
+              email: {type: string, format: email, maxLength: 254}
+              consent: {type: boolean, enum: [true]}
+              consentVersion: {type: string, minLength: 2, maxLength: 40, default: '2026-12'}
+              path: {type: string, maxLength: 200}
+            additionalProperties: false
+    NewsletterUnsubscribe:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email]
+            properties:
+              email:
+                type: string
+                format: email
+                maxLength: 254
+            additionalProperties: false
+
+    FeaturedFlag:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [enabled]
+            properties:
+              enabled: {type: boolean}
+              order: {type: integer, minimum: 0, maximum: 9999}
+              version: {type: integer, minimum: 1}
+            additionalProperties: false
     PayoutAction:
       required: false
       content:
@@ -2208,6 +3195,277 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/ApiProblem'}
   schemas:
+    EventBatchPriceUpdate:
+      type: object
+      properties:
+        eventId: {type: string, format: uuid}
+        batchId: {type: string, format: uuid}
+        previousPriceCents: {type: integer}
+        priceCents: {type: integer}
+        currencyCode: {type: string}
+        changed: {type: boolean}
+    CrmEmailConnectivity:
+      type: object
+      properties:
+        providerCode: {type: string}
+        ready: {type: boolean}
+        checkedAt: {type: string, format: date-time}
+        errorCode: {type: string}
+        note: {type: string}
+    CrmEmailWebhookAccepted:
+      type: object
+      properties:
+        received: {type: boolean}
+        duplicate: {type: boolean}
+        applied: {type: boolean}
+    CrmResponse:
+      type: object
+      additionalProperties: true
+    PublicEventSummary:
+      type: object
+      required: [id, title, slug, startsAt, timezone, currencyCode, isFictitious, isFeatured, category, venue, organizer, minPriceCents, maxPriceCents, availableQuantity, free, salePhase]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        description:
+          type: [string, 'null']
+        ageRating:
+          type: [string, 'null']
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: [string, 'null']
+          format: date-time
+        salesStartsAt:
+          type: string
+          format: date-time
+        salesEndsAt:
+          type: [string, 'null']
+          format: date-time
+        timezone:
+          type: string
+        currencyCode:
+          type: string
+        isFictitious:
+          type: boolean
+        isFeatured:
+          type: boolean
+        category:
+          type: object
+          required: [code, name]
+          properties:
+            code:
+              type: string
+            name:
+              type: string
+        venue:
+          type: object
+          required: [name, city, state, countryCode, timezone]
+          properties:
+            name:
+              type: string
+            city:
+              type: string
+            state:
+              type: string
+            countryCode:
+              type: string
+            timezone:
+              type: string
+        organizer:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            tradeName:
+              type: [string, 'null']
+        minPriceCents:
+          type: integer
+          minimum: 0
+        maxPriceCents:
+          type: integer
+          minimum: 0
+        availableQuantity:
+          type: integer
+          minimum: 0
+        free:
+          type: boolean
+        salePhase:
+          type: string
+          enum: [pre_sale, selling, sold_out, closed]
+        visits:
+          type: integer
+          minimum: 0
+    PublicEventList:
+      type: object
+      required: [items, nextCursor, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicEventSummary'
+        nextCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+        categories:
+          type: array
+          items:
+            type: object
+            required: [code, name, eventCount]
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              eventCount:
+                type: integer
+    PublicFeaturedList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicEventSummary'
+        total:
+          type: integer
+          minimum: 0
+    PublicCategoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [code, name, eventCount]
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              eventCount:
+                type: integer
+    PublicCityList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [city, state, eventCount]
+            properties:
+              city:
+                type: string
+              state:
+                type: string
+              eventCount:
+                type: integer
+    PublicOrganizer:
+      type: object
+      required: [id, name, isFictitious, publishedEventsCount, upcomingEventsCount, events]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        tradeName:
+          type: [string, 'null']
+        isFictitious:
+          type: boolean
+        publishedEventsCount:
+          type: integer
+          minimum: 0
+        upcomingEventsCount:
+          type: integer
+          minimum: 0
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicEventSummary'
+    FavoriteResult:
+      type: object
+      required: [favorited, eventId]
+      properties:
+        favorited:
+          type: boolean
+        eventId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+    FavoriteList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+        total:
+          type: integer
+          minimum: 0
+    NewsletterResult:
+      type: object
+      required: [subscribed, unsubscribed]
+      properties:
+        subscribed:
+          type: boolean
+        unsubscribed:
+          type: boolean
+    FeaturedList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeaturedEvent'
+        total:
+          type: integer
+          minimum: 0
+    FeaturedEvent:
+      type: object
+      required: [id, title, slug, isFeatured, featuredOrder]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        isFeatured:
+          type: boolean
+        featuredOrder:
+          type: [integer, 'null']
+        category:
+          type: object
+          required: [code, name]
+          properties:
+            code:
+              type: string
+            name:
+              type: string
     ApiProblem:
       type: object
       required: [type, title, status, detail, code, correlationId]

@@ -177,6 +177,16 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 | Atualizar configurações — `settings.update` | A+ | C | — | — | Configuração financeira/global exige master; toda mudança é versionada. |
 | Criar solicitação de privacidade — `privacy.requests.create` | S | S | S | S | Somente para os próprios dados ou representante legalmente habilitado. |
 | Gerenciar solicitação de privacidade — `privacy.requests.manage` | A+ | C | — | — | Não apaga registros sujeitos a retenção legal/financeira. |
+| Ler perfil CRM — `crm.buyers.read` | A | A | S | S | Master/operador: perfis e históricos; organizador: somente compradores de eventos próprios; comprador: somente próprio perfil. |
+| Exportar CRM — `crm.exports.read` | A+ | C | S | S | Mesmo filtro de tenant e escopo do perfil; comprador somente próprios dados; exportador registrado. |
+| Ler segmentos CRM — `crm.segments.read` | A | A | S | — | Somente segmentos próprios (escopo de organizador) ou globais internos (escopo master). |
+| Gerenciar segmentos CRM — `crm.segments.manage` | A+ | C | S | — | Organizador somente segmentos de eventos próprios; versionamento obrigatório. |
+| Ler campanhas CRM — `crm.campaigns.read` | A | A | S | — | Somente campanhas próprias e autorizadas; nunca contém dados de compradores de terceiros. |
+| Gerenciar campanhas CRM — `crm.campaigns.manage` | A+ | C | S | — | Organizador somente campanhas próprias; master exige MFA. |
+| Ler automações CRM — `crm.automations.read` | A | A | — | — | Somente regras e execuções institucionais/integradas. |
+| Gerenciar automações CRM — `crm.automations.manage` | A+ | C | — | — | Regras, fila e falhas; master exige MFA. |
+| Ler inteligência CRM — `crm.analytics.read` | A | A | S | — | Organizador somente indicadores de eventos próprios; visitantes anônimos nunca viram identidade. |
+| Administrar CRM — `crm.admin.manage` | A+ | C | — | — | Supressões, filas, provedores e templates institucionais; master exige MFA. |
 
 ## 5. Segregação de funções e transições
 

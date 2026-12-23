@@ -36,8 +36,8 @@ const definitions = rows.map((line, index) => {
 });
 
 const codes = definitions.map((item) => item.code);
-if (definitions.length !== 83 || new Set(codes).size !== 83) {
-  throw new Error(`Expected 83 unique actions, found ${definitions.length}/${new Set(codes).size}`);
+if (definitions.length !== 93 || new Set(codes).size !== 93) {
+  throw new Error(`Expected 93 unique actions, found ${definitions.length}/${new Set(codes).size}`);
 }
 const tests = [...markdown.matchAll(/^\| (RBAC-T\d{2}) \|/gm)].map((match) => match[1]);
 if (tests.length !== 21 || new Set(tests).size !== 21) {
@@ -50,7 +50,7 @@ if (process.argv.includes('--check')) {
   if (current !== output) {
     throw new Error('Permission catalog is stale. Run pnpm permissions:generate and review the diff.');
   }
-  console.log('Permission catalog is synchronized with RBAC_MATRIX.md (83 actions).');
+  console.log('Permission catalog is synchronized with RBAC_MATRIX.md (93 actions).');
 } else {
   await writeFile(outputPath, output);
   console.log(`Generated ${definitions.length} permissions at ${path.relative(root, outputPath)}`);
