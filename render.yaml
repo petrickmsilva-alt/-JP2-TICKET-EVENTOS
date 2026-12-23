@@ -11,7 +11,7 @@ services:
     name: jp2-homologacao-api
     runtime: node
     repo: https://github.com/petrickmsilva-alt/-JP2-TICKET-EVENTOS
-    branch: arena/1f183844-jp2-ticket-eventos
+    branch: main
     region: ohio
     plan: free
     numInstances: 1
@@ -58,7 +58,7 @@ services:
     name: jp2-homologacao-web
     runtime: node
     repo: https://github.com/petrickmsilva-alt/-JP2-TICKET-EVENTOS
-    branch: arena/1f183844-jp2-ticket-eventos
+    branch: main
     region: ohio
     plan: free
     numInstances: 1
