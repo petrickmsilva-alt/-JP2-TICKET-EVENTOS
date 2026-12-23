@@ -62,9 +62,7 @@ async function bootstrap() {
     // 7. Fail closed before Prisma or the base seed can write to a shared/partial DB.
     //    'adopt' means the database is valid but unmarked: migrations and the
     //    controlled marker adoption happen after this point, never before.
-    const state = await assertDedicatedHomologacaoDatabase(
-      adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'),
-    );
+    const state = await assertDedicatedHomologacaoDatabase(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
     if (state === 'empty') {
       console.log('Homologação database is empty; migrations will create it.');
     } else if (state === 'adopt') {

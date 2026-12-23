@@ -26,7 +26,7 @@ import { databaseModule, redact, root } from './render/shared.mjs';
 
 const { assertNeonTargetUrlIdentity, neonExpectedAdminRole, neonExpectedRuntimeRole } = databaseModule('homologacao-preflight');
 
-const approvedHost = 'ep-rough-boat-bm7g7ydr.c-18.us-east-1.aws.neon.tech';
+const approvedHost = 'ep-odd-hat-bmsxaab4.c-18.us-east-1.aws.neon.tech';
 const approvedDatabase = 'neondb';
 const fakeAdminPassword = 'offline-fake-admin-password-0000000000';
 const fakeRuntimePassword = 'offline-fake-runtime-password-00000';
@@ -203,7 +203,7 @@ async function runSuite() {
   });
 
   check('pooler endpoint is rejected', () => {
-    const pooler = 'ep-rough-boat-bm7g7ydr-pooler.c-18.us-east-1.aws.neon.tech';
+    const pooler = 'ep-odd-hat-bmsxaab4-pooler.c-18.us-east-1.aws.neon.tech';
     setEnv('NEON_EXPECTED_HOST', pooler);
     expectThrowMessage(
       () => assertNeonTargetUrlIdentity(makeAdminUrl({ host: pooler }), makeRuntimeUrl({ host: pooler })),
