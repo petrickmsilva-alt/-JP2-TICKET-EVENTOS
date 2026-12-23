@@ -8,7 +8,7 @@ const INTERNAL: Principal = {
   id: 'internal-1', email: 'ops@test.local', fullName: 'Ops', status: 'ACTIVE',
   mfaEnabled: true, sessionId: 's-1', sessionExpiresAt: new Date(Date.now() + 86_400_000),
   mfaVerifiedAt: new Date(), csrfTokenHash: 'x', sessionTokenHash: 'y',
-  roles: [{ code: 'INTERNAL_OPS', profileType: 'INTERNAL_OPERATOR', scope: 'all', organizerId: null }],
+  roles: [{ code: 'INTERNAL_OPS', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL', organizerId: null }],
   profileTypes: ['INTERNAL_OPERATOR'], organizerIds: [], isInternal: true,
   permissions: new Map([['crm.buyers.read', []], ['crm.automation.manage', []]]),
 } as Principal;
@@ -17,7 +17,7 @@ const ORGANIZER: Principal = {
   id: 'org-principal-1', email: 'org@test.local', fullName: 'Org', status: 'ACTIVE',
   mfaEnabled: false, sessionId: 's-2', sessionExpiresAt: new Date(Date.now() + 86_400_000),
   mfaVerifiedAt: null, csrfTokenHash: 'x', sessionTokenHash: 'y',
-  roles: [{ code: 'ORGANIZER', profileType: 'ORGANIZER', scope: 'organizer', organizerId: 'org-1' }],
+  roles: [{ code: 'ORGANIZER', profileType: 'ORGANIZER', scope: 'ORGANIZER', organizerId: 'org-1' }],
   profileTypes: ['ORGANIZER'], organizerIds: ['org-1'], isInternal: false,
   permissions: new Map([['crm.buyers.read', []]]),
 } as Principal;
@@ -26,7 +26,7 @@ const BUYER: Principal = {
   id: 'buyer-1', email: 'buyer@test.local', fullName: 'Buyer', status: 'ACTIVE',
   mfaEnabled: false, sessionId: 's-3', sessionExpiresAt: new Date(Date.now() + 86_400_000),
   mfaVerifiedAt: null, csrfTokenHash: 'x', sessionTokenHash: 'y',
-  roles: [{ code: 'BUYER', profileType: 'BUYER', scope: 'self', organizerId: null }],
+  roles: [{ code: 'BUYER', profileType: 'BUYER', scope: 'GLOBAL', organizerId: null }],
   profileTypes: ['BUYER'], organizerIds: [], isInternal: false,
   permissions: new Map([['crm.profile.read', []]]),
 } as Principal;
@@ -37,6 +37,7 @@ interface Harness {
   database: any;
   crm: any;
   captured: { actions: Record<string, unknown>[] };
+  authorization: any;
 }
 
 function build(txOverrides: Record<string, any> = {}): Harness {
@@ -313,9 +314,11 @@ describe('CrmService — email providers & webhooks', () => {
     await expect(harness.service.listProviders(ORGANIZER)).rejects.toMatchObject({ code: 'INTERNAL_ACCESS_REQUIRED' });
     const result = await harness.service.listProviders(INTERNAL);
     expect(result.providers).toHaveLength(1);
-    expect(result.providers[0].providerCode).toBe('unconfigured');
-    expect(result.providers[0].ready).toBe(false);
-    expect(result.providers[0].supported).toBe(true);
+    const provider = result.providers[0];
+    if (!provider) throw new Error('expected one provider');
+    expect(provider.providerCode).toBe('unconfigured');
+    expect(provider.ready).toBe(false);
+    expect(provider.supported).toBe(true);
   });
 
   it('checkProviderConnectivity fails honestly for the unconfigured default', async () => {
@@ -434,8 +437,9 @@ describe('CrmService — recovery', () => {
     harness.tx.crmSuppression.findFirst.mockResolvedValue(null);
     harness.tx.crmCampaignDelivery.findFirst.mockResolvedValue(null);
     const result = await harness.service.recoveryEligibility(ORGANIZER, { organizerId: 'org-1' });
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0]).toMatchObject({ abandonmentId: 'ab-1', email: 'buyer1@test.local', campaignCode: 'WELCOME10' });
+    const items = result.items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ abandonmentId: 'ab-1', email: 'buyer1@test.local', campaignCode: 'WELCOME10' });
   });
 });
 

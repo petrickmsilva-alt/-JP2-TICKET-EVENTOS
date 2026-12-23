@@ -154,7 +154,7 @@ describe('PublicMarketplaceService', () => {
 
   it('links the newsletter row to the authenticated principal when present', async () => {
     const { service, tx } = buildService();
-    const principal = { id: 'user-1', isInternal: false, organizerIds: [] } as Principal;
+    const principal = { id: 'user-1', isInternal: false, organizerIds: [] } as unknown as Principal;
     await service.subscribeNewsletter(principal, { email: 'owner@example.com', consent: true, consentVersion: '2026-12' }, 'corr');
     const call = (tx.newsletterPreference.create as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { data: { userId: string | null; email: string } };
     expect(call.data.userId).toBe('user-1');
@@ -164,7 +164,7 @@ describe('PublicMarketplaceService', () => {
   it('updates an existing owner-visible newsletter row in place', async () => {
     const { service, tx } = buildService();
     (tx.newsletterPreference.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ id: 'row-9' });
-    const principal = { id: 'user-1', isInternal: false, organizerIds: [] } as Principal;
+    const principal = { id: 'user-1', isInternal: false, organizerIds: [] } as unknown as Principal;
     await service.subscribeNewsletter(principal, { email: 'owner@example.com', consent: true, consentVersion: '2026-12' }, 'corr');
     expect(tx.newsletterPreference.create).not.toHaveBeenCalled();
     const call = (tx.newsletterPreference.update as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { where: { id: string }; data: { consent: boolean; userId?: string } };
@@ -191,7 +191,7 @@ describe('PublicMarketplaceService', () => {
 
   it('upserts favorites idempotently and lists them', async () => {
     const { service, tx } = buildService();
-    const principal = { id: 'user-9', organizerIds: [] } as Principal;
+    const principal = { id: 'user-9', organizerIds: [] } as unknown as Principal;
     const response = await service.addFavorite(principal, 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee');
     expect(response.favorited).toBe(true);
     expect(tx.marketplaceFavorite.upsert).toHaveBeenCalledTimes(1);
@@ -202,7 +202,7 @@ describe('PublicMarketplaceService', () => {
   it('rejects favorites for unpublished events with 404', async () => {
     const { service, tx } = buildService();
     (tx.event.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
-    const principal = { id: 'user-9' } as Principal;
+    const principal = { id: 'user-9' } as unknown as Principal;
     await expect(service.addFavorite(principal, 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee')).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND });
   });
 });
