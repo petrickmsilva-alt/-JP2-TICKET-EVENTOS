@@ -60,7 +60,16 @@ async function bootstrap() {
     await ensureRuntimeRole(adminUrl, runtimePassword);
     console.log('Runtime role jp2_runtime verified with RLS-compatible attributes and explicit TLS.');
     // 7. Fail closed before Prisma or the base seed can write to a shared/partial DB.
-    await assertDedicatedHomologacaoDatabase(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
+    //    'adopt' means the database is valid but unmarked: migrations and the
+    //    controlled marker adoption happen after this point, never before.
+    const state = await assertDedicatedHomologacaoDatabase(adminUrl, runtimeUrl, requiredEnv('AUTH_ENCRYPTION_KEY'));
+    if (state === 'empty') {
+      console.log('Homologação database is empty; migrations will create it.');
+    } else if (state === 'adopt') {
+      console.log('Homologação database is valid and unmarked; marker will be adopted after migrations.');
+    } else {
+      console.log('Homologação database marker verified.');
+    }
     // 8. Prisma migrations.
     await run(process.execPath, [path.join(root, 'scripts/prisma-offline.mjs'), 'migrate', 'deploy'], { env });
     // 9. Keyed marker, after migrations and before any seed.

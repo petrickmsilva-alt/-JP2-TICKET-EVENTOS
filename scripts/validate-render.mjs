@@ -7,7 +7,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(`render
 const services = Object.fromEntries((blueprint.services ?? []).map((service) => [service.name, service]));
 const env = (service) => Object.fromEntries((service.envVars ?? []).map((item) => [item.key, item]));
 
-const approvedNeonHost = 'ep-rough-boat-bm7g7ydr.c-18.us-east-1.aws.neon.tech';
+const approvedNeonHost = 'ep-odd-hat-bmsxaab4.c-18.us-east-1.aws.neon.tech';
 
 assert(Object.keys(services).sort().join(',') === 'jp2-homologacao-api,jp2-homologacao-web', 'expected exactly API and Web services');
 
@@ -20,7 +20,7 @@ assert(!blueprintRaw.includes('jp2_admin'), 'Blueprint must not reference the le
 for (const [name, service] of Object.entries(services)) {
   assert(service.type === 'web' && service.runtime === 'node', `${name} must be a Node web service in the free topology`);
   assert(service.plan === 'free' && service.region === 'ohio' && service.numInstances === 1, `${name} plan/region/instance mismatch`);
-  assert(service.branch === 'arena/1f183844-jp2-ticket-eventos', `${name} must deploy the session branch`);
+  assert(service.branch === 'main', `${name} must deploy the main branch`);
   assert(service.repo === 'https://github.com/petrickmsilva-alt/-JP2-TICKET-EVENTOS', `${name} repository mismatch`);
   assert(service.autoDeployTrigger === 'off', `${name} must not deploy automatically before manual preflight`);
   assert(service.buildCommand.includes('npm install --global corepack@0.34.6 && corepack enable'), `${name} must pin a Corepack version compatible with pnpm 12`);
