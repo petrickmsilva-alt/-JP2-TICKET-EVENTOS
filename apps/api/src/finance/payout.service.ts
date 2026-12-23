@@ -198,10 +198,11 @@ export class PayoutService {
           organizerId,
           operation: async () => {
             const organizer = await tx.organizer.findFirst({
-              where: { id: organizerId, status: 'APPROVED' }, select: { id: true },
+              where: { id: organizerId, status: 'APPROVED', onboardingStatus: 'APPROVED' },
+              select: { id: true },
             });
             if (!organizer) {
-              throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'ORGANIZER_NOT_APPROVED', 'Payouts are only allowed for approved organizers');
+              throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'ORGANIZER_NOT_APPROVED', 'Payouts are only allowed for approved organizers — finish the habilitação flow first');
             }
             const balance = await this.balanceInside(tx, organizerId);
             if (BigInt(parsed.amountCents) > balance.availableCents) {

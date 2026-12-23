@@ -86,6 +86,12 @@ Permissões `C` são concedidas por `role_permissions` a um papel técnico mapea
 | Enviar documento de evento — `documents.event.upload` | A | A | S | — | Somente evento próprio e em estado que permita envio. |
 | Ler documento de organizador/evento — `documents.read` | A | A | S | — | Download autorizado, storage privado e URL de curta duração. |
 | Revisar/aprovar documento — `documents.review` | A+ | C | — | — | Revisor diferente de quem enviou; decisão e motivo são registrados. |
+| Ler habilitação — `organizers.onboarding.read` | A | A | S | — | Organizador somente seu próprio cadastro; notas internas e justificativas de bloqueio não são expostas. |
+| Administrar habilitação — `organizers.onboarding.manage` | A+ | C | — | — | Aprovar, rejeitar, solicitar complementação e bloquear/desbloquear exigem decisão interna; criador ≠ aprovador; MFA obrigatório no perfil master. |
+| Solicitar correção cadastral — `organizers.onboarding.correct` | A+ | C | S | — | Organizador solicita correção no próprio cadastro; a decisão do administrador é obrigatória; a correção nunca aprova sozinha. |
+| Ler casos KYC — `kyc.cases.read` | A | C | S | — | Organizador somente o próprio caso e resultado sanitizado; evidência bruta e credenciais internas não são expostas. |
+| Administrar casos KYC — `kyc.cases.manage` | A+ | C | — | — | Inicia validação KYC e registra revisão manual; nunca aprova cadastro por si só — a aprovação cadastral exige evidência KYC. |
+| Administrar provedores KYC — `kyc.providers.manage` | A+ | — | — | — | Cadastro/rotação de credenciais cifradas; habilitação LIVE explícita e justificada. |
 
 ### 4.3 Eventos e catálogo
 
@@ -265,6 +271,10 @@ A interface pode ocultar ações negadas para melhorar a usabilidade, mas o mesm
 | RBAC-T15 | Uma sessão revogada tenta qualquer ação autenticada. | `401`; nenhum efeito colateral. |
 | RBAC-T16 | Nova permissão é migrada sem concessão explícita. | Negação por padrão para perfis não master, dispositivos e serviços. |
 | RBAC-T17 | Operador privilegiado tenta ação privilegiada sem MFA válido. | `403`; nenhuma transição ou efeito colateral. |
+| RBAC-T18 | Organizador solicita correção cadastral e tenta aprovar o próprio cadastro. | `200` na solicitação; `403` na aprovação; nenhuma transição de status. |
+| RBAC-T19 | Aprovação cadastral sem evidência KYC PASSED válida. | `409`; nenhum registro de aprovação e nenhum evento auditado de aprovação. |
+| RBAC-T20 | Webhook KYC com assinatura inválida, replay ou payload duplicado. | Rejeitado ou tratado idempotentemente; nenhuma transição de estado. |
+| RBAC-T21 | Habilitação LIVE sem ação explícita e justificada pelo administrador. | `403`; nenhuma alteração de estado LIVE. |
 
 ## 10. Rastreabilidade
 

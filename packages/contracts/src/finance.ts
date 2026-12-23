@@ -231,6 +231,8 @@ export const providerConfigUpdateSchema = z.object({
     maxTransferAmountCents: z.number().int().min(1).max(100_000_000).optional(),
   }).strict().optional(),
   enabled: z.boolean().optional(),
+  // Justificativa obrigatória para ativar LIVE (auditada).
+  reason: z.string().trim().min(20).max(2_000).optional(),
   version: z.number().int().min(1),
 }).strict();
 

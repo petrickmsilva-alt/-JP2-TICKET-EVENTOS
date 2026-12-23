@@ -7,6 +7,8 @@ export * from './checkin';
 export * from './coupons';
 export * from './finance';
 export * from './marketing';
+export * from './onboarding';
+export * from './kyc';
 
 export interface ApiProblem {
   type: string;

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { getPermissionDefinition, hasInitialGrant, initialPermissionCodes, permissionCatalog } from './index';
 
 describe('RBAC catalog', () => {
-  it('contains 77 unique actions derived from the normative matrix', () => {
-    expect(permissionCatalog).toHaveLength(77);
-    expect(new Set(permissionCatalog.map((item) => item.code)).size).toBe(77);
+  it('contains 83 unique actions derived from the normative matrix', () => {
+    expect(permissionCatalog).toHaveLength(83);
+    expect(new Set(permissionCatalog.map((item) => item.code)).size).toBe(83);
   });
 
   it('denies conditional grants by default', () => {

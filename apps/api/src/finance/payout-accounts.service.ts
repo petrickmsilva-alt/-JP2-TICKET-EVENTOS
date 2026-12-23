@@ -222,6 +222,14 @@ export class PayoutAccountService {
             await tx.$queryRaw`SELECT id FROM payout_accounts WHERE id = ${accountId}::uuid FOR UPDATE`;
             const row = await tx.payoutAccount.findFirst({ where: { id: accountId } });
             if (!row) throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Payout account not found or outside the authorized scope');
+            // Payout-habilitating state separation: enable only after the organizer is
+            // fully onboarded (status AND onboardingStatus APPROVED).
+            if (parsed.payoutEnabled === true) {
+              const organizer = await tx.organizer.findFirst({ where: { id: row.organizerId }, select: { status: true, onboardingStatus: true } });
+              if (!organizer || organizer.status !== 'APPROVED' || organizer.onboardingStatus !== 'APPROVED') {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'ONBOARDING_NOT_APPROVED', 'The organizer must be fully onboarded (APPROVED) before payouts are enabled');
+              }
+            }
             const before = { validationStatus: row.validationStatus, payoutEnabled: row.payoutEnabled };
             const updated = await tx.payoutAccount.update({
               where: { id: row.id },

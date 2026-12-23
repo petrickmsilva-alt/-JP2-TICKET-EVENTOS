@@ -121,8 +121,13 @@ export class ProviderConfigService {
             if (parsed.transferParams !== undefined) changes.transferParams = parsed.transferParams as import('@jp2/database').Prisma.InputJsonValue;
             if (parsed.enabled !== undefined) {
               // Enabling LIVE never happens implicitly; it requires the explicit admin action below.
-              if (parsed.enabled && row.environment === 'live' && row.lastVerifiedAt === null) {
-                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'PROVIDER_LIVE_REQUIRES_VERIFICATION', 'LIVE provider accounts must be verified before they can be enabled');
+              if (parsed.enabled && row.environment === 'live') {
+                if (row.lastVerifiedAt === null) {
+                  throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'PROVIDER_LIVE_REQUIRES_VERIFICATION', 'LIVE provider accounts must be verified before they can be enabled');
+                }
+                if (!parsed.reason) {
+                  throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'PROVIDER_LIVE_REQUIRES_REASON', 'LIVE activation requires an explicit justification of at least 20 characters');
+                }
               }
               changes.enabled = parsed.enabled;
             }
@@ -132,7 +137,9 @@ export class ProviderConfigService {
             });
             await this.audit.record(tx, principal, {
               action: 'finance.provider.updated', entityType: 'psp_provider_config', entityId: updated.id,
-              before: this.masked(row), after: this.masked(updated), correlationId,
+              before: this.masked(row),
+              after: parsed.reason ? { ...this.masked(updated), reason: parsed.reason } : this.masked(updated),
+              correlationId,
             });
             return { status: HttpStatus.OK, body: this.present(updated) };
           },

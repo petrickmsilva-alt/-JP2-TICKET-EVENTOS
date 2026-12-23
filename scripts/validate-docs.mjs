@@ -48,6 +48,26 @@ const expected = {
   '/finance/provider-configs/{id}/verify': ['post'],
   '/finance/reconciliation': ['get'],
   '/webhooks/payouts': ['post'],
+  '/organizers/onboarding/queue': ['get'],
+  '/organizers/{id}/onboarding': ['get'],
+  '/organizers/{id}/onboarding/history': ['get'],
+  '/organizers/{id}/onboarding/register': ['post'],
+  '/organizers/{id}/onboarding/approve': ['post'],
+  '/organizers/{id}/onboarding/reject': ['post'],
+  '/organizers/{id}/onboarding/complement': ['post'],
+  '/organizers/{id}/onboarding/block': ['post'],
+  '/organizers/{id}/onboarding/unblock': ['post'],
+  '/organizers/{id}/onboarding/corrections': ['post'],
+  '/organizers/{id}/onboarding/corrections/{correctionId}/review': ['post'],
+  '/organizers/{id}/kyc': ['get'],
+  '/organizers/{id}/kyc/start': ['post'],
+  '/organizers/{id}/kyc/simulate/{caseId}': ['post'],
+  '/organizers/{id}/kyc/cases/{caseId}/review': ['post'],
+  '/kyc/providers': ['get', 'post'],
+  '/kyc/providers/{id}': ['patch'],
+  '/kyc/providers/{id}/verify': ['post'],
+  '/kyc/providers/{id}/activate-live': ['post'],
+  '/kyc/webhooks/{providerCode}': ['post'],
 };
 const methods = new Set(['get', 'post', 'patch', 'put', 'delete']);
 const actual = Object.fromEntries(Object.entries(spec.paths ?? {}).map(([route, item]) => [
@@ -63,8 +83,9 @@ if (normalize(actual) !== normalize(expected)) {
 const publicRoutes = new Set([
   '/health', '/health/live', '/auth/register', '/auth/login',
   '/public/events/{slug}', '/public/events/{slug}/checkout', '/webhooks/mercado-pago', '/webhooks/payouts',
+  '/kyc/webhooks/{providerCode}',
 ]);
-const csrfExempt = new Set(['/auth/register', '/auth/login', '/webhooks/mercado-pago', '/webhooks/payouts', '/public/marketing/visits']);
+const csrfExempt = new Set(['/auth/register', '/auth/login', '/webhooks/mercado-pago', '/webhooks/payouts', '/public/marketing/visits', '/kyc/webhooks/{providerCode}']);
 let operationCount = 0;
 for (const [route, item] of Object.entries(spec.paths)) {
   for (const method of Object.keys(item).filter((method) => methods.has(method))) {

@@ -15,9 +15,11 @@ import { CsrfGuard } from './identity/csrf.guard';
 import { IdentityModule } from './identity/identity.module';
 import { FinanceModule } from './finance/finance.module';
 import { MarketingModule } from './marketing/marketing.module';
+import { OnboardingModule } from './onboarding/onboarding.module';
+import { KycModule } from './kyc/kyc.module';
 
 @Module({
-  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule, CommerceModule, CouponsModule, FinanceModule, MarketingModule],
+  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule, CommerceModule, CouponsModule, FinanceModule, MarketingModule, OnboardingModule, KycModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_FILTER, useClass: ProblemFilter },

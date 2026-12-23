@@ -1413,6 +1413,368 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PayoutWebhookAccepted'}
         default: {$ref: '#/components/responses/Problem'}
+  /organizers/onboarding/queue:
+    get:
+      tags: [Organizadores]
+      summary: Fila de habilitação dos organizadores
+      description: Equipe interna (`organizers.onboarding.read`). Retorna itens filtrados por onboardingStatus e indicadores APTOS/PENDENTES/BLOQUEADOS/EM_REVISAO/EM_CORRECAO sobre a página (não sobre o universo completo).
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [INCOMPLETE, PENDING_VALIDATION, UNDER_REVIEW, APPROVED, REJECTED, REQUIRES_ACTION]}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Fila de habilitação com indicadores
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OnboardingQueue'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding:
+    get:
+      tags: [Organizadores]
+      summary: Detalhe da habilitação do organizador
+      description: Dono enxerga status, correções pendentes e KYC sem dados sensíveis (sem representante/notas internas); equipe interna enxerga também representativeName, validationNotes, kyc interno e histórico.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Detalhe de habilitação do organizador
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OnboardingDetail'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/history:
+    get:
+      tags: [Organizadores]
+      summary: Histórico de eventos de habilitação do organizador
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Eventos de habilitação (mais recentes primeiro, até 50)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OnboardingEventList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/register:
+    post:
+      tags: [Organizadores]
+      summary: Cadastrar/atualizar PF/PJ, representante e notas do organizador
+      description: Somente `organizers.onboarding.manage`. Qualquer mudança sensível de cadastro (tipo, representante, documento) reinicia o ciclo como PENDING_VALIDATION. Exige CSRF, Idempotency-Key e version atual.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingRegister'}
+      responses:
+        '200':
+          description: Cadastro atualizado (e re-validado)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/approve:
+    post:
+      tags: [Organizadores]
+      summary: Aprovar a habilitação cadastral do organizador
+      description: 'Somente `organizers.onboarding.manage`. Exige CSRF, Idempotency-Key e version. SoD: o criador do cadastro não aprova o próprio organizador.'
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingDecision'}
+      responses:
+        '200':
+          description: Habilitação aprovada — exige evidência KYC PASSED anterior ou manual review interno
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/reject:
+    post:
+      tags: [Organizadores]
+      summary: Rejeitar a habilitação cadastral do organizador
+      description: Somente `organizers.onboarding.manage`. Exige CSRF, Idempotency-Key e version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingDecision'}
+      responses:
+        '200':
+          description: Habilitação rejeitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/complement:
+    post:
+      tags: [Organizadores]
+      summary: Exigir complementação cadastral (REQUIRES_ACTION)
+      description: Somente `organizers.onboarding.manage`. Envia o organizador para REQUIRES_ACTION; o representante poderá abrir correção.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingDecision'}
+      responses:
+        '200':
+          description: Complementação solicitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/block:
+    post:
+      tags: [Organizadores]
+      summary: Bloquear cadastro/repasse com justificativa
+      description: Somente `organizers.onboarding.manage`. Exige reason (>= 3) e version; organiza SUSPENDED (BLOQUEADO) e cancela contas/repasses ativos.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingBlock'}
+      responses:
+        '200':
+          description: Cadastro bloqueado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/unblock:
+    post:
+      tags: [Organizadores]
+      summary: Desbloquear cadastro previamente bloqueado
+      description: Somente `organizers.onboarding.manage`. Exige version e reason opcional (>= 3).
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/OnboardingUnblock'}
+      responses:
+        '200':
+          description: Cadastro desbloqueado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organizer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/corrections:
+    post:
+      tags: [Organizadores]
+      summary: Registrar solicitação de correção cadastral
+      description: Dono envia `organizers.onboarding.correct` (próprios escopo); equipe envia `organizers.onboarding.manage`. Sem correção aberta duplicada; só em estado de revisão/correção.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CorrectionRequestCreate'}
+      responses:
+        '201':
+          description: Correção solicitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrectionRequest'}
+        '409':
+          description: Correção já aberta ou status inválido
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/onboarding/corrections/{correctionId}/review:
+    post:
+      tags: [Organizadores]
+      summary: Revisar correção cadastral (aprovar/rejeitar)
+      description: Somente `organizers.onboarding.manage`. Exige version do organizador e reason (>= 3) para reafirmação.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CorrectionId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/CorrectionReview'}
+      responses:
+        '200':
+          description: Resultado da revisão
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrectionRequest'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc:
+    get:
+      tags: [Organizadores]
+      summary: Casos KYC do organizador
+      description: Dono enxerga o público (status, referência, manualReviewRequired); equipe interna enxerga dados internos (manualReviewBy, decisionNote) protegidos por RBAC.
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Casos KYC
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCaseList'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc/start:
+    post:
+      tags: [Organizadores]
+      summary: Iniciar caso KYC
+      description: Somente equipe interna (`kyc.cases.manage`) ou dono no próprio escopo. Nunca aprova por dados submetidos pelo próprio organizador — o resultado final exige evidência do provedor ou review humano interno.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '201':
+          description: Caso KYC criado (status PENDING)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCase'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc/simulate/{caseId}:
+    post:
+      tags: [Organizadores]
+      summary: Simular resultado de um caso KYC (somente ambiente TEST)
+      description: Somente `kyc.cases.manage`. Simulador de TESTE; em ambiente LIVE a rota retorna 422. Nunca decide a habilitação por conta própria — o resultado final permanece REQUIRES_ACTION até revisão administrativa.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/KycCaseId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycSimulate'}
+      responses:
+        '200':
+          description: Caso atualizado (resultado simulado)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCase'}
+        default: {$ref: '#/components/responses/Problem'}
+  /organizers/{id}/kyc/cases/{caseId}/review:
+    post:
+      tags: [Organizadores]
+      summary: Revisão manual administrativa de caso KYC
+      description: Somente `kyc.cases.manage`. Decisão humana (PASSED/FAILED) auditada; nunca é auto-aprovada pelo organizador.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/KycCaseId'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycReview'}
+      responses:
+        '200':
+          description: Caso atualizado (review manual)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycCase'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers:
+    get:
+      tags: [Financeiro]
+      summary: Listar provedores KYC
+      description: Equipe interna apenas (`kyc.providers.manage`). Senhas nunca são reexibidas.
+      responses:
+        '200':
+          description: Provedores KYC configurados
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Financeiro]
+      summary: Registrar provedor KYC (TEST por padrão)
+      description: Somente `kyc.providers.manage`. Nunca dispara ativação LIVE — LIVE exige `/activate-live` com justificativa e execução explícita. Exige CSRF e Idempotency-Key.
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycProviderCreate'}
+      responses:
+        '201':
+          description: Provedor registrado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers/{id}:
+    patch:
+      tags: [Financeiro]
+      summary: Atualizar configuração de provedor KYC
+      description: Somente `kyc.providers.manage`. Nunca altera ambiente ou providerCode; requer CSRF, Idempotency-Key e version.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycProviderUpdate'}
+      responses:
+        '200':
+          description: Configuração atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers/{id}/verify:
+    post:
+      tags: [Financeiro]
+      summary: Verificar conectividade/credenciais do provedor KYC
+      description: Somente `kyc.providers.manage`. Healthcheck TEST; atualiza lastVerifiedAt. Exige CSRF.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody: {$ref: '#/components/requestBodies/EmptyJson'}
+      responses:
+        '200':
+          description: Resultado da verificação
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        '422':
+          description: Credenciais inválidas ou provedor indisponível
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ApiProblem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/providers/{id}/activate-live:
+    post:
+      tags: [Financeiro]
+      summary: Ativar provedor KYC em LIVE (ação explícita do diretor/admin)
+      description: Somente `kyc.providers.manage` E `finance.provider.manage`. Exige reason (>= 20 caracteres), CSRF, Idempotency-Key e version. LIVE só entra via este passo explícito; a plataforma permanece TEST até então.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/KycLiveActivation'}
+      responses:
+        '200':
+          description: Provedor ativado em LIVE
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KycProviderConfig'}
+        default: {$ref: '#/components/responses/Problem'}
+  /kyc/webhooks/{providerCode}:
+    post:
+      tags: [Financeiro]
+      summary: Receber evento KYC assinado pelo provedor
+      description: Rota pública autenticada por HMAC sobre raw body (`x-kyc-signature` e `x-kyc-timestamp`), não por cookie/CSRF. Idempotente por (providerCode, providerEventId); evento ambíguo retorna 503 até revisar manualmente.
+      security: []
+      parameters:
+        - name: providerCode
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]+$'}
+        - name: x-kyc-signature
+          in: header
+          required: true
+          description: 'HMAC-SHA256 do manifesto `referenceId:providerEventId:outcome:occurredAt:ts`'
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+        - name: x-kyc-timestamp
+          in: header
+          required: true
+          description: 'Timestamp do evento em segundos (10 dígitos) ou milissegundos (13 dígitos)'
+          schema: {type: string, pattern: '^[0-9]+$'}
+      requestBody: {$ref: '#/components/requestBodies/KycWebhook'}
+      responses:
+        '200':
+          description: Notificação processada, ignorada ou duplicada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PayoutWebhookAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     cookieSession:
@@ -1459,6 +1821,16 @@ components:
       required: true
       description: Escopo por principal, organizador quando aplicável e endpoint; replay com payload diferente retorna 409.
       schema: {type: string, pattern: '^[A-Za-z0-9._~-]{8,128}$'}
+    CorrectionId:
+      name: correctionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    KycCaseId:
+      name: caseId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
   requestBodies:
     PayoutAction:
       required: false
@@ -1700,6 +2072,135 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/EventSuspendInput'}
+    OnboardingRegister:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              registrationType: {type: string, enum: [PF, PJ]}
+              representativeName: {type: string, maxLength: 200, minLength: 2}
+              representativeDocument: {type: string, maxLength: 64, minLength: 5}
+              validationNotes: {type: string, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    OnboardingDecision:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              note: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    OnboardingBlock:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, version]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    OnboardingUnblock:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    CorrectionRequestCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 2000}
+    CorrectionReview:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [approve, version]
+            properties:
+              approve: {type: boolean}
+              note: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    KycSimulate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              outcome: {type: string, enum: [PASSED, FAILED, REQUIRES_ACTION], default: PASSED}
+              note: {type: string, maxLength: 1000}
+    KycReview:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [decision, version]
+            properties:
+              decision: {type: string, enum: [PASSED, FAILED]}
+              note: {type: string, minLength: 3, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    KycProviderCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerCode, environment]
+            properties:
+              providerCode: {type: string, pattern: '^[a-z0-9][a-z0-9_-]+$', maxLength: 64}
+              environment: {type: string, enum: [test, live]}
+              enabled: {type: boolean}
+              webhookSecret: {type: string, minLength: 16, maxLength: 256}
+    KycProviderUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              enabled: {type: boolean}
+              webhookSecret: {type: string, minLength: 16, maxLength: 256}
+              version: {type: integer, minimum: 1}
+    KycLiveActivation:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, version]
+            properties:
+              reason: {type: string, minLength: 20, maxLength: 2000}
+              version: {type: integer, minimum: 1}
+    KycWebhook:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [providerEventId, referenceId, outcome, occurredAt]
+            properties:
+              providerEventId: {type: string, maxLength: 200, minLength: 1}
+              referenceId: {type: string, maxLength: 200, minLength: 1}
+              outcome: {type: string, enum: [PASSED, FAILED, REQUIRES_ACTION]}
+              occurredAt: {type: string, format: date-time}
+              notes: {type: string, maxLength: 1000}
   responses:
     Problem:
       description: Erro RFC 7807; o status e o code concreto dependem da operação e do estado do recurso.
@@ -2652,3 +3153,118 @@ components:
     AuditList:
       type: array
       items: {$ref: '#/components/schemas/AuditEntry'}
+    OnboardingQueue:
+      type: object
+      required: [items, indicators]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OnboardingQueueItem'}}
+        indicators: {type: array, items: {$ref: '#/components/schemas/OnboardingIndicator'}}
+    OnboardingIndicator:
+      type: object
+      required: [label, code, count]
+      properties:
+        label: {type: string}
+        code: {type: string, enum: [APTOS, PENDENTES, BLOQUEADOS, EM_REVISAO, EM_CORRECAO]}
+        count: {type: integer}
+    OnboardingQueueItem:
+      type: object
+      required: [organizerId, legalName, status, onboardingStatus, registrationType, kycStatus, version]
+      properties:
+        organizerId: {type: string, format: uuid}
+        legalName: {type: string}
+        tradeName: {type: string, nullable: true}
+        status: {type: string}
+        onboardingStatus: {type: string, enum: [INCOMPLETE, PENDING_VALIDATION, UNDER_REVIEW, APPROVED, REJECTED, REQUIRES_ACTION]}
+        registrationType: {type: string, enum: [PF, PJ]}
+        kycStatus: {type: string}
+        kycReferenceId: {type: string, nullable: true}
+        accountValidated: {type: boolean}
+        payoutEnabled: {type: boolean}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+    OnboardingDetail:
+      type: object
+      required: [organizerId, legalName, status, onboardingStatus, registrationType, version]
+      properties:
+        organizerId: {type: string, format: uuid}
+        legalName: {type: string}
+        tradeName: {type: string, nullable: true}
+        status: {type: string}
+        onboardingStatus: {type: string, enum: [INCOMPLETE, PENDING_VALIDATION, UNDER_REVIEW, APPROVED, REJECTED, REQUIRES_ACTION]}
+        registrationType: {type: string, enum: [PF, PJ]}
+        representativeName: {type: string, nullable: true}
+        validationNotes: {type: string, nullable: true}
+        version: {type: integer}
+        isFictitious: {type: boolean}
+        kyc: {$ref: '#/components/schemas/KycCase', nullable: true}
+        corrections: {type: array, items: {$ref: '#/components/schemas/CorrectionRequest'}}
+        history: {type: array, items: {$ref: '#/components/schemas/OnboardingEvent'}}
+    OnboardingEvent:
+      type: object
+      required: [id, type, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        type: {type: string}
+        actorId: {type: string, format: uuid, nullable: true}
+        payload: {type: object, nullable: true}
+        createdAt: {type: string, format: date-time}
+    OnboardingEventList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OnboardingEvent'}}
+    CorrectionRequest:
+      type: object
+      required: [id, organizerId, status, reason, submittedBy, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        status: {type: string, enum: [REQUESTED, IN_REVIEW, APPLIED, REJECTED, CANCELLED]}
+        reason: {type: string}
+        submittedBy: {type: string, format: uuid}
+        reviewedBy: {type: string, format: uuid, nullable: true}
+        reviewNotes: {type: string, nullable: true}
+        decidedAt: {type: string, format: date-time, nullable: true}
+        onboardingStatus: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    KycCase:
+      type: object
+      required: [id, organizerId, status, environment, referenceId, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        organizerId: {type: string, format: uuid}
+        providerCode: {type: string}
+        environment: {type: string, enum: [test, live]}
+        status: {type: string, enum: [PENDING, UNDER_REVIEW, PASSED, FAILED, REQUIRES_ACTION, MANUAL_REVIEW]}
+        referenceId: {type: string}
+        manualReviewRequired: {type: boolean}
+        manualReviewBy: {type: string, format: uuid, nullable: true}
+        manualReviewAt: {type: string, format: date-time, nullable: true}
+        decisionNote: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        version: {type: integer}
+    KycCaseList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/KycCase'}}
+    KycProviderConfig:
+      type: object
+      required: [id, providerCode, environment, enabled, webhookSecretConfigured, version]
+      properties:
+        id: {type: string, format: uuid}
+        providerCode: {type: string}
+        environment: {type: string, enum: [test, live]}
+        enabled: {type: boolean}
+        webhookSecretConfigured: {type: boolean}
+        lastVerifiedAt: {type: string, format: date-time, nullable: true}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    KycProviderList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/KycProviderConfig'}}

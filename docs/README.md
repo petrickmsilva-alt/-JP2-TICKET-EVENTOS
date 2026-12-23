@@ -11,6 +11,8 @@
 | Vertical slice comercial | Implementado com provedor descartável; Fases 2/3 parcial; aceite e sandbox real pendentes | Cadastro BUYER, catálogo/checkout autenticado, reserva, Mercado Pago Orders/Pix, webhook, reconciliação, pedidos, ingressos QR e check-in online; PAYMENT_FLOW.md produzido em 2026-12-22 para a Fase 2 (não aceito). |
 | Direção Masterplay e piloto Pix | Direção registrada; operação real bloqueada | Marca Masterplay, CNPJ, recebimento inicial pela BroBond em Banco Inter via Mercado Pago, Mercado Pago, Pix comum e primeiro evento próprio; conta/taxas/jurídico/fiscal/operação pendentes. |
 | Fases 2 e 3 | Parciais, iniciadas | Fases 2/3 em andamento; cupons entregues no repo; sandbox real e visitante pendentes; transferência, offline, reembolso, ledger e repasse fora do slice. |
+| Fluxo G — Repasse (contas, repasses, ledger, PSP) | Implementado; migrar quando aprovar | Contas de recebimento (validação/suspensão/histórico), repasses (request/approve/mark-paid/reject/cancel, SoD + idempotência), ledger contábil, conciliação PSP, configuração de PSP (TEST/LIVE explícito) — sem repasse real nem ativação LIVE. |
+| Fluxo H — Habilitação de organizadores (KYC) | Implementado; migração pendente de autorização | Fila/detail/correções/histórico admin, PF/PJ + representante, KYC por adapter plugável (TEST; LIVE recusa 503), webhook HMAC idempotente, revisão manual auditada, LIVE-prep explícita — plataforma permanece TEST até o Diretor ratificar. |
 
 As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_STATUS.md](implementation/PHASE_0_1_STATUS.md).
 
@@ -20,9 +22,9 @@ As evidências datadas, a cobertura RBAC e as pendências estão em [PHASE_0_1_S
 |---|---|---|
 | [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Contexto, monólito modular, propriedade dos dados, API, transações, integrações e aceite. | ARC-001 a ARC-010 |
 | [DATABASE_SCHEMA.md](architecture/DATABASE_SCHEMA.md) | Esquema lógico PostgreSQL, isolamento por organizador, estados, estoque, pagamentos, ingressos, check-in e ledger. | DB-001 a DB-010 |
-| [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 71 ações, quatro perfis humanos, entidades não humanas, SoD e 17 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T17 |
+| [RBAC_MATRIX.md](security/RBAC_MATRIX.md) | 83 ações, quatro perfis humanos, entidades não humanas, SoD e 21 cenários de teste. | RBAC-001 a RBAC-010; RBAC-T01 a RBAC-T21 |
 | [ROADMAP.md](ROADMAP.md) | Ordem de construção, dependências, responsabilidades e definição de pronto. | Planejamento e gates de execução |
-| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation e do slice comercial (inclui cupons), segurança, schemas e RFC 7807. | 51 paths e 60 operações implementadas |
+| [API_SPEC.yaml](api/API_SPEC.yaml) | Contrato OpenAPI 3.0.3 da foundation, slice comercial, repasse e habilitação/KYC, segurança, schemas e RFC 7807. | 89 paths e 104 operações implementadas |
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Versões, ambiente local, variáveis, migrations, CI e bloqueios de produção. | Execução reproduzível e recovery pendente de G7 |
 | [PAYMENT_PROVIDERS.md](operations/PAYMENT_PROVIDERS.md) | Direção do produto, contrato Orders documentado, evidências locais e portas para dinheiro real. | Mercado Pago + Pix comum + evento próprio; sandbox/conta real pendentes |
 | [RENDER_HOMOLOGACAO.md](../RENDER_HOMOLOGACAO.md) | Homologação privada free, roles runtime/definer, TLS, segredos, MFA, smoke e recuperação. | Controle de aplicação; deploy e aceite remoto pendentes |

@@ -11,6 +11,7 @@ import {
 } from '../lib/portal';
 import { FinancePanel } from './finance-panel';
 import { AccountSection } from './account-section';
+import { OnboardingSection } from './onboarding-section';
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
@@ -221,6 +222,7 @@ export function OrganizerPortal() {
       </tbody></table>}
     </section>
 
+    <OnboardingSection session={session} organizers={organizers} />
     <AccountSection session={session} organizers={organizers} />
     <FinancePanel session={session} organizers={organizers} events={events} />
     {showCreate && <section className="card" aria-labelledby="create-title">

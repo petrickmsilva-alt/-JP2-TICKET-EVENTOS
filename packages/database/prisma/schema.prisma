@@ -34,6 +34,11 @@ model User {
   modifiedEvents    Event[] @relation("EventModifiedBy")
   submittedEvents   Event[] @relation("EventSubmittedBy")
   approvedEvents    Event[] @relation("EventApprovedBy")
+  onboardingEvents  OrganizerOnboardingEvent[] @relation("OnboardingEventActor")
+  correctionSubmitted OrganizerCorrectionRequest[] @relation("CorrectionSubmitter")
+  correctionsReviewed OrganizerCorrectionRequest[] @relation("CorrectionReviewer")
+  kycProviderCreated  KycProviderConfig[] @relation("KycProviderCreatedBy")
+  kycProviderUpdated  KycProviderConfig[] @relation("KycProviderUpdatedBy")
   publishedEvents   Event[] @relation("EventPublishedBy")
   createdRevisions  EventRevision[] @relation("RevisionCreatedBy")
   auditEntries      AuditLog[] @relation("AuditActor")
@@ -157,6 +162,10 @@ model Organizer {
   taxIdEncrypted       String    @map("tax_id_encrypted")
   taxIdHash            String    @unique @map("tax_id_hash")
   status               String    @default("DRAFT")
+  registrationType     String    @default("PJ") @map("registration_type")
+  representativeName   String?   @map("representative_name")
+  representativeDocumentHash String? @map("representative_document_hash")
+  onboardingStatus     String    @default("INCOMPLETE") @map("onboarding_status")
   primaryContactUserId String?   @map("primary_contact_user_id") @db.Uuid
   validationNotes      String?   @map("validation_notes")
   validatedBy          String?   @map("validated_by") @db.Uuid
@@ -186,7 +195,11 @@ model Organizer {
   refunds              Refund[] @relation("RefundOrganizer")
   payouts              Payout[] @relation("PayoutOrganizer")
   payoutAccount        PayoutAccount? @relation("PayoutAccountOrganizer")
+  onboardingEvents     OrganizerOnboardingEvent[]
+  correctionRequests   OrganizerCorrectionRequest[]
+  kycCases             KycCase[]
 
+  @@index([onboardingStatus])
   @@map("organizers")
 }
 
@@ -981,3 +994,94 @@ model PayoutWebhookEvent {
   @@map("payout_webhook_events")
 }
 
+// ---------------- Fluxo H: onboarding cadastral e KYC ----------------
+
+model OrganizerOnboardingEvent {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId String    @map("organizer_id") @db.Uuid
+  actorId     String?   @map("actor_id") @db.Uuid
+  type        String
+  payload     Json?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  organizer   Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  actor       User?     @relation("OnboardingEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([organizerId, createdAt])
+  @@map("organizer_onboarding_events")
+}
+
+model OrganizerCorrectionRequest {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId   String    @map("organizer_id") @db.Uuid
+  status       String    @default("REQUESTED")
+  reason       String
+  submittedBy  String    @map("submitted_by") @db.Uuid
+  reviewedBy   String?   @map("reviewed_by") @db.Uuid
+  reviewNotes  String?   @map("review_notes")
+  decidedAt    DateTime? @map("decided_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organizer    Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  submitter    User      @relation("CorrectionSubmitter", fields: [submittedBy], references: [id], onDelete: Restrict)
+  reviewer     User?     @relation("CorrectionReviewer", fields: [reviewedBy], references: [id], onDelete: Restrict)
+
+  @@index([organizerId, createdAt])
+  @@map("organizer_correction_requests")
+}
+
+model KycProviderConfig {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerCode         String    @map("provider_code")
+  environment         String
+  enabled             Boolean   @default(false)
+  webhookSecretEncrypted String? @map("webhook_secret_encrypted")
+  lastVerifiedAt      DateTime? @map("last_verified_at") @db.Timestamptz(6)
+  version             Int       @default(1)
+  createdBy           String    @map("created_by") @db.Uuid
+  updatedBy           String    @map("updated_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  creator             User      @relation("KycProviderCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updater             User      @relation("KycProviderUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+
+  @@unique([providerCode, environment])
+  @@map("kyc_provider_configs")
+}
+
+model KycCase {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizerId         String    @map("organizer_id") @db.Uuid
+  providerCode         String    @map("provider_code")
+  environment         String
+  status              String    @default("PENDING")
+  referenceId         String?   @map("reference_id")
+  evidenceHash         String?   @map("evidence_hash")
+  decisionNote        String?   @map("decision_note")
+  manualReviewRequired Boolean  @default(false) @map("manual_review_required")
+  manualReviewBy      String?   @map("manual_review_by") @db.Uuid
+  manualReviewAt      DateTime? @map("manual_review_at") @db.Timestamptz(6)
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organizer           Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  webhookEvents       KycWebhookEvent[]
+
+  @@index([organizerId, createdAt])
+  @@map("kyc_cases")
+}
+
+model KycWebhookEvent {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerCode     String    @map("provider_code")
+  providerEventId  String    @map("provider_event_id")
+  referenceId      String    @map("reference_id")
+  outcome          String
+  payloadHash      String?   @map("payload_hash")
+  status           String    @default("PROCESSED")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  case             KycCase?  @relation(fields: [caseId], references: [id], onDelete: SetNull, map: "KycWebhookCase")
+  caseId           String?   @map("case_id") @db.Uuid
+
+  @@unique([providerCode, providerEventId])
+  @@map("kyc_webhook_events")
+}

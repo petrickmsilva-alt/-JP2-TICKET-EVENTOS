@@ -99,6 +99,7 @@ async function createFixture(totalQuantity: number) {
   const organizer = await admin.organizer.create({ data: {
     legalName: 'Masterplay Disposable Finance Test Ltda.', tradeName: 'Finance Disposable Test',
     taxIdEncrypted: crypto.encrypt(taxId), taxIdHash: crypto.hash(taxId), status: 'APPROVED',
+    onboardingStatus: 'APPROVED', registrationType: 'PJ',
     primaryContactUserId: staff.id, validationNotes: 'Disposable synthetic finance fixture',
     validatedBy: approver.id, validatedAt: now, approvedBy: approver.id, approvedAt: now,
     createdBy: operator.id, isFictitious: false,

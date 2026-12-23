@@ -190,6 +190,72 @@ export const generatedPermissions = [
     "requiresMfa": true
   },
   {
+    "code": "organizers.onboarding.read",
+    "description": "Ler habilitação",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "A",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "organizers.onboarding.manage",
+    "description": "Administrar habilitação",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "organizers.onboarding.correct",
+    "description": "Solicitar correção cadastral",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "kyc.cases.read",
+    "description": "Ler casos KYC",
+    "grants": {
+      "MASTER_ADMIN": "A",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "S",
+      "BUYER": "—"
+    },
+    "requiresMfa": false
+  },
+  {
+    "code": "kyc.cases.manage",
+    "description": "Administrar casos KYC",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "C",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
+    "code": "kyc.providers.manage",
+    "description": "Administrar provedores KYC",
+    "grants": {
+      "MASTER_ADMIN": "A+",
+      "INTERNAL_OPERATOR": "—",
+      "ORGANIZER": "—",
+      "BUYER": "—"
+    },
+    "requiresMfa": true
+  },
+  {
     "code": "events.read.public",
     "description": "Ler conteúdo público",
     "grants": {

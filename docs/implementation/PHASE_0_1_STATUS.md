@@ -126,3 +126,38 @@ Itens **não** fechados pela Fase 1 e seguem como gates/fases futuras: RBAC-T08/
 ## 7. Como reproduzir
 
 Consulte [DEPLOYMENT.md](../operations/DEPLOYMENT.md) para ambiente local descartável, Docker, variáveis, migrations e limites de produção; [RENDER_HOMOLOGACAO.md](../../RENDER_HOMOLOGACAO.md) para a preparação free separada; e [API_SPEC.yaml](../api/API_SPEC.yaml) para o contrato HTTP.
+
+## 8. Fluxo G (repasse) e Fluxo H (habilitação) — evidência
+
+**Data da verificação mais recente:** 2026-12-23 (UTC)
+**Status:** **implementado na branch `arena/1f183844-jp2-ticket-eventos` (PR #3)** — não aceite remoto nem ativação LIVE; plataforma permanece TEST.
+
+### 8.1 Fluxo G — Repasse
+
+- Contas de recebimento (`/finance/accounts`): criar/atualizar/validar/suspender/histórico, `finance.accounts.manage` ou `finance.accounts.self.manage`, dados bancários/PII nunca expostos fora de escopo.
+- Repasses (`/finance/payouts`): request/approve/mark-paid/reject/cancel com SoD e idempotência; invariantes de estado e versões otimistas.
+- Ledger contábil, relatório de eventos, conciliação PSP e relatório de reconciliação.
+- Configuração de provedor PSP (`/finance/provider-configs`): credenciais cifradas, rotação explícita (`rotation`), habilitação LIVE **somente** por ação administrativa verificada e justificada (`reason` ≥ 20 caracteres, `PROVIDER_LIVE_REQUIRES_REASON`).
+
+### 8.2 Fluxo H — Habilitação de organizadores
+
+- Cadastro PF/PJ separação explícita: cadastro/representante (`/organizers/{id}/onboarding/register`, `onboardingStatus`) → validação (casos KYC em `/organizers/{id}/kyc`) → recebimento-authorization (conta de repasse validada + repasse bloqueado por `onboardingStatus != APPROVED`).
+- Fila admin (`/organizers/onboarding/queue`) com indicadores APTOS/PENDENTES/BLOQUEADOS/EM_REVISAO/EM_CORRECAO; detail com correções e histórico; approve/reject/complement/block/unblock; registro e revisão de correções (`/onboarding/corrections`); eventos de habilitação (`/history`).
+- KYC por adapter plugável (registry `simulated-kyc` TEST; LIVE → 503 `KYC_LIVE_NOT_REGISTERED`); start/simulate/review idempotente; PII mascarada; nada é auto-aprovado por dados submetidos pelo próprio organizador.
+- Webhook KYC (`/kyc/webhooks/{providerCode}`): HMAC-SHA256 sobre `referenceId:providerEventId:outcome:occurredAt:ts`, janela ±300 s, dedupe por `(providerCode, providerEventId)`, ambiguidade → 503.
+- LIVE-prep explícita: `POST /kyc/providers/{id}/activate-live` com reason ≥ 20 caracteres; LIVE nunca é habilitado implicitamente; rota `/kyc/providers/{id}/verify` (TEST) e criação de provedor LIVE nunca habilitam LIVE.
+- O Diretor realiza a ativação final LIVE (enable PSP + enable KYC) apenas com confirmação explícita — plataformas permanece TEST até então.
+
+### 8.3 Verificações (2026-12-23)
+
+- `corepack pnpm docs:validate` — Exit 0; **89 paths, 104 operações** (`scripts/validate-docs.mjs` atualizado).
+- `corepack pnpm lint` (apps/api, apps/web) — Exit 0.
+- `apps/web && corepack pnpm typecheck` — Exit 0; `corepack pnpm build` (Next) — Exit 0.
+- `apps/api && corepack pnpm typecheck` — Exit 0.
+- `cd apps/api && corepack pnpm test` — Exit 0; **116 testes unitários**.
+- `cd apps/api && corepack pnpm test:e2e` — Exit 0; **17/17 E2E** (finance 5, documents 1, workflow 1, auth 6, commerce 4).
+
+### 8.4 Limites e pendência
+
+- **Migration não aplicada** (`packages/database/prisma/migrations/20261219120000_fluxo_h_onboarding_kyc/migration.sql`): aplicada somente com autorização do Diretor; o teste segue em TEST com dados sínteticos.
+- Revisão humana de regras jurídicas/fiscal/operacional permanece pendente; Fluxo H não autoriza operação real nem LIVE.

@@ -9,6 +9,8 @@ import { CouponsPanel } from './coupons-panel';
 import { MarketingPanel } from './marketing-panel';
 import { FinancePanel } from './finance-panel';
 import { AdminFinancePanel } from './admin-finance-panel';
+import { OnboardingPanel } from './onboarding-panel';
+import { LiveActivationPanel } from './live-activation-panel';
 
 interface OrganizerView {
   id: string; legalName: string; tradeName: string | null; status: string; version: number; isFictitious: boolean;
@@ -211,6 +213,8 @@ export function Jp2App() {
         <MarketingPanel session={session} events={events} />
         {session.permissions.includes('finance.settlements.read') && <FinancePanel session={session} organizers={organizers} events={events} />}
         <AdminFinancePanel session={session} organizers={organizers} />
+        <OnboardingPanel session={session} />
+        <LiveActivationPanel session={session} />
         {session.permissions.includes('audit.read') && <section className="card" aria-labelledby="audit-title">
           <h2 id="audit-title">Trilha de auditoria</h2>
           <p className="muted">Leitores operacionais devem informar tipo e ID da entidade. O master pode deixar os filtros vazios.</p>

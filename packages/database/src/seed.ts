@@ -122,13 +122,26 @@ export async function seedDatabase(): Promise<void> {
           where: { taxIdHash },
           create: {
             legalName: `Organizador ${suffix.toUpperCase()} de Desenvolvimento Ltda.`, tradeName: `Org ${suffix.toUpperCase()} de Desenvolvimento`,
-            taxIdEncrypted: crypto.encrypt(taxId), taxIdHash, status: 'APPROVED', primaryContactUserId: user.id,
+            taxIdEncrypted: crypto.encrypt(taxId), taxIdHash, status: 'APPROVED', onboardingStatus: 'APPROVED',
+            registrationType: 'PJ', representativeName: 'Representante Sintético de Desenvolvimento',
+            primaryContactUserId: user.id,
             validationNotes: 'Registro sintético para desenvolvimento', validatedBy: approverId, validatedAt: new Date(),
             approvedBy: approverId, approvedAt: new Date(), createdBy: operatorId, isFictitious: true,
           },
-          update: { primaryContactUserId: user.id, taxIdEncrypted: crypto.encrypt(taxId), isFictitious: true },
+          update: {
+            primaryContactUserId: user.id, taxIdEncrypted: crypto.encrypt(taxId), isFictitious: true,
+            status: 'APPROVED', onboardingStatus: 'APPROVED', registrationType: 'PJ',
+          },
         });
         await grant(user.id, 'organizer_scope', organizer.id);
+        const kycCase = await prisma.kycCase.findFirst({ where: { organizerId: organizer.id, status: 'PASSED' } });
+        if (!kycCase) {
+          await prisma.kycCase.create({ data: {
+            organizerId: organizer.id, providerCode: 'simulated-kyc', environment: 'test',
+            status: 'PASSED', referenceId: `kyc_seed_${suffix}`, evidenceHash: 'seed',
+            decisionNote: 'Caso KYC sintético para desenvolvimento',
+          } });
+        }
         const contractNumber = `DES-${suffix.toUpperCase()}-001`;
         const contract = await prisma.organizerContract.findFirst({ where: { organizerId: organizer.id, contractNumber, version: 1 } });
         if (!contract) {
