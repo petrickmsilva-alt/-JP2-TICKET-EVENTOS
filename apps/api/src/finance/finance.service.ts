@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { CreateRefundRequestInput, FinanceLedgerQuery, FinanceRefundQuery, RefundDecisionInput } from '@jp2/contracts';
+import { CrmService } from '../crm/crm.service';
 import { AuditService } from '../audit/audit.service';
 import { ApiException } from '../common/api-exception';
 import { DatabaseService } from '../database/database.service';
@@ -17,6 +18,7 @@ export class FinanceService {
     private readonly authorization: AuthorizationService,
     private readonly audit: AuditService,
     private readonly idempotency: IdempotencyService,
+    private readonly crm: CrmService,
   ) {}
 
   /** Aggregated financial summary for internal/master scope. */
@@ -147,6 +149,12 @@ export class FinanceService {
           },
         });
         return result.body;
+      }).then(async (result: Record<string, unknown>) => {
+        await this.crm.enqueueTrigger('refund', {
+          refundId: result.id as string, orderId: result.orderId as string, organizerId: result.organizerId ?? null,
+          status: result.status as string, requestedBy: result.requestedBy as string,
+        }, context.correlationId, principal.id);
+        return result;
       });
     });
   }
@@ -223,6 +231,12 @@ export class FinanceService {
           },
         });
         return result.body;
+      }).then(async (result: Record<string, unknown>) => {
+        await this.crm.enqueueTrigger('refund', {
+          refundId: result.id as string, orderId: result.orderId as string, organizerId: result.organizerId ?? null,
+          status: result.status as string, decidedBy: result.decidedBy as string | null,
+        }, context.correlationId, principal.id);
+        return result;
       });
     });
   }

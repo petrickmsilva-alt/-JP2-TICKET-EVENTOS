@@ -17,9 +17,11 @@ import { FinanceModule } from './finance/finance.module';
 import { MarketingModule } from './marketing/marketing.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { KycModule } from './kyc/kyc.module';
+import { PublicModule } from './public/public.module';
+import { CrmModule } from './crm/crm.module';
 
 @Module({
-  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule, CommerceModule, CouponsModule, FinanceModule, MarketingModule, OnboardingModule, KycModule],
+  imports: [DatabaseModule, IdempotencyModule, IdentityModule, AuditModule, DocumentsModule, OrganizersModule, EventsModule, CommerceModule, CouponsModule, FinanceModule, MarketingModule, OnboardingModule, KycModule, PublicModule, CrmModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_FILTER, useClass: ProblemFilter },

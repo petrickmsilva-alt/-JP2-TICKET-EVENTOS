@@ -7,6 +7,7 @@ import { DatabaseService } from '../database/database.service';
 import { IdempotencyService } from '../idempotency/idempotency.service';
 import type { Principal } from '../identity/principal';
 import { CommerceCryptoService } from './crypto.service';
+import { CrmService } from '../crm/crm.service';
 import { buyerEventMaxQuantity } from '../finance/finance.config';
 import { MercadoPagoClient, MercadoPagoClientError } from './mercado-pago.client';
 import { mercadoPagoSettings, reservationMinutes, type MercadoPagoSettings } from './mercado-pago.config';
@@ -41,6 +42,7 @@ export class CheckoutService {
     private readonly provider: MercadoPagoClient,
     private readonly crypto: CommerceCryptoService,
     private readonly idempotency: IdempotencyService,
+    private readonly crm: CrmService,
   ) {}
 
   async create(
@@ -90,6 +92,12 @@ export class CheckoutService {
       // Campaign attribution runs outside the reservation tx in an internal
       // context (RLS allows orders UPDATE only internally); a retry re-sets it.
       await this.database.withSystem((tx) => tx.order.update({ where: { id: local.body.orderId }, data: { campaignCode: input.campaignCode! } }));
+    }
+
+    // Automation triggers fire only for genuinely new orders (never on replayed
+    // idempotency results, never for fictitious reservations). Best-effort.
+    if (!local.replayed && !local.body.fictitious) {
+      await this.crm.enqueueTrigger('order_created', { orderId: local.body.orderId, buyerUserId: principal.id, campaignCode: input.campaignCode ?? null }, correlationId, principal.id);
     }
 
     if (local.body.fictitious) {

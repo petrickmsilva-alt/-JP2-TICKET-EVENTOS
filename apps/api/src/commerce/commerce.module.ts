@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CrmModule } from '../crm/crm.module';
 import { CheckinService } from './checkin.service';
 import { CheckoutService } from './checkout.service';
 import {
@@ -13,6 +14,7 @@ import { TicketService } from './ticket.service';
 import { WebhookService } from './webhook.service';
 
 @Module({
+  imports: [CrmModule],
   controllers: [OrdersController, TicketsController, CheckinController, MercadoPagoWebhookController],
   providers: [
     CommerceCryptoService, MercadoPagoClient, CheckoutService, OrderService, PaymentService,

@@ -14,6 +14,7 @@ export interface LedgerEntryPresentation {
 export interface RefundPresentation {
   id: string;
   orderId: string;
+  organizerId: string | null;
   paymentId: string | null;
   requestedBy: string;
   decidedBy: string | null;
@@ -46,6 +47,7 @@ export function presentRefund(refund: RefundPresentation): Record<string, unknow
   return {
     id: refund.id,
     orderId: refund.orderId,
+    organizerId: refund.organizerId,
     paymentId: refund.paymentId,
     requestedBy: refund.requestedBy,
     decidedBy: refund.decidedBy,

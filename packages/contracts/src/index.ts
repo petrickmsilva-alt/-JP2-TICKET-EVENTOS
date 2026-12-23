@@ -6,9 +6,11 @@ export * from './commerce';
 export * from './checkin';
 export * from './coupons';
 export * from './finance';
+export * from './marketplace';
 export * from './marketing';
 export * from './onboarding';
 export * from './kyc';
+export * from './crm';
 
 export interface ApiProblem {
   type: string;

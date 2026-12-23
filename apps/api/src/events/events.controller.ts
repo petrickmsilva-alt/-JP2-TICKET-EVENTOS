@@ -1,9 +1,9 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  createEventSchema, eventDecisionSchema, eventListQuerySchema, eventSuspendSchema,
+  createEventSchema, eventBatchPriceUpdateSchema, eventDecisionSchema, eventListQuerySchema, eventSuspendSchema,
   publicEventListQuerySchema, updateEventSchema,
-  type CreateEventInput, type EventDecisionInput, type EventSuspendInput, type PublicEventListQuery,
+  type CreateEventInput, type EventBatchPriceUpdateInput, type EventDecisionInput, type EventSuspendInput, type PublicEventListQuery,
   type UpdateEventInput,
 } from '@jp2/contracts';
 import { ZodPipe } from '../common/zod.pipe';
@@ -35,6 +35,15 @@ export class EventsController {
     @Headers('idempotency-key') key: string | undefined,
   ) {
     return this.events.create(requireContext(request), input, requireIdempotencyKey(key));
+  }
+
+  @Patch(':id/batches/:batchId')
+  updateBatchPrice(
+    @Req() request: ContextRequest, @Param('id', uuid) id: string, @Param('batchId', uuid) batchId: string,
+    @Body(new ZodPipe(eventBatchPriceUpdateSchema)) input: EventBatchPriceUpdateInput,
+    @Headers('idempotency-key') key: string | undefined,
+  ) {
+    return this.events.updateBatchPrice(requireContext(request), id, batchId, input, requireIdempotencyKey(key));
   }
 
   @Patch(':id')

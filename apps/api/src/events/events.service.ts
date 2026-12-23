@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type {
-  CreateEventInput, EventDecisionInput, EventSuspendInput, PublicEventListQuery, UpdateEventInput,
+  CreateEventInput, EventBatchPriceUpdateInput, EventDecisionInput, EventSuspendInput, PublicEventListQuery, UpdateEventInput,
 } from '@jp2/contracts';
 import { Prisma } from '@jp2/database';
 import { AuditService } from '../audit/audit.service';
-import { assertFictitiousWorkflow, conflict, forbidden, notFound, unprocessable } from '../common/domain';
+import { CrmService } from '../crm/crm.service';
+import { assertFictitiousWorkflow, conflict, forbidden, notFound, safeInteger, unprocessable } from '../common/domain';
 import type { RequestContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { DocumentPolicyService } from '../documents/document-policy.service';
@@ -34,6 +35,7 @@ export class EventsService {
     private readonly audit: AuditService,
     private readonly idempotency: IdempotencyService,
     private readonly documentPolicy: DocumentPolicyService,
+    private readonly crm: CrmService,
   ) {}
 
   async create(context: RequestContext, input: CreateEventInput, key: string): Promise<Record<string, unknown>> {
@@ -288,6 +290,10 @@ export class EventsService {
       } });
       if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Event changed concurrently');
       return this.present(tx, id, principal);
+    }).then(async (result) => {
+      await this.crm.enqueueTrigger('new_event_published', { eventId: id, organizerId: typeof result.organizerId === 'string' ? result.organizerId : null }, context.correlationId, context.principal.id);
+      await this.enqueueBatchesAvailable(id, context.correlationId, context.principal.id);
+      return result;
     });
   }
 
@@ -302,6 +308,75 @@ export class EventsService {
       } });
       if (updated.count !== 1) conflict('VERSION_CONFLICT', 'Event changed concurrently');
       return this.present(tx, id, principal);
+    });
+  }
+
+  /**
+   * Fires new_batch_available after publication: the batches become sellable
+   * at publication time and later batch availability is not a mutation.
+   */
+  private async enqueueBatchesAvailable(eventId: string, correlation: string, actor: string | null): Promise<void> {
+    try {
+      const batchIds = await this.database.withSystem(async (tx) => {
+        const batches = await tx.ticketBatch.findMany({ where: { eventId }, select: { id: true } });
+        return batches.map((batch) => batch.id);
+      });
+      await this.crm.enqueueTrigger('new_batch_available', { eventId, batchIds }, correlation, actor);
+    } catch {
+      // The new_batch_available run is best-effort; the publish flow must not fail.
+    }
+  }
+
+  /**
+   * Change a batch's price on a DRAFT/SUSPENDED event. Also fires the
+   * price_change CRM trigger — automations react to price changes without
+   * re-implementing the commerce flows here.
+   */
+  async updateBatchPrice(context: RequestContext, eventId: string, batchId: string, input: EventBatchPriceUpdateInput, key: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    return this.audit.captureDenial(principal, {
+      action: 'events.batch_price.update', entityType: 'ticket_batch', entityId: batchId, correlationId: context.correlationId,
+    }, async () => {
+      this.authorization.assert(principal, 'events.update.configuration');
+      const body = await this.database.withPrincipal(principal, async (tx) => {
+        const event = await this.load(tx, eventId);
+        this.authorization.assert(principal, 'events.update.configuration', event.organizerId);
+        if (!['DRAFT', 'SUSPENDED'].includes(event.status)) conflict('EVENT_LOCKED', 'Suspend the event before editing its batch price');
+        const result = await this.idempotency.run({
+          tx, principal, endpoint: 'events.batch_price.update', key,
+          organizerId: event.organizerId, request: { eventId, batchId, ...input },
+          operation: async () => {
+            const batch = await tx.ticketBatch.findUnique({ where: { id: batchId } });
+            if (!batch || batch.eventId !== eventId) notFound();
+            const previousPriceCents = safeInteger(batch.priceAmount);
+            if (previousPriceCents === input.priceCents) {
+              return { status: HttpStatus.OK, body: { eventId, batchId, previousPriceCents, priceCents: previousPriceCents, currencyCode: batch.currencyCode, changed: false } };
+            }
+            const updated = await tx.ticketBatch.update({ where: { id: batch.id }, data: { priceAmount: BigInt(input.priceCents) } });
+            await this.audit.record(tx, principal, {
+              action: 'events.batch_price.updated', entityType: 'ticket_batch', entityId: batch.id,
+              organizerId: event.organizerId,
+              before: { priceCents: previousPriceCents, currencyCode: batch.currencyCode },
+              after: { priceCents: input.priceCents, currencyCode: updated.currencyCode },
+              correlationId: context.correlationId,
+            });
+            return {
+              status: HttpStatus.OK,
+              body: { eventId, batchId: batch.id, previousPriceCents, priceCents: input.priceCents, currencyCode: updated.currencyCode, changed: true },
+            };
+          },
+        });
+        return result.body as Record<string, unknown>;
+      });
+      // Fire after the transaction commits — keyed on the event and batch.
+      if (body.changed === true) {
+        const event = await this.database.withSystem((tx) => tx.event.findUnique({ where: { id: eventId }, select: { organizerId: true } }));
+        await this.crm.enqueueTrigger('price_change', {
+          eventId: eventId, organizerId: event?.organizerId ?? null, batchId: batchId,
+          priceCents: input.priceCents, previousPriceCents: body.previousPriceCents as number,
+        }, context.correlationId, principal.id);
+      }
+      return body;
     });
   }
 

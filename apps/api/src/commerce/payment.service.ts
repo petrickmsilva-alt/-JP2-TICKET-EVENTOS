@@ -6,6 +6,7 @@ import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthorizationService } from '../identity/authorization.service';
 import type { Principal } from '../identity/principal';
+import { CrmService } from '../crm/crm.service';
 import { recordPaymentConfirmation } from '../finance/ledger';
 import { CommerceCryptoService } from './crypto.service';
 import { MercadoPagoClient } from './mercado-pago.client';
@@ -49,6 +50,7 @@ export class PaymentService {
     private readonly crypto: CommerceCryptoService,
     private readonly authorization: AuthorizationService,
     private readonly audit: AuditService,
+    private readonly crm: CrmService,
   ) {}
 
   async refreshForBuyer(principal: Principal, orderId: string, correlationId: string): Promise<ReconcileResult> {
@@ -153,7 +155,14 @@ export class PaymentService {
 
   private async applyRemote(orderId: string, remote: MercadoPagoOrder, options: ReconcileOptions): Promise<ReconcileResult> {
     try {
-      return await this.database.withSystem((tx) => this.applyRemoteLocked(tx, orderId, remote, options));
+      const result = await this.database.withSystem((tx) => this.applyRemoteLocked(tx, orderId, remote, options));
+      if (result.orderStatus === 'CANCELLED' || result.orderStatus === 'EXPIRED') {
+        // Fire the CRM automation trigger after the transaction commits —
+        // the run is keyed on the order so repeated verification attempts
+        // never enqueue duplicate executions.
+        await this.fireOrderCancelledTrigger(orderId, options.correlationId);
+      }
+      return result;
     } catch (error) {
       if (error instanceof ApiException && ['INVENTORY_CONFIRMATION_FAILED', 'INVENTORY_RELEASE_FAILED'].includes(error.code)) {
         return this.markReviewExisting(orderId, '', error.code, { ...options, source: options.source });
@@ -325,6 +334,25 @@ export class PaymentService {
     });
     await this.appendObservation(tx, payment, remote, verification, options);
     return this.result(order.id, 'PAID', 'APPROVED', verification.detailCode);
+  }
+
+  private async fireOrderCancelledTrigger(orderId: string, correlationId: string): Promise<void> {
+    try {
+      const order = await this.database.withSystem((tx) => tx.order.findUnique({
+        where: { id: orderId },
+        select: { eventId: true, organizerId: true, buyerUserId: true, campaignCode: true },
+      }));
+      if (!order) return;
+      await this.crm.enqueueTrigger('order_cancelled', {
+        orderId, eventId: order.eventId, organizerId: order.organizerId, buyerUserId: order.buyerUserId,
+        campaignCode: order.campaignCode ?? null,
+      }, correlationId, null);
+    } catch (error) {
+      this.logger.warn(JSON.stringify({
+        event: 'payment.order_cancelled_trigger_failed', orderId,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      }));
+    }
   }
 
   private async releaseLocked(
