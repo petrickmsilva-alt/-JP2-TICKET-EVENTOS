@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { MpEventHero } from '../../../components/premium/mp-event-hero';
 import { EventCheckout } from '../../../components/event-checkout';
 import { EventShare } from '../../../components/event-share';
 import { EventVisitorTracker } from '../../../components/event-visitor-tracker';
@@ -26,21 +27,21 @@ function jsonLdFor(event: { title: string; description: string | null; startsAt:
         addressCountry: event.venue.countryCode,
       },
     },
-    organizer: { '@type': 'Organization', name: 'Masterplay' },
+    organizer: { '@type': 'Organization', name: 'Master PlayX' },
   };
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const event = await fetchPublicEventServer(slug);
-  const description = event?.description ?? 'Ingressos e operação de eventos da Masterplay.';
+  const description = event?.description ?? 'Ingressos e operação de eventos da Master PlayX.';
   const canonical = `/eventos/${event?.slug ?? slug}`;
   return {
     title: event?.title ?? 'Evento',
     description,
     alternates: { canonical },
     openGraph: {
-      title: `${event?.title ?? 'Evento'} · Masterplay`,
+      title: `${event?.title ?? 'Evento'} · Master PlayX`,
       description,
       type: 'website',
       locale: 'pt_BR',
@@ -48,7 +49,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     },
     twitter: {
       card: 'summary',
-      title: `${event?.title ?? 'Evento'} · Masterplay`,
+      title: `${event?.title ?? 'Evento'} · Master PlayX`,
       description,
     },
   };
@@ -63,6 +64,15 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   }) : null;
   return (
     <>
+      <MpEventHero event={event ? {
+        title: event.title,
+        description: event.description,
+        startsAt: event.startsAt,
+        endsAt: event.endsAt,
+        timezone: event.timezone,
+        category: event.category,
+        venue: event.venue,
+      } : null} />
       <EventVisitorTracker slug={slug} />
       <EventCheckout slug={slug} />
       {jsonLd && (

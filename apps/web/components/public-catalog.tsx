@@ -65,9 +65,11 @@ function replaceUrlParams(params: Record<string, string>) {
 export function PublicCatalog({
   initialFilters = {},
   initialCategories = [],
+  hideHero = false,
 }: {
   initialFilters?: InitialCatalogFilters;
   initialCategories?: { code: string; name: string; eventCount: number }[];
+  hideHero?: boolean;
 }) {
   const [query, setQuery] = useState(initialFilters.q ?? '');
   const [submitted, setSubmitted] = useState(initialFilters.q ?? '');
@@ -161,11 +163,11 @@ export function PublicCatalog({
   const hasFilters = Boolean(submitted || categoryCode || city || state || freeOnly || priceFromCents !== undefined || priceToCents !== undefined || sort !== 'relevance');
 
   return <>
-    <header className="hero">
+    {!hideHero && <header className="hero">
       <p className="eyebrow">MASTERPLAY · INGRESSOS</p>
       <h1>Eventos disponíveis</h1>
       <p>Encontre e reserve seus ingressos para corridas, shows, congressos, gastronomia e experiências.</p>
-    </header>
+    </header>}
 
     <form className="card form-grid inline marketplace-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(query.trim()); }}>
       <label>Buscar<input aria-label="Buscar eventos" type="search" placeholder="Nome, cidade, organizador…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
