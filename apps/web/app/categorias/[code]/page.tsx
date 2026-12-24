@@ -15,12 +15,12 @@ export async function generateMetadata({ params }: { params: Promise<{ code: str
   const categories = await fetchCategoriesServer();
   const category = (categories?.items ?? []).find((item) => item.code.toUpperCase() === decodeURIComponent(code).toUpperCase());
   if (!category) return { title: 'Categoria', robots: { index: false, follow: false } };
-  const description = `Eventos da categoria ${category.name}: corrida, shows, congressos e experiências na Masterplay.`;
+  const description = `Eventos da categoria ${category.name}: corridas, shows, festivais, congressos e experiências na Master PlayX.`;
   return {
     title: `Categoria ${category.name}`,
     description,
     alternates: { canonical: `/categorias/${category.code}` },
-    openGraph: { title: `${category.name} · Masterplay`, description, type: 'website', locale: 'pt_BR', url: `/categorias/${category.code}` },
+    openGraph: { title: `${category.name} · Master PlayX`, description, type: 'website', locale: 'pt_BR', url: `/categorias/${category.code}` },
   };
 }
 

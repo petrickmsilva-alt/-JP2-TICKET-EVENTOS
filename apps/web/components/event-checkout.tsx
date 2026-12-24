@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CommerceCatalog, SessionResponse } from '../lib/commerce';
@@ -88,12 +87,8 @@ export function EventCheckout({ slug }: { slug: string }) {
     finally { setBusy(false); }
   }
 
-  return <main className="container">
-    <nav className="actions" aria-label="Navegação"><Link href="/">Início</Link><Link href="/pedidos">Meus pedidos</Link><Link href="/ingressos">Meus ingressos</Link></nav>
-    <header className="hero"><p className="eyebrow">MASTERPLAY · INGRESSOS</p><h1>{catalog?.title ?? 'Carregando evento…'}</h1>
-      {catalog && <p>{catalog.description ?? ''}<br />{new Date(catalog.startsAt).toLocaleString('pt-BR')} · {catalog.venue.name}, {catalog.venue.city}/{catalog.venue.state}</p>}
-      {catalog?.isFictitious && <p className="notice"><strong>Evento homologação:</strong> ambiente de teste, sem cobrança real.</p>}
-    </header>
+  return <main className="mp-narrow-shell" id="checkout" aria-labelledby="catalog-title">
+    {catalog?.isFictitious && <p className="notice"><strong>Evento homologação:</strong> ambiente de teste, sem cobrança real.</p>}
     {error && <p className="alert" role="alert">{error}</p>}
     {!catalog ? <p className="card">Carregando disponibilidade…</p> : <>
       <section className="card" aria-labelledby="catalog-title"><h2 id="catalog-title">Escolha seus ingressos</h2>
