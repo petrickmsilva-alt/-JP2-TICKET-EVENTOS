@@ -45,6 +45,16 @@ export function MpOrganizersCta() {
           </div>
         </div>
         <figure className="mp-quote">
+          <img
+            className="mp-quote-logo"
+            src="/media/brand/masterplayx-logo.webp"
+            alt=""
+            width={1200}
+            height={630}
+            loading="lazy"
+            decoding="async"
+            sizes="220px"
+          />
           <blockquote>
             “Experiências que <em>movimentam</em> pessoas.”
           </blockquote>
