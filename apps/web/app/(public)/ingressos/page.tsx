@@ -1,4 +1,4 @@
-import { TicketsView } from '../../components/tickets-view';
+import { TicketsView } from '../../../components/tickets-view';
 
 export default async function TicketsPage({ searchParams }: { searchParams: Promise<{ pedido?: string }> }) {
   const { pedido } = await searchParams;

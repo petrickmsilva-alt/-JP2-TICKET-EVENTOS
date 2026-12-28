@@ -47,3 +47,42 @@ export function salePhaseLabel(event: PublicEventSummary): string {
     default: return event.isFeatured ? 'Em destaque' : 'Disponível';
   }
 }
+
+export interface SaleStatus {
+  key: 'pre_sale' | 'selling' | 'closed';
+  title: string;
+  detail: string;
+}
+
+/**
+ * Honest sale-window status for a public event, derived from the event's
+ * own sale dates (no invented availability). Uses the same semantics as the
+ * checkout gate: sales are open when `now >= salesStartsAt` and (no end or
+ * now <= salesEndsAt) and the event has not started yet.
+ */
+export function saleStatus(
+  event: { salesStartsAt: string; salesEndsAt: string | null; startsAt: string },
+  now: Date = new Date(),
+): SaleStatus {
+  const salesStart = new Date(event.salesStartsAt);
+  const salesEnd = event.salesEndsAt ? new Date(event.salesEndsAt) : null;
+  const startsAt = new Date(event.startsAt);
+  const fmt = (date: Date) =>
+    Number.isNaN(date.getTime())
+      ? '?'
+      : date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'full', timeStyle: 'short' });
+
+  if (Number.isNaN(startsAt.getTime()) || now >= startsAt) {
+    return { key: 'closed', title: 'Vendas encerradas', detail: 'O evento já aconteceu — não há reservas abertas.' };
+  }
+  if (Number.isNaN(salesStart.getTime())) {
+    return { key: 'pre_sale', title: 'Vendas ainda não abriram', detail: 'As datas de venda não foram informadas — consulte a página do evento antes de reservar.' };
+  }
+  if (now < salesStart) {
+    return { key: 'pre_sale', title: 'Vendas ainda não abriram', detail: `As vendas abrem em ${fmt(salesStart)}.` };
+  }
+  if (salesEnd && !Number.isNaN(salesEnd.getTime()) && now > salesEnd) {
+    return { key: 'closed', title: 'Vendas encerradas', detail: `As vendas para este evento encerram em ${fmt(salesEnd)}.` };
+  }
+  return { key: 'selling', title: 'Vendas abertas', detail: 'As vendas estão abertas — a reserva só é confirmada pelo servidor.' };
+}

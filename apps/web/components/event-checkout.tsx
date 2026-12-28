@@ -7,6 +7,7 @@ import { buyerSession, checkoutCatalog, createOrder, logoutBuyer, money, readabl
 import { BuyerAuth } from './buyer-auth';
 import { trackConversion } from '../lib/conversion';
 import { OrderStatus } from './order-status';
+import { PixPayment } from './pix-payment';
 
 export function EventCheckout({ slug }: { slug: string }) {
   const router = useRouter();
@@ -87,40 +88,80 @@ export function EventCheckout({ slug }: { slug: string }) {
     finally { setBusy(false); }
   }
 
-  return <main className="mp-narrow-shell" id="checkout" aria-labelledby="catalog-title">
-    {catalog?.isFictitious && <p className="notice"><strong>Evento homologação:</strong> ambiente de teste, sem cobrança real.</p>}
-    {error && <p className="alert" role="alert">{error}</p>}
-    {!catalog ? <p className="card">Carregando disponibilidade…</p> : <>
-      <section className="card" aria-labelledby="catalog-title"><h2 id="catalog-title">Escolha seus ingressos</h2>
-        {catalog.sectors.map((sector) => <section key={sector.id}><h3>{sector.name}</h3>
-          {sector.ticketTypes.map((type) => <div className="ticket-type" key={type.id}><h4>{type.name}</h4><p>{type.description}</p>
-            {type.batches.map((batch) => {
-              const quantity = quantities[batch.id] ?? 0;
-              const unavailable = !catalog.onSale || !batch.onSale || batch.availableQuantity <= 0;
-              return <div className="batch" key={batch.id}>
-                <div><strong>{batch.name}</strong><small>{money(batch.priceCents)} · {batch.availableQuantity} disponíveis</small></div>
-                <label>Quantidade<input aria-label={`Quantidade: ${type.name}, ${batch.name}`} type="number" min={0} max={Math.min(10, type.maxQuantityPerOrder ?? 10, batch.availableQuantity)} disabled={unavailable} value={quantity} onChange={(event) => setQuantities((current) => ({ ...current, [batch.id]: Math.max(0, Math.min(Number(event.target.value) || 0, 10, type.maxQuantityPerOrder ?? 10, batch.availableQuantity)) }))} /></label>
-              </div>;
-            })}
-          </div>)}
-        </section>)}
-      </section>
-      {selected.length > 0 && <form className="card summary" onSubmit={submit}><h2>Resumo</h2>
-        {selected.map((item) => <p key={item.ticketBatchId}>{item.quantity} × {item.title} / {item.batch} <strong>{money(item.priceCents * item.quantity)}</strong></p>)}
-        <label>Cupom (opcional)<input autoCapitalize="characters" maxLength={64} placeholder="WELCOME10" value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} /></label>
-        <p className="muted">O cupom é validado no servidor: se for válido, o valor fica snapshotado no pedido.</p>
-        <p className="total">Total: {money(totalCents)}</p>
-        {session ? <><p>Comprador: {session.user.email}</p><button disabled={busy || !catalog.onSale} type="submit">{catalog.isFictitious ? 'Reservar evento homologação' : 'Reservar e gerar Pix em TEST'}</button></> : <p className="notice">Entre ou crie sua conta abaixo para continuar. A reserva só é criada após a autenticação.</p>}
-      </form>}
-    </>}
-    {!checkingSession && (session ? <section className="card"><div className="section-heading"><div><h2>Sessão do comprador</h2><p>{session.user.email}</p></div><button className="secondary" disabled={busy} onClick={logout}>Sair</button></div></section>
-      : <BuyerAuth busy={busy} setBusy={setBusy} onSession={(result) => { setSession(result); setError(null); }} />)}
-    {order && <><OrderStatus order={order.order} />{order.payment.qrCodeBase64 && <section className="card">
-      <h2>Pix gerado — pagamento ainda não confirmado</h2>
-      {/* Provider-supplied test image; no browser navigation is treated as payment proof. */}
-      <img className="pix-code" alt="QR Code Pix do pedido" src={`data:image/png;base64,${order.payment.qrCodeBase64}`} />
-      {order.payment.qrCode && <label>Pix copia e cola<textarea readOnly rows={4} value={order.payment.qrCode} /></label>}
-      <p className="muted">Se o provedor retornar apenas um link, use-o para pagar e volte a esta página. Não informe pagamento por print ou retorno de navegador.</p>
-    </section>}</>}
-  </main>;
+  return (
+    <section className="mp-checkout" id="checkout" aria-labelledby="catalog-title">
+      <ol className="mp-checkout-steps" aria-label="Etapas da compra">
+        <li className="is-active"><span aria-hidden="true">1</span>Ingressos</li>
+        <li><span aria-hidden="true">2</span>Comprador</li>
+        <li><span aria-hidden="true">3</span>Pagamento</li>
+      </ol>
+
+      {catalog?.isFictitious && <p className="notice"><strong>Evento homologação:</strong> ambiente de teste, sem cobrança real.</p>}
+      {error && <p className="alert" role="alert">{error}</p>}
+
+      {!catalog ? <p className="card">Carregando disponibilidade…</p> : (
+        <>
+          <section className="card mp-checkout-pick" aria-labelledby="catalog-title">
+            <h2 id="catalog-title">Escolha seus ingressos</h2>
+            {catalog.sectors.map((sector) => (
+              <section key={sector.id} aria-label={sector.name}>
+                <h3>{sector.name}</h3>
+                {sector.ticketTypes.map((type) => (
+                  <div className="ticket-type" key={type.id}>
+                    <h4>{type.name}</h4>
+                    <p>{type.description}</p>
+                    {type.batches.map((batch) => {
+                      const quantity = quantities[batch.id] ?? 0;
+                      const unavailable = !catalog.onSale || !batch.onSale || batch.availableQuantity <= 0;
+                      return (
+                        <div className="batch" key={batch.id}>
+                          <div>
+                            <strong>{batch.name}</strong>
+                            <small>{money(batch.priceCents)} · {batch.availableQuantity} disponíveis</small>
+                          </div>
+                          <label>Quantidade
+                            <input aria-label={`Quantidade: ${type.name}, ${batch.name}`} type="number" min={0} max={Math.min(10, type.maxQuantityPerOrder ?? 10, batch.availableQuantity)} disabled={unavailable} value={quantity} onChange={(event) => setQuantities((current) => ({ ...current, [batch.id]: Math.max(0, Math.min(Number(event.target.value) || 0, 10, type.maxQuantityPerOrder ?? 10, batch.availableQuantity)) }))} />
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </section>
+            ))}
+          </section>
+
+          {selected.length > 0 && (
+            <form className="card summary mp-checkout-summary" onSubmit={submit} aria-label="Resumo do pedido">
+              <h2>Resumo do pedido</h2>
+              {selected.map((item) => (
+                <p key={item.ticketBatchId}>{item.quantity} × {item.title} / {item.batch} <strong>{money(item.priceCents * item.quantity)}</strong></p>
+              ))}
+              <label>Cupom (opcional)
+                <input autoCapitalize="characters" maxLength={64} placeholder="WELCOME10" value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} />
+              </label>
+              <p className="muted">O cupom é validado no servidor: se for válido, o valor fica snapshotado no pedido.</p>
+              <p className="total">Total: {money(totalCents)}</p>
+              {session
+                ? <><p>Comprador: {session.user.email}</p><button disabled={busy || !catalog.onSale} type="submit">{catalog.isFictitious ? 'Reservar evento homologação' : 'Reservar e gerar Pix em TEST'}</button></>
+                : <p className="notice">Entre ou crie sua conta abaixo para continuar. A reserva só é criada após a autenticação.</p>}
+            </form>
+          )}
+        </>
+      )}
+
+      {!checkingSession && (session ? (
+        <section className="card" aria-label="Sessão do comprador">
+          <div className="section-heading"><div><h2>Sessão do comprador</h2><p>{session.user.email}</p></div><button className="secondary" disabled={busy} onClick={logout}>Sair</button></div>
+        </section>
+      ) : (
+        <BuyerAuth busy={busy} setBusy={setBusy} onSession={(result) => { setSession(result); setError(null); }} />
+      ))}
+
+      {order && <>
+        <OrderStatus order={order.order} />
+        {order.payment && <PixPayment payment={order.payment} />}
+      </>}
+    </section>
+  );
 }

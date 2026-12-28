@@ -1,7 +1,5 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
-import { MpHeader } from '../components/premium/mp-header';
-import { MpFooter } from '../components/premium/mp-footer';
 import './globals.css';
 import './premium.css';
 
@@ -43,11 +41,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="pt-BR">
-      <body className="mp">
-        <MpHeader />
-        <div className="mp-root">{children}</div>
-        <MpFooter />
-      </body>
+      <body className="mp">{children}</body>
     </html>
   );
 }

@@ -233,3 +233,45 @@ export function unsubscribeNewsletter(email: string): Promise<{ unsubscribed: bo
 }
 
 export type { ApiError };
+
+export interface MultiCategoryResponse {
+  items: PublicEventSummary[];
+  categories: { code: string; name: string; eventCount: number }[];
+}
+
+/** Fetch events across several category codes (server-side) and merge by date. */
+export async function fetchMarketplaceByCategories(codes: string[], limit = 24): Promise<MultiCategoryResponse | null> {
+  const trimmed = codes.map((c) => c.trim().toUpperCase()).filter(Boolean);
+  if (trimmed.length === 0) return null;
+  const target = apiOrigin();
+  if (!target) return null;
+  try {
+    const settled = await Promise.all(
+      trimmed.map((code) =>
+        fetch(new URL(`/api/v1/public/marketplace/events?categoryCode=${encodeURIComponent(code)}&sort=date&limit=${limit}`, target), {
+          headers: { accept: 'application/json' },
+          signal: AbortSignal.timeout(5_000),
+          next: { revalidate: 300 },
+        }).then((response) => (response.ok ? (response.json() as Promise<PublicListResponse>) : null)).catch(() => null),
+      ),
+    );
+    const merged: PublicEventSummary[] = [];
+    const seen = new Set<string>();
+    const categories = new Map<string, { code: string; name: string; eventCount: number }>();
+    for (const response of settled) {
+      if (!response) continue;
+      for (const item of response.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        merged.push(item);
+      }
+      for (const category of response.categories) {
+        if (!categories.has(category.code)) categories.set(category.code, category);
+      }
+    }
+    merged.sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+    return { items: merged, categories: [...categories.values()] };
+  } catch {
+    return null;
+  }
+}
