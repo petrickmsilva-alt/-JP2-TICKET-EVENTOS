@@ -15,14 +15,14 @@ export interface PublicEventView {
 
 export function PublicEventCard({ event }: { event: PublicEventView }) {
   return (
-    <article className="card event-card" data-testid="public-event">
+    <article className="mp-admin-section" data-testid="public-event">
       <div className="badges">
         <span className="badge">{event.category.name}</span>
         {event.isFictitious && <span className="badge warning">Registro de homologação</span>}
       </div>
-      <h3>{event.title}</h3>
+      <h3 className="mp-ev-title">{event.title}</h3>
       <p>{event.description ?? 'Sem descrição.'}</p>
-      <dl>
+      <dl className="mp-event-dl">
         <div><dt>Início</dt><dd>{new Date(event.startsAt).toLocaleString('pt-BR')}</dd></div>
         <div><dt>Local</dt><dd>{event.venue.name} — {event.venue.city}/{event.venue.state}</dd></div>
         <div><dt>Fuso</dt><dd>{event.timezone}</dd></div>

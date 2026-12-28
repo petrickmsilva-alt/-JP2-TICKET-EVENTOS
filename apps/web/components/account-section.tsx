@@ -71,7 +71,7 @@ function AccountForm({
   }
 
   return (
-    <form onSubmit={submit} className="form-grid inline">
+    <form onSubmit={submit} className="mp-form-grid">
       <label>Titular<input value={beneficiaryName} onChange={(e) => setBeneficiaryName(e.target.value)} required minLength={2} maxLength={200} /></label>
       <label>Tipo de documento
         <select value={documentType} onChange={(e) => setDocumentType(e.target.value as 'CPF' | 'CNPJ')}>
@@ -166,7 +166,7 @@ export function AccountSection({
   }
 
   return (
-    <section className="card" aria-labelledby="account-title">
+    <section className="mp-admin-section" aria-labelledby="account-title">
       <div className="section-heading">
         <h2 id="account-title">Conta de recebimento</h2>
         {organizers.length > 1 && (
@@ -175,8 +175,8 @@ export function AccountSection({
           </select>
         )}
       </div>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? <p className="muted">Carregando conta…</p> : selected ? (
         <div className="facts">
           <div><dt>Titular</dt><dd>{selected.beneficiaryName}</dd></div>

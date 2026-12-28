@@ -78,11 +78,11 @@ export function CouponsPanel({ session, organizers }: CouponsPanelProps) {
   }
 
   if (!readable) return null;
-  return <section className="card" aria-labelledby="coupons-title">
+  return <section className="mp-admin-section" aria-labelledby="coupons-title">
     <h2 id="coupons-title">Cupons</h2>
     <p className="muted">Gerenciados pela equipe interna. Organizador não publica condições sozinho.</p>
-    {error && <p className="alert" role="alert">{error}</p>}
-    {manageable && <form onSubmit={create} className="form-grid inline">
+    {error && <p className="mp-alert" role="alert">{error}</p>}
+    {manageable && <form onSubmit={create} className="mp-form-grid">
       <label>Código<input required maxLength={64} placeholder="WELCOME10" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} /></label>
       <label>Tipo<select value={discountType} onChange={(e) => setDiscountType(e.target.value as 'PERCENTAGE' | 'FIXED_AMOUNT')}>
         <option value="PERCENTAGE">Percentual (%)</option><option value="FIXED_AMOUNT">Valor em R$ (centavos)</option></select></label>

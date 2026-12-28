@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
 import { ApiError, apiFetch } from '../lib/api';
 import { PermissionBadges, PublicEventCard, type PublicEventView } from './views';
@@ -13,7 +13,7 @@ import { EventManager } from './event-manager';
 import { OnboardingPanel } from './onboarding-panel';
 import { LiveActivationPanel } from './live-activation-panel';
 import { CrmPanel } from './crm/crm-panel';
-import { AdminShell } from './admin-shell';
+import { AdminShell, type AdminModule } from './admin-shell';
 import { AdminSection } from './admin-section';
 import { AdminLogin } from './admin-login';
 
@@ -32,6 +32,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unexpected error';
 }
 
+function PermissionNotice({ id, title, reason }: { id: string; title: string; reason: string }) {
+  return (
+    <section id={id} className="mp-admin-section mp-admin-denied" aria-labelledby={`${id}-denied-title`}>
+      <p className="mp-eyebrow">Sem permissão</p>
+      <h2 id={`${id}-denied-title`}>{title}</h2>
+      <p className="muted">{reason}</p>
+    </section>
+  );
+}
+
 export function Jp2App() {
   const homologacaoMode = process.env.NEXT_PUBLIC_HOMOLOGACAO_MODE === 'true';
   const [session, setSession] = useState<SessionResponse | null>(null);
@@ -45,6 +55,7 @@ export function Jp2App() {
   const [error, setError] = useState<string | null>(null);
   const [slug, setSlug] = useState(homologacaoMode ? 'festival-masterplay-2027' : '');
   const [publicEvent, setPublicEvent] = useState<PublicEventView | null>(null);
+  const [activeId, setActiveId] = useState<string>('overview');
 
   useEffect(() => {
     let active = true;
@@ -83,6 +94,7 @@ export function Jp2App() {
     try {
       await apiFetch<void>('/auth/logout', { method: 'POST', body: {} });
       setSession(null); setOrganizers([]); setEvents([]); setAudit([]); setPublicEvent(null);
+      setActiveId('overview');
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   }
@@ -113,11 +125,35 @@ export function Jp2App() {
     finally { setBusy(false); }
   }
 
+  const permissions = session?.permissions ?? [];
+  const has = (permission: string) => permissions.includes(permission);
+
+  const financeGranted = has('finance.settlements.read') || has('finance.read.internal')
+    || has('finance.provider.manage') || has('finance.accounts.manage') || has('finance.payouts.manage');
+
+  const modules = useMemo<AdminModule[]>(() => [
+    { id: 'overview', label: 'Visão geral', href: '#overview', icon: '◉' },
+    { id: 'organizers', label: 'Organizadores', href: '#organizers', icon: '◈', status: has('organizers.read') ? undefined : 'permission-denied' },
+    { id: 'events', label: 'Eventos', href: '#events', icon: '▤', status: has('events.read.internal') ? undefined : 'permission-denied' },
+    { id: 'coupons', label: 'Cupons', href: '#coupons', icon: '▢', status: has('coupons.read.internal') ? undefined : 'permission-denied' },
+    { id: 'marketing', label: 'Marketing', href: '#marketing', icon: '★' },
+    { id: 'finance', label: 'Financeiro', href: '#finance', icon: '◇', status: financeGranted ? undefined : 'permission-denied' },
+    { id: 'crm', label: 'CRM e onboarding', href: '#crm', icon: '▸' },
+    { id: 'audit', label: 'Auditoria', href: '#audit', icon: '№', status: has('audit.read') ? undefined : 'permission-denied' },
+    { id: 'public', label: 'Consultar público', href: '#public', icon: '◔' },
+    { id: 'reports', label: 'Relatórios', href: '#reports', icon: '▥', status: 'soon' },
+    { id: 'notifications', label: 'Notificações', href: '#notifications', icon: '◐', status: 'soon' },
+    { id: 'security', label: 'Segurança', href: '#security', icon: '▢', status: 'soon' },
+    { id: 'settings', label: 'Configurações', href: '#settings', icon: '⚙', status: 'soon' },
+    { id: 'support', label: 'Suporte', href: '#support', icon: '?', status: 'soon' },
+  ], [session]);
+
+  const soonModules = useMemo(() => modules.filter((module) => module.status === 'soon'), [modules]);
   const mfaPending = Boolean(session?.mfaRequired && !session.user.mfaVerified);
   const panelReady = Boolean(session && !mfaPending);
 
   if (loadingSession) {
-    return <p className="card mp-login-loading">Verificando sessão…</p>;
+    return <p className="mp-login-loading">Verificando sessão…</p>;
   }
 
   if (!session) {
@@ -127,7 +163,7 @@ export function Jp2App() {
           <p className="mp-eyebrow">Painel administrativo</p>
           <h1>Acesso à operação Master PlayX</h1>
           <p className="muted">Identidade, MFA e RBAC são verificados no servidor — nenhuma sessão é persistida pelo front.</p>
-          {error && <div className="alert" role="alert">{error}</div>}
+          {error && <div className="mp-alert" role="alert">{error}</div>}
           <AdminLogin homologacaoMode={homologacaoMode} onSession={setSession} setError={setError} />
         </div>
       </main>
@@ -141,28 +177,40 @@ export function Jp2App() {
       user={{ fullName: session.user.fullName, email: session.user.email, profileTypes: session.user.profileTypes }}
       onLogout={logout}
       onLogoutBusy={busy}
+      modules={modules}
+      activeId={activeId}
+      onNavigate={setActiveId}
     >
-      {error && <div className="alert" role="alert">{error}</div>}
-      {session && (
+      {error && <div className="mp-alert" role="alert">{error}</div>}
+      <section className="mp-admin-session-card" aria-labelledby="session-title">
+        <div className="mp-admin-section-head">
+          <div><h2 id="session-title">Sessão</h2><p>{session.user.email}</p></div>
+          <div className="actions"><button disabled={busy} onClick={refreshSession} className="mp-admin-logout">Rotacionar sessão</button></div>
+        </div>
+        <PermissionBadges permissions={session.permissions} />
+      </section>
+      {mfaPending && (
+        <div className="mp-mfa-box">
+          <h3>Verificação MFA necessária</h3>
+          <AdminLogin session={session} onSession={setSession} setError={setError} />
+        </div>
+      )}
+
+      {panelReady && session && (
         <>
-          <section className="card mp-admin-session-card" aria-labelledby="session-title">
-            <div className="section-heading">
-              <div><h2 id="session-title">Sessão</h2><p>{session.user.email}</p></div>
-              <div className="actions"><button disabled={busy} onClick={refreshSession}>Rotacionar sessão</button></div>
-            </div>
-            <PermissionBadges permissions={session.permissions} />
-            {mfaPending && (
-              <div className="mfa-box">
-                <h3>Verificação MFA necessária</h3>
-                <AdminLogin session={session} onSession={setSession} setError={setError} />
-              </div>
-            )}
-          </section>
-
-          {panelReady && session && <>
+          <div id="overview">
             <AdminDashboard session={session} />
+          </div>
 
-            <AdminSection id="organizers" eyebrow="Organizadores" title="Organizadores no escopo" description="Apenas organizadores aprovados podem criar eventos; os demais ficam bloqueados na criação.">
+          {has('organizers.read') ? (
+            <section id="organizers" className="mp-admin-section" aria-labelledby="organizers-title">
+              <div className="mp-admin-section-head">
+                <div>
+                  <p className="mp-eyebrow">Organizadores</p>
+                  <h2 id="organizers-title">Organizadores no escopo</h2>
+                  <p className="muted mp-admin-section-desc">Apenas organizadores aprovados podem criar eventos; os demais ficam bloqueados na criação.</p>
+                </div>
+              </div>
               {organizers.length ? (
                 <div className="table-wrap">
                   <table>
@@ -178,65 +226,101 @@ export function Jp2App() {
                     </tbody>
                   </table>
                 </div>
-              ) : <p className="muted">Nenhum registro ou permissão de leitura.</p>}
-            </AdminSection>
+              ) : <p className="muted">Nenhum registro no seu escopo.</p>}
+            </section>
+          ) : (
+            <PermissionNotice id="organizers" title="Organizadores" reason="Você não tem a permissão organizers.read — o servidor recusa a leitura desta lista." />
+          )}
 
+          {has('events.read.internal') ? (
             <EventManager session={session} organizers={organizers} />
+          ) : (
+            <PermissionNotice id="events" title="Eventos" reason="Você não tem a permissão events.read.internal — nenhum evento é exibido sem ela." />
+          )}
 
-            {session.permissions.includes('coupons.read.internal') && (
+          {has('coupons.read.internal') ? (
+            <div id="coupons">
               <CouponsPanel session={session} organizers={organizers} />
-            )}
-            <div id="marketing">
-              <MarketingPanel session={session} events={events} />
             </div>
+          ) : (
+            <PermissionNotice id="coupons" title="Cupons" reason="Você não tem a permissão coupons.read.internal — cupons não são exibidos sem ela." />
+          )}
 
+          <div id="marketing">
+            <MarketingPanel session={session} events={events} />
+          </div>
+
+          {financeGranted ? (
             <div id="finance">
-              {session.permissions.includes('finance.settlements.read') && (
-                <FinancePanel session={session} organizers={organizers} events={events} />
-              )}
+              {has('finance.settlements.read') && <FinancePanel session={session} organizers={organizers} events={events} />}
               <AdminFinancePanel session={session} organizers={organizers} />
             </div>
+          ) : (
+            <PermissionNotice id="finance" title="Financeiro" reason="Você não tem permissão de leitura financeira — as telas de repasse, PSP e conciliação ficam bloqueadas." />
+          )}
 
-            <div id="crm">
-              <OnboardingPanel session={session} />
-              <LiveActivationPanel session={session} />
-              <CrmPanel session={session} />
-            </div>
+          <div id="crm">
+            <OnboardingPanel session={session} />
+            <LiveActivationPanel session={session} />
+            <CrmPanel session={session} />
+          </div>
 
-            {session.permissions.includes('audit.read') && (
-              <AdminSection id="audit" eyebrow="Conformidade" title="Trilha de auditoria" description="Leitores operacionais devem informar tipo e ID da entidade. O master pode deixar os filtros vazios.">
-                <form onSubmit={loadAudit} className="form-grid inline">
-                  <label>Tipo<input value={auditType} onChange={(e) => setAuditType(e.target.value)} /></label>
-                  <label>ID da entidade<input placeholder="UUID (obrigatório para operador)" value={auditId} onChange={(e) => setAuditId(e.target.value)} /></label>
-                  <button disabled={busy} type="submit">Carregar auditoria</button>
-                </form>
-                {audit.length > 0 && (
-                  <ul className="audit-list">
-                    {audit.map((item) => (
-                      <li key={item.id}>
-                        <strong>{item.action}</strong>
-                        <span>{item.entityType} · {item.entityId ?? 'sem ID'}</span>
-                        <small>{item.correlationId} · {new Date(item.createdAt).toLocaleString('pt-BR')}</small>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </AdminSection>
-            )}
-
-            <p className="muted">Painel administrativo da operação — criação de eventos, publicação, financeiro, CRM, KYC e auditoria. Compras, pedidos e ingressos do comprador ficam nas rotas públicas autenticadas separadas.</p>
-          </>}
-
-          {(!homologacaoMode || panelReady) && (
-            <section className="card" aria-labelledby="public-title">
-              <h2 id="public-title">Consultar evento publicado</h2>
-              <form onSubmit={findPublicEvent} className="form-grid inline">
-                <label>Slug<input required maxLength={120} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="evento-homologacao" value={slug} onChange={(e) => setSlug(e.target.value)} /></label>
-                <button disabled={busy} type="submit">{homologacaoMode ? 'Consultar evento' : 'Consultar sem sessão'}</button>
+          {has('audit.read') ? (
+            <AdminSection id="audit" eyebrow="Conformidade" title="Trilha de auditoria" description="Leitores operacionais devem informar tipo e ID da entidade. O master pode deixar os filtros vazios.">
+              <form onSubmit={loadAudit} className="mp-form-grid">
+                <label>Tipo<input value={auditType} onChange={(e) => setAuditType(e.target.value)} /></label>
+                <label>ID da entidade<input placeholder="UUID (obrigatório para operador)" value={auditId} onChange={(e) => setAuditId(e.target.value)} /></label>
+                <button disabled={busy} type="submit">Carregar auditoria</button>
               </form>
-              {publicEvent && <PublicEventCard event={publicEvent} />}
+              {audit.length > 0 && (
+                <ul className="audit-list">
+                  {audit.map((item) => (
+                    <li key={item.id}>
+                      <strong>{item.action}</strong>
+                      <span>{item.entityType} · {item.entityId ?? 'sem ID'}</span>
+                      <small>{item.correlationId} · {new Date(item.createdAt).toLocaleString('pt-BR')}</small>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </AdminSection>
+          ) : (
+            <PermissionNotice id="audit" title="Auditoria" reason="Você não tem a permissão audit.read — a trilha de auditoria exige leitura explícita." />
+          )}
+
+          <section id="public" className="mp-admin-section" aria-labelledby="public-title">
+            <p className="mp-eyebrow">Transparência</p>
+            <h2 id="public-title">Consultar evento publicado</h2>
+            <p className="muted mp-admin-section-desc">O evento público renderizado com as mesmas fontes de dados do catálogo — nunca uma cópia inventada.</p>
+            <form onSubmit={findPublicEvent} className="mp-form-grid">
+              <label>Slug<input required maxLength={120} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="evento-homologacao" value={slug} onChange={(e) => setSlug(e.target.value)} /></label>
+              <button disabled={busy} type="submit">{homologacaoMode ? 'Consultar evento' : 'Consultar sem sessão'}</button>
+            </form>
+            {publicEvent && <PublicEventCard event={publicEvent} />}
+          </section>
+
+          {soonModules.length > 0 && (
+            <section className="mp-admin-section mp-soon-section" aria-labelledby="mp-soon-title">
+              <div className="mp-admin-section-head">
+                <div>
+                  <p className="mp-eyebrow">Roadmap</p>
+                  <h2 id="mp-soon-title">Outras áreas</h2>
+                  <p className="muted mp-admin-section-desc">Estas áreas ainda não têm backend ou interface nesta versão — nenhuma delas é exibida como funcional.</p>
+                </div>
+              </div>
+              <div className="mp-soon-grid">
+                {soonModules.map((module) => (
+                  <article key={module.id} className="mp-soon-card" aria-disabled="true">
+                    <span className="mp-soon-icon" aria-hidden="true">{module.icon}</span>
+                    <h3>{module.label}</h3>
+                    <span className="badge">Em breve</span>
+                  </article>
+                ))}
+              </div>
             </section>
           )}
+
+          <p className="mp-admin-footnote">Painel administrativo da operação — criação de eventos, publicação, financeiro, CRM, KYC e auditoria. Compras, pedidos e ingressos do comprador ficam nas rotas públicas autenticadas separadas.</p>
         </>
       )}
     </AdminShell>

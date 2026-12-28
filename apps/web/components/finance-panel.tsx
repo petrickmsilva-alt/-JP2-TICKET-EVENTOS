@@ -198,7 +198,7 @@ export function FinancePanel({
 
   return (
     <>
-      <section className="card" aria-labelledby="finance-title">
+      <section className="mp-admin-section" aria-labelledby="finance-title">
         <div className="section-heading">
           <h2 id="finance-title">Financeiro — declaração do organizador</h2>
           {organizers.length > 1 && (
@@ -207,15 +207,15 @@ export function FinancePanel({
             </select>
           )}
         </div>
-        {error && <p className="alert" role="alert">{error}</p>}
-        {notice && <p className="notice" role="status">{notice}</p>}
+        {error && <p className="mp-alert" role="alert">{error}</p>}
+        {notice && <p className="mp-notice" role="status">{notice}</p>}
         {loading ? <p className="muted">Carregando saldo…</p>
           : balance
             ? <CardsGrid balance={balance} />
             : <p className="muted">Saldo indisponível para este organizador.</p>}
       </section>
 
-      <section className="card" aria-labelledby="finance-report-title">
+      <section className="mp-admin-section" aria-labelledby="finance-report-title">
         <div className="section-heading">
           <h2 id="finance-report-title">Relatório por evento</h2>
           {scopedEvents.length > 1 && (
@@ -229,7 +229,7 @@ export function FinancePanel({
             : <p className="muted">Carregando relatório…</p>}
       </section>
 
-      <section className="card" aria-labelledby="finance-payouts-title">
+      <section className="mp-admin-section" aria-labelledby="finance-payouts-title">
         <h2 id="finance-payouts-title">Repasses</h2>
         {payouts.length === 0 ? <p className="muted">Nenhum repasse solicitado ainda.</p> : (
           <div className="table-wrap">
@@ -252,7 +252,7 @@ export function FinancePanel({
           </div>
         )}
         {canRequest && (
-          <form onSubmit={submitRequest} className="form-grid inline">
+          <form onSubmit={submitRequest} className="mp-form-grid">
             <label>Valor (BRL)<input inputMode="decimal" placeholder="0,00" value={amountBrl} onChange={(e) => setAmountBrl(e.target.value)} required /></label>
             <label>Motivo<input value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={500} /></label>
             <button disabled={busyPayoutId === 'new'} type="submit">Solicitar repasse</button>

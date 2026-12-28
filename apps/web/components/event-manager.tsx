@@ -236,13 +236,13 @@ export function EventManager({ session, organizers }: Props) {
   if (!canRead) return null;
 
   return (
-    <section id="events" className="card mp-events-panel" aria-labelledby="events-title">
+    <section id="events" className="mp-admin-section mp-events-panel" aria-labelledby="events-title">
       <div className="section-heading">
         <h2 id="events-title">Eventos no escopo</h2>
         {canCreate && !showForm && <button type="button" onClick={() => setShowForm(true)}>+ Criar evento</button>}
       </div>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? (
         <p className="muted">Carregando eventos…</p>
       ) : events.length === 0 ? (

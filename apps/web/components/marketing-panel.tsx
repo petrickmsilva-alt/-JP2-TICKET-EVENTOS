@@ -69,10 +69,10 @@ export function MarketingPanel({ session, events }: { session: SessionResponse; 
 
   return (
     <>
-      <section className="card" aria-labelledby="campaigns-title">
+      <section className="mp-admin-section" aria-labelledby="campaigns-title">
         <h2 id="campaigns-title">Campanhas e atribuição</h2>
         <p className="muted">Visitas, pedidos pagos e receita por campanha (top 25, escopo do organizador).</p>
-        {error && <p className="alert" role="alert">{error}</p>}
+        {error && <p className="mp-alert" role="alert">{error}</p>}
         {campaigns === null
           ? <p className="muted">Carregando campanhas…</p>
           : <CampaignTable rows={campaigns} empty="Nenhuma campanha com visitas ou pedidos pagos ainda." />}
@@ -80,7 +80,7 @@ export function MarketingPanel({ session, events }: { session: SessionResponse; 
 
       <FeaturedPanel session={session} events={events} />
 
-      <section className="card" aria-labelledby="event-stats-title">
+      <section className="mp-admin-section" aria-labelledby="event-stats-title">
         <h2 id="event-stats-title">Indicadores por evento</h2>
         {events.length === 0
           ? <p className="muted">Nenhum evento no escopo.</p>

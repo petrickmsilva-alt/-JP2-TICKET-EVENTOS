@@ -151,11 +151,11 @@ function ProviderSection() {
   }
 
   return (
-    <section className="card" aria-labelledby="provider-title">
+    <section className="mp-admin-section" aria-labelledby="provider-title">
       <h2 id="provider-title">Provedor de pagamentos (PSP)</h2>
       <p className="muted">Cadastro de credenciais e ambiente de transferência. Nunca exiba nem registre credenciais — elas são cifradas no servidor. A habilitação LIVE é explícita.</p>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? <p className="muted">Carregando configurações…</p> : (
         <>
           <div className="table-wrap">
@@ -182,7 +182,7 @@ function ProviderSection() {
               </tbody>
             </table>
           </div>
-          <form onSubmit={create} className="form-grid inline">
+          <form onSubmit={create} className="mp-form-grid">
             <h3 className="muted">Cadastrar novo provedor</h3>
             <label>Código<input value={providerCode} onChange={(e) => setProviderCode(e.target.value)} required maxLength={64} placeholder="ex.: test-simulator" /></label>
             <label>Ambiente
@@ -209,7 +209,7 @@ function ProviderSection() {
               if (rotationWebhookSecret.trim()) input.webhookSecret = rotationWebhookSecret.trim();
               if (Object.keys(input).length === 0) { setError('Informe ao menos uma credencial para rotacionar.'); return; }
               void rotate(config, input);
-            }} className="form-grid inline">
+            }} className="mp-form-grid">
               <h3 className="muted">Rotacionar credenciais</h3>
               <label>Provedor
                 <select value={rotateConfigId ?? configs[0]?.id ?? ''} onChange={(e) => setRotateConfigId(e.target.value)}>
@@ -272,10 +272,10 @@ function AccountSection({ session, organizers }: { session: SessionResponse; org
   if (!visible) return null;
 
   return (
-    <section className="card" aria-labelledby="accounts-title">
+    <section className="mp-admin-section" aria-labelledby="accounts-title">
       <h2 id="accounts-title">Contas de recebimento dos organizadores</h2>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? <p className="muted">Carregando contas…</p> : (
         <div className="table-wrap">
           <table>
@@ -358,10 +358,10 @@ function PayoutQueue({ session, organizers }: { session: SessionResponse; organi
   if (!visible) return null;
 
   return (
-    <section className="card" aria-labelledby="queue-title">
+    <section className="mp-admin-section" aria-labelledby="queue-title">
       <h2 id="queue-title">Repasses em andamento / aguardando aprovação</h2>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? <p className="muted">Carregando fila…</p> : active.length === 0 ? (
         <p className="muted">Nenhum repasse em andamento.</p>
       ) : (
@@ -409,9 +409,9 @@ function Reconciliation({ organizers }: { organizers: OrganizerRef[] }) {
   }, []);
 
   return (
-    <section className="card" aria-labelledby="recon-title">
+    <section className="mp-admin-section" aria-labelledby="recon-title">
       <h2 id="recon-title">Conciliação PSP</h2>
-      {error && <p className="alert" role="alert">{error}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
       {loading ? <p className="muted">Carregando conciliação…</p> : report ? (
         <>
           <dl className="facts">

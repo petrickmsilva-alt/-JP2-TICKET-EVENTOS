@@ -113,7 +113,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           <h2 id="mp-newsletter-title" style={{ marginTop: 10 }}>Receba novidades e ofertas</h2>
           <p>Nenhum envio ocorre sem consentimento explícito. Você pode descadastrar a qualquer momento.</p>
           <div className="mp-stack">
-            <NewsletterForm compact />
+            <NewsletterForm compact bare />
           </div>
         </div>
       </section>

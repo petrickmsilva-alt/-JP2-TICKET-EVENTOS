@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PublicEventSummary, PublicListFilters } from '../lib/marketplace';
 import { fetchMarketplace, fetchMarketplaceCities } from '../lib/marketplace';
 import { NewsletterForm } from './newsletter-form';
+import { eventShortDate, priceLabel } from '../lib/marketplace-format';
 
 export interface InitialCatalogFilters {
   q?: string | undefined;
@@ -26,22 +27,6 @@ function reaisToCents(value: string | undefined): number | undefined {
   return Math.round(reais * 100);
 }
 
-function eventDate(iso: string): string {
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
-  } catch { return ''; }
-}
-
-function priceLabel(event: PublicEventSummary): string {
-  if (event.salePhase === 'sold_out') return 'Esgotado';
-  if (event.salePhase === 'closed') return 'Encerrado';
-  if (event.salePhase === 'pre_sale') return 'Pré-venda';
-  if (event.free) return 'Grátis';
-  return `A partir de R$ ${(event.minPriceCents / 100).toFixed(2).replace('.', ',')}`;
-}
-
 function salePhaseLabel(event: PublicEventSummary): string {
   switch (event.salePhase) {
     case 'pre_sale': return 'Pré-venda';
@@ -49,6 +34,12 @@ function salePhaseLabel(event: PublicEventSummary): string {
     case 'closed': return 'Encerrado';
     default: return event.isFeatured ? 'Em destaque' : 'Disponível';
   }
+}
+
+function badgeClass(event: PublicEventSummary): string {
+  if (event.salePhase === 'sold_out' || event.salePhase === 'closed') return 'mp-badge--muted';
+  if (event.salePhase === 'pre_sale') return 'mp-badge--muted';
+  return 'mp-badge--success';
 }
 
 function replaceUrlParams(params: Record<string, string>) {
@@ -163,13 +154,16 @@ export function PublicCatalog({
   const hasFilters = Boolean(submitted || categoryCode || city || state || freeOnly || priceFromCents !== undefined || priceToCents !== undefined || sort !== 'relevance');
 
   return <>
-    {!hideHero && <header className="hero">
-      <p className="eyebrow">MASTERPLAY · INGRESSOS</p>
-      <h1>Eventos disponíveis</h1>
-      <p>Encontre e reserve seus ingressos para corridas, shows, congressos, gastronomia e experiências.</p>
+    {!hideHero && <header className="mp-hero">
+      <div className="mp-hero-bg" aria-hidden="true" />
+      <div className="mp-hero-inner">
+        <p className="mp-eyebrow">Explorar eventos</p>
+        <h1>Eventos disponíveis</h1>
+        <p className="mp-hero-sub">Encontre e reserve seus ingressos para corridas, shows, congressos, gastronomia e experiências.</p>
+      </div>
     </header>}
 
-    <form className="card form-grid inline marketplace-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(query.trim()); }}>
+    <form className="mp-catalog-filters" onSubmit={(event) => { event.preventDefault(); setSubmitted(query.trim()); }}>
       <label>Buscar<input aria-label="Buscar eventos" type="search" placeholder="Nome, cidade, organizador…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <label>Categoria<select aria-label="Categoria" value={categoryCode} onChange={(event) => setCategoryCode(event.target.value)}>
         <option value="">Todas</option>
@@ -185,13 +179,13 @@ export function PublicCatalog({
       <label>Preço mín.<input aria-label="Preço mínimo" type="text" placeholder="0,00" inputMode="decimal" value={priceFrom} onChange={(event) => setPriceFrom(event.target.value)} /></label>
       <label>Preço máx.<input aria-label="Preço máximo" type="text" placeholder="999,00" inputMode="decimal" value={priceTo} onChange={(event) => setPriceTo(event.target.value)} /></label>
       <label className="checkbox-label"><input type="checkbox" checked={freeOnly} onChange={(event) => setFreeOnly(event.target.checked)} /> Gratuito</label>
-      <div className="actions">
+      <div className="mp-catalog-actions">
         <button type="submit">Buscar</button>
         {hasFilters && <button type="button" className="secondary" onClick={reset}>Limpar filtros</button>}
       </div>
     </form>
 
-    <aside aria-label="Navegação rápida" className="marketplace-side">
+    <aside aria-label="Navegação rápida" className="mp-catalog-side">
       <section><h2>Categorias</h2><ul>
         <li><Link href="/"><strong className={!categoryCode && !city && !state ? 'active' : undefined}>Todos</strong></Link></li>
         {categories.map((category) => <li key={category.code}><Link href={`/categorias/${encodeURIComponent(category.code)}`}>{category.name} <span className="muted">({category.eventCount})</span></Link></li>)}
@@ -201,20 +195,29 @@ export function PublicCatalog({
       </ul>}</section>
     </aside>
 
-    {error && <p className="alert" role="alert">{error}</p>}
-    {loading && items.length === 0 ? <p className="card">Carregando eventos…</p> : <section aria-label="Resultados">
-      <p className="muted">{total > 0 ? `${total.toLocaleString('pt-BR')} evento${total === 1 ? '' : 's'} encontrado${total === 1 ? '' : 's'}` : ''}</p>
-      {items.length === 0 ? <section className="card"><h2>Nenhum evento encontrado</h2><p className="muted">Tente outro termo de busca ou limpe os filtros.</p></section> : <div className="catalog-grid">
-        {items.map((event) => <Link className="event-card" key={event.id} href={`/eventos/${event.slug}`}>
-          <p className="eyebrow">{event.isFictitious ? 'HOMOLOGAÇÃO · ' : ''}{event.category.name}</p>
-          <h2>{event.title}</h2>
-          <p>{eventDate(event.startsAt)}</p>
-          <p className="muted">{event.venue.name} · {event.venue.city}/{event.venue.state}</p>
-          <p className="price-line">{priceLabel(event)} <span className="muted">· {event.availableQuantity} disponível{event.availableQuantity === 1 ? '' : 's'}</span></p>
-          <span className={`badge${event.salePhase === 'sold_out' || event.salePhase === 'closed' ? ' badge--muted' : ''}`}>{salePhaseLabel(event)}</span>
-        </Link>)}
+    {error && <p className="mp-alert" role="alert">{error}</p>}
+    {loading && items.length === 0 ? <p className="mp-catalog-count" role="status">Carregando eventos…</p> : <section aria-label="Resultados">
+      <p className="mp-catalog-count">{total > 0 ? `${total.toLocaleString('pt-BR')} evento${total === 1 ? '' : 's'} encontrado${total === 1 ? '' : 's'}` : ''}</p>
+      {items.length === 0 ? <section className="mp-catalog-empty"><h2>Nenhum evento encontrado</h2><p className="muted">Tente outro termo de busca ou limpe os filtros.</p></section> : <div className="mp-catalog-grid">
+        {items.map((event) => (
+          <Link className="mp-ev" key={event.id} href={`/eventos/${event.slug}`}>
+            <div className="mp-ev-banner">
+              <time dateTime={event.startsAt}>{eventShortDate(event.startsAt)}</time>
+            </div>
+            <div className="mp-ev-body">
+              <span className="mp-ev-cat">{event.isFictitious ? 'Homologação · ' : ''}{event.category.name}</span>
+              <h2 className="mp-ev-title">{event.title}</h2>
+              <p className="mp-ev-meta">{event.venue.name} · {event.venue.city}/{event.venue.state}</p>
+            </div>
+            <div className="mp-ev-foot">
+              <span className="mp-ev-price">{priceLabel(event)}</span>
+              <span className={`badge ${badgeClass(event)}`}>{salePhaseLabel(event)}</span>
+            </div>
+            <span className="muted" style={{ fontSize: '0.82rem' }}>{event.availableQuantity.toLocaleString('pt-BR')} disponível{event.availableQuantity === 1 ? '' : 's'}</span>
+          </Link>
+        ))}
       </div>}
-      {nextCursor && <button className="secondary" disabled={loadingMore} onClick={() => void load(false, nextCursor)}>{loadingMore ? 'Carregando…' : 'Carregar mais eventos'}</button>}
+      {nextCursor && <button className="secondary mp-catalog-more" disabled={loadingMore} onClick={() => void load(false, nextCursor)}>{loadingMore ? 'Carregando…' : 'Carregar mais eventos'}</button>}
     </section>}
 
     <NewsletterForm />

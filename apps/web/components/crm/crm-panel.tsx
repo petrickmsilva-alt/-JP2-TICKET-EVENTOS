@@ -33,7 +33,7 @@ export function CrmPanel({ session }: { session: SessionResponse }) {
   const canInternalReports = session.permissions.includes('crm.admin.manage');
 
   if (visible.length === 0) {
-    return <section className="card" aria-labelledby="crm-title"><h2 id="crm-title">CRM</h2><p className="muted">Sem permissões de CRM nesta conta.</p></section>;
+    return <section className="mp-admin-section" aria-labelledby="crm-title"><h2 id="crm-title">CRM</h2><p className="muted">Sem permissões de CRM nesta conta.</p></section>;
   }
 
   return (

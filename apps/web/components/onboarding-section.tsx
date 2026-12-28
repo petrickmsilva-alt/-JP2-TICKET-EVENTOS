@@ -90,7 +90,7 @@ export function OnboardingSection({ session, organizers }: { session: SessionRes
   }
 
   return (
-    <section className="card" aria-labelledby="onboarding-section-title">
+    <section className="mp-admin-section" aria-labelledby="onboarding-section-title">
       <div className="section-heading">
         <h2 id="onboarding-section-title">Habilitação financeira</h2>
         {organizers.length > 1 && (
@@ -99,8 +99,8 @@ export function OnboardingSection({ session, organizers }: { session: SessionRes
           </select>
         )}
       </div>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? <p className="muted">Carregando habilitação…</p> : detail ? (
         <>
           <dl className="facts">
@@ -111,18 +111,18 @@ export function OnboardingSection({ session, organizers }: { session: SessionRes
           </dl>
 
           {detail.onboardingStatus === 'APPROVED' ? (
-            <p className="notice">Habilitado para repasse. Crie a conta de recebimento abaixo para habilitá-la.</p>
+            <p className="mp-notice">Habilitado para repasse. Crie a conta de recebimento abaixo para habilitá-la.</p>
           ) : detail.onboardingStatus === 'REQUIRES_ACTION' ? (
-            <p className="alert" role="alert">Requer ação da equipe — acompanhe as correções abaixo. Repasses estão bloqueados.</p>
+            <p className="mp-alert" role="alert">Requer ação da equipe — acompanhe as correções abaixo. Repasses estão bloqueados.</p>
           ) : (
             <p className="muted">A habilitação está em andamento — repasses estão bloqueados até a aprovação do cadastro.</p>
           )}
 
-          {kyc && kyc.status === 'REQUIRES_ACTION' && <p className="alert" role="alert">Validação KYC requer ação adicional da equipe.</p>}
+          {kyc && kyc.status === 'REQUIRES_ACTION' && <p className="mp-alert" role="alert">Validação KYC requer ação adicional da equipe.</p>}
           {kyc && kyc.status === 'MANUAL_REVIEW' && <p className="muted">Caso KYC em revisão manual.</p>}
 
           {canCorrect && (
-            <form onSubmit={submitCorrection} className="form-grid inline">
+            <form onSubmit={submitCorrection} className="mp-form-grid">
               <h3 className="muted">Solicitar correção cadastral</h3>
               <label>Motivo<input value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} maxLength={2000} /></label>
               <button disabled={busy || !reason.trim()} type="submit">Solicitar correção</button>

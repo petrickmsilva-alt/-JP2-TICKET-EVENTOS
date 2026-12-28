@@ -35,7 +35,7 @@ export function FavoriteButton({ eventId }: { eventId: string }) {
   }, [session, eventId]);
 
   if (session === undefined) return <p className="muted">Verificando sessão…</p>;
-  if (session === null) return <section className="card"><p className="muted">Entre com sua conta para salvar eventos em favoritos.</p></section>;
+  if (session === null) return <section className="mp-info-panel"><p className="muted">Entre com sua conta para salvar eventos em favoritos.</p></section>;
 
   async function toggle() {
     setBusy(true); setError(null);
@@ -47,12 +47,12 @@ export function FavoriteButton({ eventId }: { eventId: string }) {
     } finally { setBusy(false); }
   }
 
-  return <section className="card" aria-labelledby="favorite-title">
+  return <section className="mp-info-panel" aria-labelledby="favorite-title">
     <h2 id="favorite-title">Favoritos</h2>
     <p className="muted">Salve eventos para acompanhar novidades e preparar compras.</p>
     <button type="button" className={favorite ? 'secondary' : undefined} disabled={busy} onClick={() => void toggle()}>
       {busy ? 'Salvando…' : favorite ? 'Remover dos favoritos' : 'Salvar nos favoritos'}
     </button>
-    {error && <p className="alert" role="alert">{error}</p>}
+    {error && <p className="mp-alert" role="alert">{error}</p>}
   </section>;
 }

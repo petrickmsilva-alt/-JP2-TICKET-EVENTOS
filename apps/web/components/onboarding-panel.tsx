@@ -197,7 +197,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
 
   return (
     <>
-      <section className="card" aria-labelledby="onboarding-title">
+      <section className="mp-admin-section" aria-labelledby="onboarding-title">
         <div className="section-heading">
           <h2 id="onboarding-title">Habilitação de organizadores (cadastro e KYC)</h2>
           <select aria-label="Status cadastral" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setSelectedId(null); }}>
@@ -210,8 +210,8 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
             <option value="REQUIRES_ACTION">Requer ação</option>
           </select>
         </div>
-        {error && <p className="alert" role="alert">{error}</p>}
-        {notice && <p className="notice" role="status">{notice}</p>}
+        {error && <p className="mp-alert" role="alert">{error}</p>}
+        {notice && <p className="mp-notice" role="status">{notice}</p>}
         {loading ? <p className="muted">Carregando fila de habilitação…</p> : data ? (
           <>
             <dl className="facts">
@@ -243,7 +243,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       </section>
 
       {selectedItem && detail && (
-        <section className="card" aria-labelledby="onboarding-detail-title">
+        <section className="mp-admin-section" aria-labelledby="onboarding-detail-title">
           <h2 id="onboarding-detail-title">Detalhe — {selectedItem.tradeName ?? selectedItem.legalName}</h2>
           <dl className="facts">
             <div><dt>Cadastro</dt><dd>{ONS_LABEL[detail.onboardingStatus] ?? detail.onboardingStatus}</dd></div>
@@ -256,7 +256,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
 
           {canManage && (
             <form className="form-grid" onSubmit={(event) => event.preventDefault()}>
-              <div className="form-grid inline">
+              <div className="mp-form-grid">
                 <button type="button" disabled={busy !== null} onClick={() => void act('approve')}>Aprovar</button>
                 <button type="button" className="secondary" disabled={busy !== null} onClick={() => void act('reject')}>Rejeitar</button>
                 <button type="button" className="secondary" disabled={busy !== null} onClick={() => void act('complement')}>Solicitar complementação</button>
@@ -270,7 +270,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
           )}
 
           {canManage && detail.kyc && (
-            <div className="form-grid inline">
+            <div className="mp-form-grid">
               <button type="button" disabled={busy !== null} onClick={() => void simulateKyc('PASSED')}>Simular KYC aprovado (TEST)</button>
               <button type="button" className="secondary" disabled={busy !== null} onClick={() => void simulateKyc('FAILED')}>Simular KYC rejeitado (TEST)</button>
               <button type="button" className="secondary" disabled={busy !== null} onClick={() => void simulateKyc('REQUIRES_ACTION')}>Simular KYC requer ação (TEST)</button>
@@ -280,7 +280,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
           )}
 
           {canManage && (
-            <form onSubmit={submitRegistration} className="form-grid inline">
+            <form onSubmit={submitRegistration} className="mp-form-grid">
               <h3 className="muted">Atualizar dados cadastral</h3>
               <label>Tipo<select value={regForm.registrationType} onChange={(e) => setRegForm((prev) => ({ ...prev, registrationType: e.target.value }))}><option value="PJ">PJ</option><option value="PF">PF</option></select></label>
               <label>Representante<input value={regForm.representativeName} onChange={(e) => setRegForm((prev) => ({ ...prev, representativeName: e.target.value }))} maxLength={200} /></label>
@@ -290,7 +290,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
             </form>
           )}
 
-          <form onSubmit={submitCorrection} className="form-grid inline">
+          <form onSubmit={submitCorrection} className="mp-form-grid">
             <h3 className="muted">Solicitar correção cadastral</h3>
             <label>Motivo<input value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} required minLength={3} maxLength={2000} /></label>
             <button disabled={busy !== null} type="submit">Solicitar correção</button>
