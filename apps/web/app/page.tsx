@@ -1,13 +1,23 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PublicCatalog, type InitialCatalogFilters } from '../components/public-catalog';
-import { FeaturedStrip } from '../components/featured-strip';
+import { NewsletterForm } from '../components/newsletter-form';
+import { MpHero } from '../components/premium/mp-hero';
+import { MpCategories } from '../components/premium/mp-categories';
+import { MpFeatured } from '../components/premium/mp-featured';
+import { MpInstitutional, MpOrganizersCta } from '../components/premium/mp-sections';
 import { fetchFeaturedServer, fetchCategoriesServer } from '../lib/marketplace';
 
 export const metadata: Metadata = {
-  title: 'Eventos e ingressos',
-  description: 'Encontre e reserve ingressos para shows, corridas, congressos, festas e experiências.',
+  title: 'Eventos e experiências',
+  description: 'Corridas, shows, festivais, congressos e experiências em Goiânia e em todo o Brasil. Inscreva-se com segurança.',
   alternates: { canonical: '/' },
+  openGraph: {
+    title: 'Master PlayX · Eventos e experiências',
+    description: 'Corridas, shows, festivais, congressos e experiências.',
+    url: '/',
+    type: 'website',
+  },
 };
 
 interface CatalogSearchParams {
@@ -36,17 +46,46 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const params = await searchParams;
   const initialFilters = parseInitialFilters(params);
   const [featured, categories] = await Promise.all([fetchFeaturedServer(), fetchCategoriesServer()]);
-  return <main className="container">
-    <FeaturedStrip events={featured?.items ?? []} />
-    <nav className="actions" aria-label="Navegação">
-      <Link href="/">Catálogo</Link>
-      <Link href="/favoritos">Favoritos</Link>
-      <Link href="/pedidos">Meus pedidos</Link>
-      <Link href="/ingressos">Meus ingressos</Link>
-    </nav>
-    <PublicCatalog
-      initialFilters={initialFilters}
-      initialCategories={categories?.items ?? []}
-    />
-  </main>;
+  const eventCounts: Record<string, number> = {};
+  for (const category of categories?.items ?? []) eventCounts[category.code] = category.eventCount;
+  const featuredEvents = featured?.items ?? [];
+
+  return (
+    <main>
+      <MpHero featuredCount={featuredEvents.length} />
+
+      <MpCategories eventCounts={eventCounts} />
+
+      <MpFeatured events={featuredEvents} />
+
+      <section className="mp-section mp-stack" id="catalogo" aria-labelledby="mp-catalog-title">
+        <div className="mp-section-head">
+          <div>
+            <p className="mp-eyebrow">Catálogo</p>
+            <h2 id="mp-catalog-title">Explore eventos</h2>
+          </div>
+          <p>
+            Busca, filtros combináveis, ordenação e estados de vazio — o catálogo é a porta de entrada do público.{' '}
+            <Link href="/#catalogo" style={{ color: 'var(--mp-accent)' }}>Compartilhe a URL para reusar os filtros</Link>
+          </p>
+        </div>
+        <PublicCatalog hideHero initialFilters={initialFilters} initialCategories={categories?.items ?? []} />
+      </section>
+
+      <MpInstitutional />
+
+      <MpOrganizersCta />
+
+      <section className="mp-section" aria-labelledby="mp-newsletter-title">
+        <div className="mp-panel">
+          <p className="mp-eyebrow">Novidades</p>
+          <h2 id="mp-newsletter-title" style={{ marginTop: 10 }}>Receba novidades e ofertas</h2>
+          <p>Nenhum envio ocorre sem consentimento explícito. Você pode descadastrar a qualquer momento.</p>
+          <div className="mp-stack">
+            <NewsletterForm compact />
+          </div>
+        </div>
+      </section>
+    </main>
+  );
 }
