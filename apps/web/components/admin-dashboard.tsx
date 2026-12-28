@@ -111,7 +111,7 @@ export function AdminDashboard({ session }: Props) {
   if (!canReadEvents && !canReadFinance && !canReadOrders) return null;
 
   return (
-    <section className="card" aria-labelledby="overview-title">
+    <section id="overview" className="card mp-dashboard" aria-labelledby="overview-title">
       <h2 id="overview-title">Visão geral do negócio</h2>
       <p className="muted">
         Números reais da API — nenhuma fonte inventada. Cobertura: até 100 registros no seu escopo.

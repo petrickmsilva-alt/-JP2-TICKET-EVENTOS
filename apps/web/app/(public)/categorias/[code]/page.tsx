@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { fetchCategoriesServer, fetchMarketplaceServer } from '../../../lib/marketplace';
+import { fetchCategoriesServer, fetchMarketplaceServer } from '../../../../lib/marketplace';
 
 function eventDate(iso: string): string {
   try {

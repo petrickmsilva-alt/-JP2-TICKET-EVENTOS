@@ -84,6 +84,20 @@ export function EventManager({ session, organizers }: Props) {
   const [batchStartsAt, setBatchStartsAt] = useState('');
   const [suspendReasons, setSuspendReasons] = useState<Record<string, string>>({});
   const [showForm, setShowForm] = useState(false);
+  const [wizardStep, setWizardStep] = useState(1);
+  const [categoryOptions, setCategoryOptions] = useState<{ code: string; name: string }[]>([]);
+
+  // Fetch the category list (public, no session required) for the wizard datalist.
+  useEffect(() => {
+    if (!showForm) return;
+    let active = true;
+    void import('../lib/marketplace').then((lib) => lib.fetchMarketplaceCategories())
+      .then((result) => {
+        if (active) setCategoryOptions(result.items.map((item) => ({ code: item.code, name: item.name })));
+      })
+      .catch(() => { /* The datalist is a convenience; the field remains editable. */ });
+    return () => { active = false; };
+  }, [showForm]);
 
   const canManageEvent = canSubmit || canApprove || canPublish || canSuspend;
 
@@ -210,6 +224,7 @@ export function EventManager({ session, organizers }: Props) {
       setNotice(`Evento "${title.trim()}" criado como rascunho.`);
       setTitle(''); setDescription(''); setStartsAt(''); setSalesStartsAt(''); setBatchStartsAt('');
       setShowForm(false);
+      setWizardStep(1);
       await load();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -221,7 +236,7 @@ export function EventManager({ session, organizers }: Props) {
   if (!canRead) return null;
 
   return (
-    <section className="card" aria-labelledby="events-title">
+    <section id="events" className="card mp-events-panel" aria-labelledby="events-title">
       <div className="section-heading">
         <h2 id="events-title">Eventos no escopo</h2>
         {canCreate && !showForm && <button type="button" onClick={() => setShowForm(true)}>+ Criar evento</button>}
@@ -284,35 +299,96 @@ export function EventManager({ session, organizers }: Props) {
       )}
 
       {canCreate && showForm && (
-        <form onSubmit={create} className="form-grid" aria-labelledby="create-title">
-          <h3 id="create-title">Criar evento (rascunho)</h3>
-          <label>Organizador aprovado
-            <select value={organizerId} onChange={(e) => setOrganizerId(e.target.value)} required>
-              {approvedOrganizers.length === 0 && <option value="">Nenhum organizador aprovado</option>}
-              {approvedOrganizers.map((o) => <option key={o.id} value={o.id}>{o.tradeName ?? o.legalName}</option>)}
-            </select>
-          </label>
-          <p className="muted">Somente organizadores com status APPROVED podem criar eventos (a API recusa os demais).</p>
-          <label>Nome do evento<input required maxLength={180} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="ex.: Corrida Cerrado Run" /></label>
-          <label>Descrição<textarea rows={3} maxLength={10000} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
-          <label>Categoria (código backend)<input required maxLength={80} value={categoryCode} onChange={(e) => setCategoryCode(e.target.value)} placeholder="ex.: ESPORTES" /></label>
-          <label>Início<input type="datetime-local" required value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></label>
-          <label>Início das vendas<input type="datetime-local" required value={salesStartsAt} onChange={(e) => setSalesStartsAt(e.target.value)} /></label>
-          <label>Local (nome)<input required maxLength={160} value={venueName} onChange={(e) => setVenueName(e.target.value)} placeholder="ex.: Arena Cerrado Run" /></label>
-          <label>Cidade<input required maxLength={120} value={venueCity} onChange={(e) => setVenueCity(e.target.value)} /></label>
-          <label>Estado (sigla)<input required maxLength={2} value={venueState} onChange={(e) => setVenueState(e.target.value)} /></label>
-          <label>Fuso horário<input required maxLength={64} value={timezone} onChange={(e) => setTimezone(e.target.value)} /></label>
-          <label>Setor<input required maxLength={120} value={sectorName} onChange={(e) => setSectorName(e.target.value)} /></label>
-          <label>Capacidade do setor<input inputMode="numeric" required maxLength={7} value={sectorCapacity} onChange={(e) => setSectorCapacity(e.target.value)} /></label>
-          <label>Ticket type (nome)<input required maxLength={120} value={ticketName} onChange={(e) => setTicketName(e.target.value)} /></label>
-          <label>Preço do ticket (R$)<input inputMode="decimal" required maxLength={12} value={ticketPriceBrl} onChange={(e) => setTicketPriceBrl(e.target.value)} placeholder="50,00" /></label>
-          <label>Lote (nome)<input required maxLength={120} value={batchName} onChange={(e) => setBatchName(e.target.value)} /></label>
-          <label>Preço do lote (R$)<input inputMode="decimal" required maxLength={12} value={batchPriceBrl} onChange={(e) => setBatchPriceBrl(e.target.value)} placeholder="50,00" /></label>
-          <label>Quantidade do lote<input inputMode="numeric" required maxLength={7} value={batchQuantity} onChange={(e) => setBatchQuantity(e.target.value)} /></label>
-          <label>Início das vendas do lote (vazio = inicia com as vendas do evento)<input type="datetime-local" value={batchStartsAt} onChange={(e) => setBatchStartsAt(e.target.value)} /></label>
-          <div className="actions">
-            <button type="submit" disabled={busy === 'create' || approvedOrganizers.length === 0}>Criar rascunho</button>
-            <button type="button" className="secondary" onClick={() => setShowForm(false)}>Cancelar</button>
+        <form onSubmit={create} className="mp-wizard" aria-labelledby="create-title">
+          <div className="mp-wizard-head">
+            <h3 id="create-title">Criar evento (rascunho)</h3>
+            <button type="button" className="secondary" onClick={() => { setShowForm(false); setWizardStep(1); }}>Fechar</button>
+          </div>
+          <ol className="mp-wizard-steps" aria-label="Etapas de criação">
+            {[1, 2, 3, 4].map((step) => (
+              <li key={step} className={step === wizardStep ? 'is-active' : step < wizardStep ? 'is-done' : ''} aria-current={step === wizardStep ? 'step' : undefined}>
+                <span aria-hidden="true">{step}</span>
+                <small>{['Tipo e categoria', 'Informações', 'Ingressos e lotes', 'Revisão'][step - 1]}</small>
+              </li>
+            ))}
+          </ol>
+
+          {wizardStep === 1 && (
+            <div className="mp-wizard-body">
+              <h4>Categoria e organizador</h4>
+              <label>Organizador aprovado
+                <select value={organizerId} onChange={(e) => setOrganizerId(e.target.value)} required>
+                  {approvedOrganizers.length === 0 && <option value="">Nenhum organizador aprovado</option>}
+                  {approvedOrganizers.map((o) => <option key={o.id} value={o.id}>{o.tradeName ?? o.legalName}</option>)}
+                </select>
+              </label>
+              <p className="muted">Somente organizadores com status APPROVED podem criar eventos (a API recusa os demais).</p>
+              <label>Categoria (código backend)
+                <input required maxLength={80} list="mp-category-codes" value={categoryCode} onChange={(e) => setCategoryCode(e.target.value)} placeholder="ex.: ESPORTES" />
+                <datalist id="mp-category-codes">
+                  {categoryOptions.map((option) => <option key={option.code} value={option.code}>{option.name}</option>)}
+                </datalist>
+              </label>
+            </div>
+          )}
+
+          {wizardStep === 2 && (
+            <div className="mp-wizard-body">
+              <h4>Informações gerais</h4>
+              <label>Nome do evento<input required maxLength={180} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="ex.: Corrida Cerrado Run" /></label>
+              <label>Descrição<textarea rows={3} maxLength={10000} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+              <label>Início<input type="datetime-local" required value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></label>
+              <label>Início das vendas<input type="datetime-local" required value={salesStartsAt} onChange={(e) => setSalesStartsAt(e.target.value)} /></label>
+              <label>Local (nome)<input required maxLength={160} value={venueName} onChange={(e) => setVenueName(e.target.value)} placeholder="ex.: Arena Cerrado Run" /></label>
+              <label>Cidade<input required maxLength={120} value={venueCity} onChange={(e) => setVenueCity(e.target.value)} /></label>
+              <label>Estado (sigla)<input required maxLength={2} value={venueState} onChange={(e) => setVenueState(e.target.value)} /></label>
+              <label>Fuso horário<input required maxLength={64} value={timezone} onChange={(e) => setTimezone(e.target.value)} /></label>
+            </div>
+          )}
+
+          {wizardStep === 3 && (
+            <div className="mp-wizard-body">
+              <h4>Ingressos e lotes</h4>
+              <label>Setor<input required maxLength={120} value={sectorName} onChange={(e) => setSectorName(e.target.value)} /></label>
+              <label>Capacidade do setor<input inputMode="numeric" required maxLength={7} value={sectorCapacity} onChange={(e) => setSectorCapacity(e.target.value)} /></label>
+              <label>Ingresso (nome)<input required maxLength={120} value={ticketName} onChange={(e) => setTicketName(e.target.value)} /></label>
+              <label>Preço do ingresso (R$)<input inputMode="decimal" required maxLength={12} value={ticketPriceBrl} onChange={(e) => setTicketPriceBrl(e.target.value)} placeholder="50,00" /></label>
+              <label>Lote (nome)<input required maxLength={120} value={batchName} onChange={(e) => setBatchName(e.target.value)} /></label>
+              <label>Preço do lote (R$)<input inputMode="decimal" required maxLength={12} value={batchPriceBrl} onChange={(e) => setBatchPriceBrl(e.target.value)} placeholder="50,00" /></label>
+              <label>Quantidade do lote<input inputMode="numeric" required maxLength={7} value={batchQuantity} onChange={(e) => setBatchQuantity(e.target.value)} /></label>
+              <label>Início das vendas do lote (vazio = inicia com as vendas do evento)<input type="datetime-local" value={batchStartsAt} onChange={(e) => setBatchStartsAt(e.target.value)} /></label>
+              <p className="muted"><strong>Lacuna de backend registrada:</strong> imagens e materiais, formulários de participantes e divulgação não têm suporte no contrato de criação. Publicação acontece depois no fluxo de revisão/aprovação — esta etapa cria o rascunho, não publica.</p>
+            </div>
+          )}
+
+          {wizardStep === 4 && (
+            <div className="mp-wizard-body">
+              <h4>Revisão</h4>
+              <dl className="mp-wizard-review">
+                <div><dt>Organizador</dt><dd>{approvedOrganizers.find((o) => o.id === organizerId)?.tradeName ?? approvedOrganizers.find((o) => o.id === organizerId)?.legalName ?? '—'}</dd></div>
+                <div><dt>Categoria</dt><dd>{categoryCode || '—'}</dd></div>
+                <div><dt>Evento</dt><dd>{title || '—'}</dd></div>
+                <div><dt>Local</dt><dd>{venueName || '—'} · {venueCity}/{venueState}</dd></div>
+                <div><dt>Início</dt><dd>{startsAt || '—'}</dd></div>
+                <div><dt>Vendas</dt><dd>{salesStartsAt || '—'}</dd></div>
+                <div><dt>Setor</dt><dd>{sectorName} · capacidade {sectorCapacity}</dd></div>
+                <div><dt>Ingresso</dt><dd>{ticketName} · {ticketPriceBrl}</dd></div>
+                <div><dt>Lote</dt><dd>{batchName} · {batchPriceBrl} · {batchQuantity} unid.</dd></div>
+              </dl>
+              <p className="muted">O rascunho é criado no servidor e segue o fluxo <strong>submit → approve → publish</strong> para ir ao ar. Nenhuma publicação automática.</p>
+            </div>
+          )}
+
+          <div className="mp-wizard-actions">
+            {wizardStep > 1 && (
+              <button type="button" className="secondary" onClick={() => setWizardStep((step) => step - 1)}>← Voltar</button>
+            )}
+            {wizardStep < 4 ? (
+              <button type="button" onClick={() => setWizardStep((step) => step + 1)}>Próximo →</button>
+            ) : (
+              <button type="submit" disabled={busy === 'create' || approvedOrganizers.length === 0}>{busy === 'create' ? 'Criando…' : 'Criar rascunho'}</button>
+            )}
+            <button type="button" className="secondary" onClick={() => { setShowForm(false); setWizardStep(1); }}>Cancelar</button>
           </div>
         </form>
       )}

@@ -9,7 +9,7 @@ import { useState, type FormEvent } from 'react';
  * The search navigates to the catalog with `?q=` (shareable URL), so the
  * discovery surface is a real query, not a visual effect.
  */
-export function MpHero({ featuredCount = 0 }: { featuredCount?: number }) {
+export function MpHero({ featuredCount = 0, stats = { categories: 0, upcoming: 0 } }: { featuredCount?: number; stats?: { categories: number; upcoming: number } }) {
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [city, setCity] = useState('');
@@ -69,16 +69,16 @@ export function MpHero({ featuredCount = 0 }: { featuredCount?: number }) {
         </div>
         <dl className="mp-stats" aria-label="Sinais da plataforma">
           <div className="mp-stat">
-            <dt>Categorias ativas</dt>
-            <dd>{featuredCount > 0 ? `${featuredCount}+` : '—'}</dd>
+            <dt>Eventos em destaque</dt>
+            <dd>{featuredCount > 0 ? featuredCount : '—'}</dd>
+          </div>
+          <div className="mp-stat">
+            <dt>Próximos eventos</dt>
+            <dd>{stats.upcoming > 0 ? stats.upcoming : '—'}</dd>
           </div>
           <div className="mp-stat">
             <dt>Modo atual</dt>
             <dd><small>Homologação · sem pagamentos reais</small></dd>
-          </div>
-          <div className="mp-stat">
-            <dt>Organizador</dt>
-            <dd><small>Do cartaz ao check-in</small></dd>
           </div>
         </dl>
       </div>
