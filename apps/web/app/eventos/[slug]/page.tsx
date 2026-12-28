@@ -46,6 +46,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       type: 'website',
       locale: 'pt_BR',
       url: canonical,
+      images: [{ url: '/media/brand/masterplayx-hero.jpg', width: 1672, height: 941, alt: 'Master PlayX — experiências que movimentam pessoas' }],
     },
     twitter: {
       card: 'summary',

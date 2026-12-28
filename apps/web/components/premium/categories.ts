@@ -1,7 +1,7 @@
 /**
  * Category tiles for the public experience. Every tile either links to a real
- * category code in the catalog backend, or is explicitly marked as disabled —
- * nothing is faked.
+ * category code in the catalog backend (names match the backend exactly), or is
+ * explicitly marked as disabled — nothing is faked.
  */
 export interface CategoryTile {
   code?: string | undefined;
@@ -12,12 +12,11 @@ export interface CategoryTile {
 }
 
 export const CATEGORY_TILES: CategoryTile[] = [
-  { code: 'ESPORTES', name: 'Corridas', description: 'Circuitos e corridas de rua', icon: '🏃' },
-  { code: 'SHOWS', name: 'Shows', description: 'Palco e experiências sonoras', icon: '🎤' },
-  { code: 'SHOWS', name: 'Festivais', description: 'Mostras, festas e jornadas', icon: '🎪' },
-  { code: 'ESPORTES', name: 'Esportes', description: 'Circuitos e competições esportivas', icon: '⚽' },
-  { code: 'CONGRESSOS', name: 'Congressos', description: 'Conhecimento, redes e educação', icon: '📚' },
-  { code: 'EXPERIENCIAS', name: 'Experiências', description: 'Feiras, imersão e momentos únicos', icon: '✨' },
+  { code: 'GENERAL', name: 'Eventos em geral', description: 'Programação completa da Master PlayX', icon: '🎟️' },
+  { code: 'ESPORTES', name: 'Esportes e corridas', description: 'Corridas, circuitos e competições esportivas', icon: '🏃' },
+  { code: 'SHOWS', name: 'Shows e festivais', description: 'Palco, shows e festivais', icon: '🎤' },
+  { code: 'CONGRESSOS', name: 'Congressos e cursos', description: 'Conhecimento, redes e educação', icon: '📚' },
+  { code: 'EXPERIENCIAS', name: 'Feiras e experiências', description: 'Feiras, imersões e momentos únicos', icon: '✨' },
   { code: undefined, name: 'Cultura', description: 'Em breve', icon: '🎭', disabled: true },
 ];
 

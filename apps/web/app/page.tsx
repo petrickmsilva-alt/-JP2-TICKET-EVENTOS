@@ -12,12 +12,6 @@ export const metadata: Metadata = {
   title: 'Eventos e experiências',
   description: 'Corridas, shows, festivais, congressos e experiências em Goiânia e em todo o Brasil. Inscreva-se com segurança.',
   alternates: { canonical: '/' },
-  openGraph: {
-    title: 'Master PlayX · Eventos e experiências',
-    description: 'Corridas, shows, festivais, congressos e experiências.',
-    url: '/',
-    type: 'website',
-  },
 };
 
 interface CatalogSearchParams {
