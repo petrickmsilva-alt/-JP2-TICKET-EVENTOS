@@ -26,7 +26,7 @@ export function MpHero({ featuredCount = 0 }: { featuredCount?: number }) {
 
   return (
     <section className="mp-hero" aria-labelledby="mp-hero-title">
-      <div className="mp-hero-bg" aria-hidden="true" />
+      <div className="mp-hero-bg mp-hero-bg--corrida" aria-hidden="true" />
       <div className="mp-hero-inner">
         <p className="mp-eyebrow mp-rise">Master PlayX · Marketplace de eventos</p>
         <h1 id="mp-hero-title" className="mp-rise mp-rise--delay-1">

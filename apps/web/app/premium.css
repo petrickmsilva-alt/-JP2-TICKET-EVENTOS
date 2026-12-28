@@ -50,17 +50,15 @@
   gap: 22px;
 }
 .mp-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; flex-shrink: 0; }
-.mp-brand-mark {
-  width: 38px; height: 38px; border-radius: 11px;
-  display: grid; place-items: center;
-  background: linear-gradient(145deg, var(--mp-accent), #f59e0b);
-  color: var(--mp-accent-ink);
-  font-weight: 900; font-size: 1.05rem; letter-spacing: -0.05em;
-  box-shadow: 0 10px 28px rgb(255 197 61 / 0.22);
+.mp-brand-chip {
+  display: grid; place-items: center; padding: 6px 12px;
+  background: linear-gradient(180deg, #faf6ec, #efe7d4);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.38), inset 0 0 0 1px rgb(255 255 255 / 0.55);
 }
-.mp-brand-text { display: grid; line-height: 1.05; }
-.mp-brand-name { font-weight: 900; letter-spacing: 0.06em; font-size: 1.02rem; text-transform: uppercase; }
-.mp-brand-tag { font-size: 0.62rem; letter-spacing: 0.24em; color: var(--mp-muted); text-transform: uppercase; margin-top: 2px; }
+.mp-brand-logo { display: block; height: 40px; width: auto; }
+.mp-brand--compact .mp-brand-chip { padding: 4px 9px; border-radius: 10px; }
+.mp-brand--compact .mp-brand-logo { height: 30px; }
 .mp-nav { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: center; }
 .mp-nav a {
   color: var(--mp-muted); text-decoration: none; font-weight: 650; font-size: 0.9rem;
@@ -103,6 +101,15 @@
     linear-gradient(115deg, rgb(12 15 22 / 0.94) 18%, rgb(12 15 22 / 0.55) 55%, rgb(12 15 22 / 0.28) 100%),
     url('/media/brand/masterplayx-hero.jpg');
   background-size: cover, cover; background-position: center, center;
+}
+/* Homepage hero: real corridas photography from the Master PlayX Fotos archive
+   (the poster is used as experience/brand ambience, never as a poster for a
+   specific event). */
+.mp-hero-bg--corrida {
+  background-image:
+    linear-gradient(115deg, rgb(12 15 22 / 0.96) 16%, rgb(12 15 22 / 0.66) 52%, rgb(12 15 22 / 0.36) 100%),
+    url('/media/hero/corrida-hero.webp');
+  background-size: cover, cover; background-position: center, center 28%;
 }
 .mp-hero-inner { position: relative; z-index: 1; max-width: var(--mp-max); margin: 0 auto; padding: clamp(48px, 8vw, 96px) 20px clamp(44px, 6vw, 84px); }
 .mp-eyebrow {
@@ -178,6 +185,21 @@
 .mp-cat.is-disabled:hover { transform: none; border-color: var(--mp-line); box-shadow: none; }
 .mp-cat .mp-cat-soon { font-size: 0.62rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mp-faint); font-weight: 800; margin-top: 2px; }
 
+/* Sports tile: real corridas photography as brand presentation */
+.mp-cat--sports {
+  min-height: 188px;
+  justify-content: end;
+  background-image:
+    linear-gradient(180deg, rgb(12 15 22 / 0.18) 0%, rgb(12 15 22 / 0.72) 58%, rgb(12 15 22 / 0.94) 100%),
+    url('/media/categories/corridas-esportes.webp');
+  background-size: cover, cover; background-position: center, center 28%;
+  border-color: color-mix(in srgb, var(--mp-accent) 34%, var(--mp-line));
+}
+.mp-cat--sports > * { position: relative; z-index: 1; }
+.mp-cat--sports .mp-cat-icon { color: #fff; }
+.mp-cat--sports h3 { color: #fff; }
+.mp-cat--sports p { color: #e8e4d8; }
+
 /* ---------- Featured events ---------- */
 .mp-featured { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .mp-ev {
@@ -227,6 +249,7 @@
 .mp-quote blockquote { margin: 0; font-size: clamp(1.4rem, 3.6vw, 2.35rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.18; }
 .mp-quote blockquote em { color: var(--mp-accent); font-style: normal; }
 .mp-quote p { color: var(--mp-muted); margin: 18px auto 0; max-width: 56ch; }
+.mp-quote-logo { display: block; height: 46px; width: auto; margin: 0 auto 22px; }
 
 /* ---------- Footer ---------- */
 .mp-footer { border-top: 1px solid var(--mp-line); background: #0a0d13; }
@@ -283,7 +306,7 @@
   .mp-footer-inner { grid-template-columns: 1fr; }
   .mp-nav .mp-nav-cta { display: none; }
   .mp-search { padding: 7px; border-radius: 14px; }
-  .mp-brand-text .mp-brand-name { font-size: 0.9rem; }
+  .mp-brand-chip { padding: 4px 10px; } .mp-brand-logo { height: 32px; } .mp-brand--compact .mp-brand-logo { height: 26px; }
 }
 
 .sr-only {

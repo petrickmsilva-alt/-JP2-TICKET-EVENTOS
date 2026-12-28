@@ -20,6 +20,7 @@ export function MpCategories({ eventCounts = {} }: { eventCounts?: Record<string
         {CATEGORY_TILES.map((tile) => {
           const count = tile.code ? eventCounts[tile.code] ?? 0 : 0;
           const href = tileHref(tile);
+          const isSports = tile.code === 'ESPORTES';
           const body = (
             <>
               <span className="mp-cat-icon" aria-hidden="true">{tile.icon}</span>
@@ -29,7 +30,14 @@ export function MpCategories({ eventCounts = {} }: { eventCounts?: Record<string
             </>
           );
           return href ? (
-            <Link key={tile.name} className="mp-cat" href={href} role="listitem">{body}</Link>
+            <Link
+              key={tile.name}
+              className={`mp-cat${isSports ? ' mp-cat--sports' : ''}`}
+              href={href}
+              role="listitem"
+            >
+              {body}
+            </Link>
           ) : (
             <div key={tile.name} className="mp-cat is-disabled" role="listitem" aria-disabled="true">{body}</div>
           );
