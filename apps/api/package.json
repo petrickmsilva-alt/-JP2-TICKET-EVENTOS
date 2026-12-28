@@ -5,7 +5,7 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "dev": "tsx watch src/main.ts",
+    "dev": "tsc -p tsconfig.build.json && node dist/main.js",
     "start": "node dist/main.js",
     "lint": "eslint .",
     "typecheck": "corepack pnpm build && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",

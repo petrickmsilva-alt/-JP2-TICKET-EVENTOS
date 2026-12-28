@@ -9,6 +9,8 @@ import { CouponsPanel } from './coupons-panel';
 import { MarketingPanel } from './marketing-panel';
 import { FinancePanel } from './finance-panel';
 import { AdminFinancePanel } from './admin-finance-panel';
+import { AdminDashboard } from './admin-dashboard';
+import { EventManager } from './event-manager';
 import { OnboardingPanel } from './onboarding-panel';
 import { LiveActivationPanel } from './live-activation-panel';
 import { CrmPanel } from './crm/crm-panel';
@@ -198,18 +200,14 @@ export function Jp2App() {
       </section>}
 
       {panelReady && session && <>
+        <AdminDashboard session={session} />
         <section className="card" aria-labelledby="organizers-title">
           <h2 id="organizers-title">Organizadores no escopo</h2>
           {organizers.length ? <div className="table-wrap"><table><thead><tr><th>Organizador</th><th>Status</th><th>Versão</th></tr></thead><tbody>
             {organizers.map((item) => <tr key={item.id}><td>{item.tradeName ?? item.legalName}{item.isFictitious && <span className="badge">homologação</span>}</td><td>{item.status}</td><td>{item.version}</td></tr>)}
           </tbody></table></div> : <p className="muted">Nenhum registro ou permissão de leitura.</p>}
         </section>
-        <section className="card" aria-labelledby="events-title">
-          <h2 id="events-title">Eventos no escopo</h2>
-          {events.length ? <div className="table-wrap"><table><thead><tr><th>Evento</th><th>Status</th><th>Revisão / versão</th></tr></thead><tbody>
-            {events.map((item) => <tr key={item.id}><td>{item.title}<small>{item.slug}</small></td><td>{item.status}</td><td>{item.revision} / {item.version}</td></tr>)}
-          </tbody></table></div> : <p className="muted">Nenhum registro ou permissão de leitura.</p>}
-        </section>
+        <EventManager session={session} organizers={organizers} />
         {session.permissions.includes('coupons.read.internal') && <CouponsPanel session={session} organizers={organizers} />}
         <MarketingPanel session={session} events={events} />
         {session.permissions.includes('finance.settlements.read') && <FinancePanel session={session} organizers={organizers} events={events} />}
@@ -227,7 +225,7 @@ export function Jp2App() {
           </form>
           {audit.length > 0 && <ul className="audit-list">{audit.map((item) => <li key={item.id}><strong>{item.action}</strong><span>{item.entityType} · {item.entityId ?? 'sem ID'}</span><small>{item.correlationId} · {new Date(item.createdAt).toLocaleString('pt-BR')}</small></li>)}</ul>}
         </section>}
-        <p className="muted">Painel administrativo de leitura. Compras, pedidos e ingressos do comprador ficam nas rotas públicas autenticadas separadas.</p>
+        <p className="muted">Painel administrativo da operação — criação de eventos, publicação, financeiro, CRM, KYC e auditoria. Compras, pedidos e ingressos do comprador ficam nas rotas públicas autenticadas separadas.</p>
       </>}
     </main>
   );

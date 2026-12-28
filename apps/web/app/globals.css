@@ -100,3 +100,6 @@ td small, .audit-list small { display: block; color: var(--muted); overflow-wrap
 
 .newsletter-section { margin-top: 24px; }
 .muted-section { margin-top: 20px; opacity: .92; }
+.suspend-row { display: grid; gap: 8px; align-content: start; }
+.suspend-reason { width: 100%; min-width: 180px; border: 1px solid #b8c3d1; border-radius: 9px; background: #fff; padding: 8px 10px; font-size: .85rem; }
+@media (max-width: 640px) { .suspend-row { grid-template-columns: 1fr; } .suspend-reason { min-width: 0; } }
