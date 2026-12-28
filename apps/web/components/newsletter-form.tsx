@@ -9,7 +9,7 @@ import { ApiError } from '../lib/api';
  * contract (consent literal true); newsletter never sends until consent is
  * recorded. The API returns a neutral response for unsubscribe.
  */
-export function NewsletterForm({ compact = false }: { compact?: boolean }) {
+export function NewsletterForm({ compact = false, bare = false }: { compact?: boolean; bare?: boolean }) {
   const [email, setEmail] = useState('');
   const [consent, setConsent] = useState(false);
   const [message, setMessage] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -41,9 +41,11 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
     } finally { setBusy(false); }
   }
 
-  return <section className="card newsletter-section" aria-labelledby="newsletter-title">
-    <h2 id="newsletter-title">Novidades e ofertas</h2>
-    <p className="muted">Receba novidades e ofertas de eventos. Nenhum envio ocorre sem seu consentimento explícito.</p>
+  const Wrapper = bare ? 'div' : 'section';
+  const wrapperProps = bare ? { className: 'mp-newsletter-bare' } : { 'className': 'card newsletter-section', 'aria-labelledby': 'newsletter-title' };
+  return <Wrapper {...wrapperProps}>
+    {!bare && <h2 id="newsletter-title">Novidades e ofertas</h2>}
+    {!bare && <p className="muted">Receba novidades e ofertas de eventos. Nenhum envio ocorre sem seu consentimento explícito.</p>}
     <form onSubmit={subscribe} className="inline-form">
       <label>E-mail<input type="email" inputMode="email" autoComplete="email" required aria-label="E-mail para novidades" placeholder="seu@email.com" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
       <label className="checkbox-label"><input type="checkbox" required checked={consent} onChange={(event) => setConsent(event.target.checked)} /> Autorizo o recebimento de novidades com consentimento explícito.</label>
@@ -52,6 +54,6 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
     <form onSubmit={unsubscribe} className="inline-form subtle">
       <button type="submit" className="secondary" disabled={busy || !email.trim()}>Cancelar inscrição neste e-mail</button>
     </form>
-    {message && <p className={message.kind === 'error' ? 'alert' : 'notice'} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</p>}
-  </section>;
+    {message && <p className={message.kind === 'error' ? 'mp-alert' : 'mp-notice'} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</p>}
+  </Wrapper>;
 }

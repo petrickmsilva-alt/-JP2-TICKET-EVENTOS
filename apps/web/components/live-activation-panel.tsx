@@ -28,7 +28,7 @@ export function LiveActivationPanel({ session }: { session: SessionResponse }) {
   if (!canManageProvider && !canManageKyc) return null;
 
   return (
-    <section className="card" aria-labelledby="live-activation-title">
+    <section className="mp-admin-section" aria-labelledby="live-activation-title">
       <h2 id="live-activation-title">Preparação LIVE — ativação explícita</h2>
       <p className="muted">
         A plataforma permanece em TEST até o Diretor concluir os cadastros finais e autorizar explicitamente a ativação.
@@ -91,8 +91,8 @@ function LiveGroup({ label, buildView, verify, activate }: {
   return (
     <div className="admin-finance">
       <h3 className="muted">{label}</h3>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
+      {notice && <p className="mp-notice" role="status">{notice}</p>}
       {loading ? <p className="muted">Carregando…</p> : items.length === 0 ? (
         <p className="muted">Nenhum provedor registrado.</p>
       ) : (
@@ -112,7 +112,7 @@ function LiveGroup({ label, buildView, verify, activate }: {
                       <button type="button" className="secondary" disabled={busy === `verify:${item.id}`} onClick={() => void doVerify(item)}>Verificar</button>
                     )}
                     {item.environment === 'live' && !item.enabled && (
-                      <form onSubmit={(e) => void doActivate(e, item)} className="form-grid inline">
+                      <form onSubmit={(e) => void doActivate(e, item)} className="mp-form-grid">
                         <input aria-label="Justificativa" required minLength={20} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Justificativa (mín. 20 caracteres)" />
                         <button disabled={busy === `activate:${item.id}`} type="submit">Ativar LIVE explicitamente</button>
                       </form>

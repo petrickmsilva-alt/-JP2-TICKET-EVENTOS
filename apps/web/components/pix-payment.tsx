@@ -10,9 +10,9 @@ function safeProviderUrl(value: string | null | undefined): string | null {
 
 export function PixPayment({ payment }: { payment: CommercePix }) {
   const ticketUrl = safeProviderUrl(payment.ticketUrl);
-  return <section className="card" aria-labelledby="pix-title">
+  return <section className="mp-info-panel" aria-labelledby="pix-title">
     <h2 id="pix-title">Pix gerado — pagamento não confirmado</h2>
-    <p className="notice">Estado do pagamento: <strong>{payment.status}</strong>. {payment.confirmation === 'SERVER_RECONCILIATION_REQUIRED' ? 'A venda será confirmada somente pela reconciliação do servidor.' : payment.confirmation}</p>
+    <p className="mp-notice">Estado do pagamento: <strong>{payment.status}</strong>. {payment.confirmation === 'SERVER_RECONCILIATION_REQUIRED' ? 'A venda será confirmada somente pela reconciliação do servidor.' : payment.confirmation}</p>
     {payment.qrCodeBase64 && <>
       {/* The API supplies a base64 raster image; the MIME type is fixed here. */}
       <img className="pix-code" alt="QR Code Pix do pedido" src={`data:image/png;base64,${payment.qrCodeBase64}`} />

@@ -55,10 +55,10 @@ export function FeaturedPanel({ session, events }: FeaturedPanelProps) {
   const featuredIds = new Set((items ?? []).map((item) => item.id));
   const publishedEvents = events.filter((event) => event.status === 'PUBLISHED');
 
-  return <section className="card" aria-labelledby="featured-panel-title">
+  return <section className="mp-admin-section" aria-labelledby="featured-panel-title">
     <h2 id="featured-panel-title">Destaques da vitrine</h2>
     <p className="muted">Eventos em evidência: dê destaque ou remova da vitrine. Somente eventos publicados.</p>
-    {error && <p className="alert" role="alert">{error}</p>}
+    {error && <p className="mp-alert" role="alert">{error}</p>}
     {items === null ? <p className="muted">Carregando destaques…</p> : <>
       <h3>Em evidência</h3>
       {items.length === 0 ? <p className="muted">Nenhum evento em destaque.</p> : <ul>

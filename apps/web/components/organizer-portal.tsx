@@ -189,45 +189,45 @@ export function OrganizerPortal() {
     finally { setBusyKey(null); }
   }
 
-  if (loading) return <main className="container"><p className="card">Carregando área do organizador…</p></main>;
+  if (loading) return <main className="container" style={{ width: "min(1180px, calc(100% - 32px))", padding: "26px 0 64px" }}><p className="mp-notice" role="status">Carregando área do organizador…</p></main>;
   const isSelfCreatedOrEdited = (event: PortalEvent) => Boolean(session && (
     event.createdBy?.id === session.user.id || event.lastModifiedBy?.id === session.user.id
   ));
 
-  if (!session) return <main className="container">
-    <nav className="actions"><Link href="/">Catálogo</Link></nav>
-    <section className="card"><h1>Área do organizador</h1><p>Faça login para acessar a gestão do seu evento.</p><Link className="button" href="/">Voltar ao catálogo</Link></section>
+  if (!session) return <main className="container" style={{ width: "min(1180px, calc(100% - 32px))", padding: "26px 0 64px" }}>
+    <nav className="mp-organizer-nav" aria-label="Navegação"><Link href="/">Catálogo</Link></nav>
+    <section className="mp-organizer-section"><h1>Área do organizador</h1><p className="muted">Faça login para acessar a gestão do seu evento.</p><Link className="mp-btn" href="/">Voltar ao catálogo</Link></section>
   </main>;
 
   const profileList = [...new Set(session.roles.map((role) => role.profileType))];
 
-  return <main className="container">
-    <nav className="actions" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador">Área do organizador</Link><Link href="/checkin">Check-in</Link><Link href="/admin">Administração</Link><Link href="/ingressos">Meus ingressos</Link></nav>
-    <header className="hero">
-      <p className="eyebrow">MASTERPLAY · ORGANIZADOR</p>
+  return <main className="container" style={{ width: "min(1180px, calc(100% - 32px))", padding: "26px 0 64px" }}>
+    <nav className="mp-organizer-nav" aria-label="Navegação"><Link href="/">Catálogo</Link><Link href="/organizador" aria-current="page">Área do organizador</Link><Link href="/checkin">Check-in</Link><Link href="/admin">Administração</Link><Link href="/ingressos">Meus ingressos</Link></nav>
+    <header className="mp-organizer-hero">
+      <p className="mp-eyebrow">Master PlayX · Organizador</p>
       <h1>Gestão do organizador</h1>
       <p>{session.user.fullName} · {session.user.email}</p>
       <div className="badges">{profileList.map((profile) => <span className="badge" key={profile}>{profile}</span>)}</div>
     </header>
 
-    {error && <p className="alert" role="alert">{error}</p>}
-    {notice && <p className="notice" role="status">{notice}</p>}
+    {error && <p className="mp-alert" role="alert">{error}</p>}
+    {notice && <p className="mp-notice" role="status">{notice}</p>}
 
-    <section className="card" aria-labelledby="organizers-title">
-      <div className="section-heading"><div><h2 id="organizers-title">Organizadores</h2></div>
+    <section className="mp-organizer-section" aria-labelledby="organizers-title">
+      <div className="mp-admin-section-head"><div><h2 id="organizers-title">Organizadores</h2></div>
         <button className="secondary" disabled={busy('create')} onClick={() => { setShowCreate((value) => !value); setError(null); setNotice(null); }}>{showCreate ? 'Fechar' : 'Novo evento'}</button>
       </div>
-      {organizers.length === 0 ? <p className="muted">Nenhum organizador vinculado a esta conta.</p> : <table className="table-wrap"><thead><tr><th>Organizador</th><th>Status</th><th>Versão</th></tr></thead><tbody>
+      {organizers.length === 0 ? <p className="muted">Nenhum organizador vinculado a esta conta.</p> : <div className="table-wrap"><table><thead><tr><th>Organizador</th><th>Status</th><th>Versão</th></tr></thead><tbody>
         {organizers.map((organizer) => <tr key={organizer.id}><td><strong>{organizer.tradeName ?? organizer.legalName}</strong><small>{organizer.legalName}</small></td><td>{organizer.status}</td><td>{organizer.version}</td></tr>)}
-      </tbody></table>}
+      </tbody></table></div>}
     </section>
 
     <OnboardingSection session={session} organizers={organizers} />
     <AccountSection session={session} organizers={organizers} />
     <FinancePanel session={session} organizers={organizers} events={events} />
-    {showCreate && <section className="card" aria-labelledby="create-title">
+    {showCreate && <section className="mp-organizer-section" aria-labelledby="create-title">
       <h2 id="create-title">Criar evento</h2>
-      <form className="form-grid" onSubmit={submitCreate}>
+      <form className="mp-form-grid" onSubmit={submitCreate}>
         <label>Título<input value={createTitle} onChange={(event) => setCreateTitle(event.target.value)} maxLength={180} required /></label>
         <label>Descrição<textarea rows={2} value={createDescription} onChange={(event) => setCreateDescription(event.target.value)} maxLength={10000} /></label>
         <label>Início das vendas<input type="datetime-local" value={createSalesStartsAt} onChange={(event) => setCreateSalesStartsAt(event.target.value)} required /></label>
@@ -245,21 +245,25 @@ export function OrganizerPortal() {
     </section>}
 
     <section aria-labelledby="events-title">
-      <div className="section-heading"><h2 id="events-title">Seus eventos</h2><p>{events.length} {events.length === 1 ? 'evento' : 'eventos'}</p></div>
-      {events.length === 0 ? <p className="card">Nenhum evento cadastrado ainda. Clique em “Novo evento” para criar o primeiro.</p> : <div className="grid">
-        {events.map((event) => <article className="card event-card" key={event.id}>
-          <div className="section-heading">
-            <div>
-              <h2>{event.title}</h2>
-              <p>{new Date(event.startsAt).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' })}<br />{event.venue.name}, {event.venue.city}/{event.venue.state}</p>
-            </div>
+      <div className="mp-admin-section-head"><h2 id="events-title">Seus eventos</h2><p>{events.length} {events.length === 1 ? 'evento' : 'eventos'}</p></div>
+      {events.length === 0 ? <section className="mp-catalog-empty"><h2>Nenhum evento cadastrado ainda</h2><p className="muted">Clique em “Novo evento” para criar o primeiro.</p></section> : <div className="mp-organizer-grid">
+        {events.map((event) => <article className="mp-ev" key={event.id}>
+          <div className="mp-ev-banner">
+            <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' })}</time>
+          </div>
+          <div className="mp-ev-body">
+            <span className="mp-ev-cat">{event.category?.name ?? 'Evento'}</span>
+            <h2 className="mp-ev-title">{event.title}</h2>
+            <p className="mp-ev-meta">{event.venue.name}, {event.venue.city}/{event.venue.state}</p>
+            <p className="mp-ev-meta" style={{ fontSize: '0.78rem' }}>Revisão {event.revision} · Versão {event.version} · {event.sectors.length} setor(es)</p>
+          </div>
+          <div className="mp-ev-foot">
             <span className={`badge ${event.status === 'PUBLISHED' ? 'active' : 'warning'}`}>{STATUS_LABEL[event.status] ?? event.status}</span>
           </div>
-          <p className="muted">Revisão {event.revision} · Versão {event.version} · {event.sectors.length} setor(es)</p>
-          <div className="actions">
-            <Link href={`/eventos/${event.slug}`}>Página pública →</Link>
+          <div className="mp-organizer-actions" style={{ padding: '0 18px 18px' }}>
+            <Link className="mp-btn mp-btn--outline" href={`/eventos/${event.slug}`}>Página pública →</Link>
           </div>
-          <div className="actions">
+          <div className="mp-organizer-actions" style={{ padding: '0 18px 18px', borderTop: '1px solid var(--mp-line)', paddingTop: 14 }}>
             {['DRAFT', 'SUSPENDED'].includes(event.status) && (
               <button
                 disabled={busy(event.id) || isSelfCreatedOrEdited(event)}
@@ -271,12 +275,12 @@ export function OrganizerPortal() {
             {['DRAFT', 'SUSPENDED'].includes(event.status) && <button className="secondary" onClick={() => startEdit(event)}>Editar</button>}
           </div>
           {isSelfCreatedOrEdited(event) && ['DRAFT', 'SUSPENDED'].includes(event.status) && <p className="muted">Este evento foi criado ou editado por você. A publicação exige aprovação interna para preservar a segregação de funções (criador não aprova). Envie para aprovação interna para publicá-lo.</p>}
-          {editing?.id === event.id && <form className="card" onSubmit={(formEvent) => void submitEdit(event, formEvent)}>
+          {editing?.id === event.id && <form className="mp-form-grid" style={{ padding: '16px 18px', borderTop: '1px solid var(--mp-line)' }} onSubmit={(formEvent) => void submitEdit(event, formEvent)}>
             <label>Título<input value={editTitle} onChange={(editEvent) => setEditTitle(editEvent.target.value)} required maxLength={180} /></label>
             <label>Descrição<textarea rows={2} value={editDescription} onChange={(editEvent) => setEditDescription(editEvent.target.value)} maxLength={10000} /></label>
             <label>Início<input type="datetime-local" value={editStartsAt} onChange={(editEvent) => setEditStartsAt(editEvent.target.value)} required /></label>
             <label>Término<input type="datetime-local" value={editEndsAt} onChange={(editEvent) => setEditEndsAt(editEvent.target.value)} /></label>
-            <div className="actions"><button disabled={busy(event.id)} type="submit">Salvar</button><button className="secondary" type="button" onClick={() => setEditing(null)}>Cancelar</button></div>
+            <div className="mp-organizer-actions"><button disabled={busy(event.id)} type="submit">Salvar</button><button className="secondary" type="button" onClick={() => setEditing(null)}>Cancelar</button></div>
           </form>}
         </article>)}
       </div>}

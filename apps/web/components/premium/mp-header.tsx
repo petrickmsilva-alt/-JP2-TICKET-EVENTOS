@@ -4,14 +4,20 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { MpBrand } from './mp-brand';
 
+/**
+ * Primary site header. All links point to real, reachable routes or anchors
+ * on this site — nothing is dead, nothing invented. Category links use the
+ * canonical codes from the Master PlayX seed catalog.
+ */
 const NAV_LINKS = [
+  { href: '/', label: 'Início' },
   { href: '/#catalogo', label: 'Explorar eventos' },
-  { href: '/#categorias', label: 'Categorias' },
-  { href: '/#como-funciona', label: 'Como funciona' },
-  { href: '/#organizadores', label: 'Organizadores' },
+  { href: '/categorias/ESPORTES', label: 'Corridas e esportes' },
+  { href: '/categorias/SHOWS', label: 'Shows e festivais' },
+  { href: '/categorias/CONGRESSOS', label: 'Congressos' },
+  { href: '/categorias/EXPERIENCIAS', label: 'Experiências' },
 ] as const;
 
-/** Premium site header: brand, main nav, organizer area and Entrar. */
 export function MpHeader() {
   const [open, setOpen] = useState(false);
 
@@ -36,9 +42,11 @@ export function MpHeader() {
           <MpBrand />
           <nav className="mp-nav" aria-label="Navegação principal">
             {NAV_LINKS.map((link) => <Link key={link.href} href={link.href}>{link.label}</Link>)}
-            <Link className="mp-nav-cta" href="/organizador">Área do organizador</Link>
           </nav>
-          <Link className="mp-nav-cta" href="/admin">Entrar</Link>
+          <div className="mp-header-actions">
+            <Link className="mp-nav-organizer" href="/organizador">Para organizadores</Link>
+            <Link className="mp-nav-cta" href="/admin">Entrar</Link>
+          </div>
           <button
             type="button"
             className="mp-menu-btn"
@@ -53,7 +61,7 @@ export function MpHeader() {
           {NAV_LINKS.map((link) => (
             <Link key={link.href} href={link.href} onClick={() => setOpen(false)}>{link.label}</Link>
           ))}
-          <Link href="/organizador" onClick={() => setOpen(false)}>Área do organizador</Link>
+          <Link href="/organizador" onClick={() => setOpen(false)}>Para organizadores</Link>
           <Link href="/admin" onClick={() => setOpen(false)}>Entrar</Link>
         </nav>
       </header>

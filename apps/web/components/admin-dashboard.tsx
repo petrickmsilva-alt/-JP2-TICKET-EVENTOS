@@ -111,13 +111,13 @@ export function AdminDashboard({ session }: Props) {
   if (!canReadEvents && !canReadFinance && !canReadOrders) return null;
 
   return (
-    <section id="overview" className="card mp-dashboard" aria-labelledby="overview-title">
+    <section className="mp-admin-section mp-dashboard" aria-labelledby="overview-title">
       <h2 id="overview-title">Visão geral do negócio</h2>
       <p className="muted">
         Números reais da API — nenhuma fonte inventada. Cobertura: até 100 registros no seu escopo.
         Estados sem dado são sempre exibidos como vazios, nunca fingidos.
       </p>
-      {error && <p className="alert" role="alert">{error}</p>}
+      {error && <p className="mp-alert" role="alert">{error}</p>}
       {loading ? (
         <p className="muted">Carregando visão geral…</p>
       ) : (
