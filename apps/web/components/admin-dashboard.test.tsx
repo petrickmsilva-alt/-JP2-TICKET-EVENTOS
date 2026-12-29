@@ -478,6 +478,128 @@ describe('AdminDashboard — session rotation edge cases', () => {
   });
 });
 
+describe('AdminDashboard — concorrência entre sessões (Mission 5.3)', () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('a stale session A request cannot remove the pending marker of session B', async () => {
+    const deferred = new Map<number, { resolve?: (value: unknown) => void; reject?: (reason: unknown) => void }>();
+    let organizersCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/organizers')) {
+        organizersCalls += 1;
+        const gen = organizersCalls;
+        return new Promise((resolve, reject) => { deferred.set(gen, { resolve, reject }); });
+      }
+      if (path.startsWith('/events')) return { items: [] };
+      if (path.startsWith('/orders')) return { data: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    const view = render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    // session A request in flight — marker owned by generation 1
+    await waitFor(() => expect(organizersCalls).toBe(1));
+
+    // rotate to session B — marker still owned by the stale generation 1
+    view.rerender(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    await waitFor(() => expect(organizersCalls).toBe(2));
+
+    // session B request is in flight — pending marker for organizers is owned by generation 2
+    // finalize the stale session A FIRST — it must not remove B's marker
+    deferred.get(1)?.resolve?.({ items: [{ id: 'o-a', legalName: 'Org A', tradeName: null, status: 'DRAFT', version: 1 }] });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // stale data never applied
+    expect(screen.queryByText('Org A')).toBeNull();
+    // B marker remains — indicator visible
+    expect(screen.getAllByText('Carregando organizadores…').length).toBeGreaterThan(0);
+
+    // finalize B — only then the indicator disappears and B's data shows
+    deferred.get(2)?.resolve?.({ items: [{ id: 'o-b', legalName: 'Org B', tradeName: null, status: 'DRAFT', version: 2 }] });
+    await waitFor(() => {
+      expect(screen.getByText('Org B')).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.queryAllByText('Carregando organizadores…').length).toBe(0);
+    });
+  });
+
+  it('a stale session A failure does not remove the pending marker of session B', async () => {
+    const deferred = new Map<number, { resolve?: (value: unknown) => void; reject?: (reason: unknown) => void }>();
+    let organizersCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/organizers')) {
+        organizersCalls += 1;
+        const gen = organizersCalls;
+        return new Promise((resolve, reject) => { deferred.set(gen, { resolve, reject }); });
+      }
+      if (path.startsWith('/events')) return { items: [] };
+      if (path.startsWith('/orders')) return { data: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    const view = render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    await waitFor(() => expect(organizersCalls).toBe(1));
+    view.rerender(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    await waitFor(() => expect(organizersCalls).toBe(2));
+
+    // stale session A fails — pending marker (owned by B) must remain
+    deferred.get(1)?.reject?.(new Error('falha stale da sessão A'));
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getAllByText('Carregando organizadores…').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Indicadores indisponíveis: Organizadores')).toBeNull();
+
+    // finalize B — indicator disappears and B's data shows
+    deferred.get(2)?.resolve?.({ items: [{ id: 'o-b', legalName: 'Org B', tradeName: null, status: 'DRAFT', version: 2 }] });
+    await waitFor(() => {
+      expect(screen.getByText('Org B')).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.queryAllByText('Carregando organizadores…').length).toBe(0);
+    });
+  });
+
+  it('clears pending markers of sources whose permission was revoked at rotation', async () => {
+    const deferred = new Map<number, { resolve?: (value: unknown) => void }>();
+    let organizersCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/organizers')) {
+        organizersCalls += 1;
+        const gen = organizersCalls;
+        return new Promise((resolve) => { deferred.set(gen, { resolve }); });
+      }
+      if (path.startsWith('/events')) return { items: [] };
+      if (path.startsWith('/orders')) return { data: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    const view = render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    await waitFor(() => expect(organizersCalls).toBe(1));
+
+    // rotate to a session that no longer can read organizers
+    view.rerender(<AdminDashboard session={session(['events.read.internal', 'orders.read', 'finance.read.internal'])} />);
+
+    await waitFor(() => {
+      expect(screen.queryAllByText('Carregando organizadores…').length).toBe(0);
+    });
+
+    // stale A (already resolved) must not re-add organizers to pending
+    deferred.get(1)?.resolve?.({ items: [{ id: 'o-old', legalName: 'Org Stale', tradeName: null, status: 'DRAFT', version: 1 }] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryAllByText('Carregando organizadores…').length).toBe(0);
+    expect(screen.queryByText('Org Stale')).toBeNull();
+  });
+});
+
 describe('AdminDashboard — verified data rendering', () => {
   beforeEach(() => {
     apiFetchMock.mockReset();

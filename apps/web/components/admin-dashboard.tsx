@@ -237,7 +237,9 @@ export function AdminDashboard({ session }: AdminDashboardProps) {
   const canReadOrganizers = permissions.includes('organizers.read');
 
   const [states, setStates] = useState<DashboardStates>(() => initialStates(permissions));
-  const [pending, setPending] = useState<ReadonlySet<SourceKey>>(new Set());
+  // Pending sources are tagged with the session generation that owns them —
+  // a stale generation's finally block can never remove a fresh request's marker.
+  const [pending, setPending] = useState<ReadonlyMap<SourceKey, number>>(new Map());
   // Incremented on every session change; stale fetch results from an older
   // generation are discarded so they cannot overwrite the current session's data.
   const sessionGenerationRef = useRef(0);
@@ -246,7 +248,7 @@ export function AdminDashboard({ session }: AdminDashboardProps) {
   const fetchKey = useCallback(async (key: SourceKey, generation: number) => {
     if (!canReadForKey(key, canReadEvents, canReadOrders, canReadFinance, canReadOrganizers)) return;
 
-    setPending(prev => new Set(prev).add(key));
+    setPending(prev => new Map(prev).set(key, generation));
     // Keep previously loaded data while the re-sync is in flight — nothing is erased.
     setStates(prev => ({ ...prev, [key]: { ...prev[key], status: 'loading' as const, error: null } }));
 
@@ -286,7 +288,14 @@ export function AdminDashboard({ session }: AdminDashboardProps) {
         [key]: { ...prev[key], status: 'error' as const, error: adminErrorMessage(reason, SOURCE_ERROR_FALLBACK[key]) },
       }));
     } finally {
-      setPending(prev => { const next = new Set(prev); next.delete(key); return next; });
+      // Only clear state owned by this run — a stale generation never removes
+      // the marker of the request that currently owns the source.
+      setPending(prev => {
+        if (prev.get(key) !== generation) return prev;
+        const next = new Map(prev);
+        next.delete(key);
+        return next;
+      });
     }
   }, [canReadEvents, canReadOrders, canReadFinance, canReadOrganizers]);
 
@@ -299,6 +308,15 @@ export function AdminDashboard({ session }: AdminDashboardProps) {
       finance: reconcile(prev.finance, canReadFinance),
       organizers: reconcile(prev.organizers, canReadOrganizers),
     }));
+    // Sources whose permission was revoked no longer belong to the pending set —
+    // their markers cannot be owned by the current generation.
+    setPending(prev => {
+      const next = new Map(prev);
+      (['events', 'orders', 'finance', 'organizers'] as SourceKey[]).forEach((key) => {
+        if (!canReadForKey(key, canReadEvents, canReadOrders, canReadFinance, canReadOrganizers)) next.delete(key);
+      });
+      return next;
+    });
     void Promise.all(
       (['events', 'orders', 'finance', 'organizers'] as SourceKey[])
         .filter((key) => canReadForKey(key, canReadEvents, canReadOrders, canReadFinance, canReadOrganizers))
@@ -350,7 +368,7 @@ export function AdminDashboard({ session }: AdminDashboardProps) {
     if (s.status === 'skipped') return true;
     return s.status === 'loading' && s.data === null;
   });
-  const refreshingKeys = [...pending];
+  const refreshingKeys = [...pending.keys()];
   const syncingNote = stillInitializing || refreshingKeys.length === 0
     ? null
     : `Atualizando: ${refreshingKeys.map((key) => SOURCE_LABEL[key]).join(', ')}…`;
