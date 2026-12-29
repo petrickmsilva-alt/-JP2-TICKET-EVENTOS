@@ -84,20 +84,49 @@ Migrações pendentes **sem** entrada no `knownPendingMigrations` (`homologacao-
 node scripts/render/homologacao-provision.mjs
 ```
 
-One-shot, idempotente, identidade-only. **Requer a migration controlada concluída primeiro** (checa a coluna `must_change_password`).
+One-shot, idempotente, identidade-only. **Requer a migration controlada concluída primeiro** — antes de qualquer escrita, o fluxo verifica:
 
-### Comportamento
+1. as duas migrations oficiais aplicadas no `_prisma_migrations` (registros, completas, checksums exatos);
+2. a coluna `users.must_change_password`;
+3. a função `jp2_commerce.jp2_change_password(uuid,text)` com identidade exata, `SECURITY DEFINER`, RLS-derived identity (`jp2_current_user_id`), validação Argon2id, revogação de sessões, `REVOKE FROM PUBLIC` e concessão a `jp2_runtime`.
+
+Qualquer falha aborta sem modificar usuário, role, sessões, MFA ou auditoria.
+
+### Comportamento (fluxo normal — `provisionMissionAdmin`)
 
 - Cria/atualiza **exatamente** o usuário `master_global` (`HOMOLOGACAO_MASTER_EMAIL`/`NAME`/`PASSWORD`, todos obrigatórios — sem fallback de placeholder);
 - Senhas: 12–128 caracteres, nunca a senha de dev local; hash **Argon2id** (mesmos parâmetros do seed);
-- Sessões/MFA antigas são revogadas quando a credential ou o status muda; `mfaEnabled=false` e `mustChangePassword=true` **no create e em mudanças de credential**;
+- **A senha inicial do Render só é usada na aplicação inicial da credencial** — na criação, enquanto a troca obrigatória não foi concluída (`mustChangePassword=true`), ou enquanto a identidade não tem credencial utilizável (`passwordHash=null`). **Nunca** quando a troca obrigatória foi concluída (`mustChangePassword=false`) — a senha definitiva escolhida pelo Diretor **não é restaurada, redefinida ou revogada** por este fluxo;
+- **Sessões e MFA nunca são revogadas** pelo fluxo normal;
 - Role `master_global` com `organizerId=null`; sem grants de outros roles globais — conflito ⇒ **abort with nothing written**;
-- Auditoria — `identity.admin.provisioned` (criação/grant) ou `identity.admin.credential_changed` (credential/status change), com antes/depois e contagens de sessões/MFA revogadas;
+- Auditoria — `identity.admin.provisioned`, com antes/depois;
 - Legacy placeholder `master@masterplay.local` — **nunca deletado, nunca retirado**, registro e histórico preservados; se ainda estiver vivo (ACTIVE, sessions/grants/MFA ativos) ⇒ **abort sem nenhuma mudança**; se estiver retirado ⇒ preservado e o fluxo continua com a identidade env;
 - Idempotência: identidade já provisionada ⇒ `status=unchanged`, nenhuma escrita, nenhuma nova auditoria;
 - Nenhum evento, organizador, venue, contrato, synthetic user, order, payment, ticket ou other tenant rows são criados ou alterados;
-- Todas as escritas (usuário, role, auditoria, revogação) são **uma transação** — rollback total em qualquer erro;
+- Todas as escritas (usuário, role, auditoria) são **uma transação** — rollback total em qualquer erro;
 - Nenhum segredo é logado ou impresso.
+
+### Rotação de credencial explícita (`rotateMissionCredential`)
+
+A rotação de senha — a **única** rotação de credencial — existe como mecanismo explícito, separado e auditável:
+
+```ts
+await rotateMissionCredential({
+  adminUrl, email, name, password: <nova senha>,
+  allowCredentialRotation: true,   // opt-in explícito — sem isso a função aborta
+});
+```
+
+Propriedades:
+
+- **Explicita** — sem `allowCredentialRotation: true`, a função aborta com erro;
+- **Auditada** — ação `identity.admin.credential_rotated` com antes/depois;
+- **Revoga** sessões e MFA da identidade (a credencial antiga deixa de valer);
+- Mantém a identidade ACTIVE, força `mustChangePassword=true` (o Diretor muda a senha imediatamente) e `mfaEnabled=false`;
+- Nenhum evento, organizador, venue, contrato ou row de tenant é criado ou alterado;
+- Nenhum segredo é logado ou impresso.
+
+O fluxo normal (`homologacao-provision.mjs`) **nunca** executa rotação: o run one-shot do deploy é o fluxo normal. A rotação é uma decisão deliberada e auditada do Diretor, executada por um operador — não por inércia nem por flag acidental.
 
 ### Contrato de saídas
 
@@ -105,12 +134,17 @@ One-shot, idempotente, identidade-only. **Requer a migration controlada concluí
 {
   "status": "created|updated|unchanged",
   "userId": "<uuid>",
-  "changedFields": ["password","reactivated","sessions_revoked","role_granted", ...],
+  "changedFields": ["created","password","identity","reactivated","role_granted","sessions_revoked","mfa_revoked", ...],
   "sessionsRevoked": 0,
   "mfaRevoked": 0,
-  "auditWritten": true
+  "auditWritten": true,
+  "credentialRotated": false
 }
 ```
+
+No fluxo normal, `sessionsRevoked`/`mfaRevoked` são sempre `0` — o fluxo normal
+não revoga nada. `credentialRotated` é `true` somente no caminho de rotação explícito.
+
 
 ## 5. Arquitetura de execução — quatro estágios (E5)
 
@@ -131,39 +165,111 @@ One-shot, idempotente, identidade-only. **Requer a migration controlada concluí
 - Nenhum desses comandos executa SQL manual nem altera dados; nenhum deles
   roda seed nem marcador HMAC.
 
-## 6. Configuração Render futura (proposta para o Diretor — NÃO aplicada)
+## 6. Configuração Render futura — plano Free, preservando o build atual (NÃO aplicada)
+
+Este documento **não altera** `render.yaml`. Ele documenta uma proposta futura,
+usada apenas após a autorização expressa do Diretor, respeitando a infraestrutura
+existente.
+
+### 6.1 Restrições do plano Free — o que NÃO existe
+
+O blueprint atual (`render.yaml`) usa `plan: free` para os dois web services.
+No plano Free do Render **não é possível**:
+
+- `preDeployCommand` — não suportado no plano Free;
+- shell/terminal no serviço web — não disponível no plano Free;
+- disco persistente de serviço.
+
+Portanto **não é correto** propor migration/provisioning via `preDeployCommand`
+nem assumir uma shell de serviço. Essa proposta era indevida na revisão da
+Missão 3 e foi removida.
+
+### 6.2 Alternativas compatíveis com a infraestrutura existente
+
+A alternativa recomendada é **GitHub Actions, disparado manualmente**
+(`workflow_dispatch`), executando os dois comandos fora do pipeline de deploy:
 
 ```yaml
-# NÃO APLICAR sem a autorização do Diretor.
-services:
-  - type: web
-    name: jp2-homologacao-api
-    runtime: node
-    plan: free
-    buildCommand: corepack pnpm --filter @jp2/api... run build
-    # Fase 4 — start normal (NÃO roda migrations/provisioning):
-    startCommand: node scripts/render/preflight.mjs && node scripts/render/start-api.mjs
-    preDeployCommand: node scripts/render/homologacao-migrate.mjs && node scripts/render/homologacao-provision.mjs
-    envVars: [ ...env do render.yaml atual (sem mudanças)... ]
+# Proposta — NÃO criar/aplicar sem a autorização do Diretor.
+name: Homologação Mission 3 — one-shot
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Motivo da autorização manual'
+        required: true
+        type: string
+jobs:
+  controlled-migration-and-provisioning:
+    runs-on: ubuntu-latest
+    environment: homologacao-mission3   # ambiente protegido com secrets de produção
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22.14.0" }
+      # corepack + pnpm iguais ao build atual do blueprint
+      - run: |
+          npm install --global corepack@0.34.6 && corepack enable
+          corepack pnpm install --frozen-lockfile --config.production=false
+      - run: node scripts/render/homologacao-migrate.mjs
+      - run: node scripts/render/homologacao-provision.mjs
 ```
 
-Quatro estágios independentes:
+Regras desta alternativa:
 
-1. **build** — build padrão (inalterado);
-2. **migrations** — uma única execução do comando de migration; idempotente
-   (`already_current` ⇒ no-op); pode ser executada manualmente via shell do
-   serviço Render;
-3. **provisioning** — uma única execução do comando de provisioning;
-   idempotente (`unchanged` ⇒ no-op);
-4. **API startup** — Fly/Render web service com start comando de normal start.
+- **Nunca automática em todo deploy** — apenas em `workflow_dispatch` manual,
+  com justificativa registrada em cada execução;
+- **Secrets** — os mesmos do blueprint (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`,
+  `NEON_EXPECTED_HOST`, `AUTH_ENCRYPTION_KEY`, `DATABASE_SSL=verify-full`,
+  `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS=false`,
+  `HOMOLOGACAO_MASTER_EMAIL`, `HOMOLOGACAO_MASTER_NAME`, `HOMOLOGACAO_MASTER_PASSWORD`)
+  ficam em um ambiente protegido do GitHub, nunca em arquivos do repositório;
+- **Idempotência** — ambos os comandos são runs one-shot idempotentes: re-rodar é
+  no-op (`already_current` / `unchanged`) e não recria, reapresenta ou revoga
+  nada;
+- **Execução única e autorizada** — nenhum comando roda no build, no start ou em
+  resposta a tags/push.
 
-A distribuição da execução pode ser: (a) `preDeployCommand` para os
-estágios 2+3 (recomendado, uma vez), (b) Render shell/CLI manual, (c) GitHub
-Actions com env secrets. Qualquer forma exige a autorização do Diretor e a
-criação das variáveis de ambiente (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`,
-`HOMOLOGACAO_MASTER_EMAIL`, `HOMOLOGACAO_MASTER_NAME`, `HOMOLOGACAO_MASTER_PASSWORD`,
-`NEON_EXPECTED_HOST`, `AUTH_ENCRYPTION_KEY`, `DATABASE_SSL=verify-full`,
-`HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS=false`).
+Alternativas alternativas (não recomendadas nesta infraestrutura):
+
+- **Plano pago do Render** com `preDeployCommand` ou shell no serviço web —
+  disponível apenas se o Diretor autorizar o upgrade; não deve ser calculado
+  como disponível no plano Free;
+- **Render shell manual** — não disponível no plano Free; se o Diretor
+  autorizar um upgrade e disponibilizar shell, pode ser usado como fallback;
+- **Render CLI/API** — possível mas adicionalmente requer credenciais de
+  serviço; não é viável como recomendação padrão.
+
+Qualquer forma exige a aprovação do Diretor e o ambiente protegido a ser
+criado — **nada é executado nesta missão**.
+
+### 6.3 O build do blueprint é preservado
+
+A proposta **não remove, não reescreve nem encurta o build atual**. O build
+mantém:
+
+```yaml
+buildCommand: >-
+  npm install --global corepack@0.34.6 && corepack enable &&
+  corepack pnpm install --frozen-lockfile --config.production=false &&
+  corepack pnpm --filter @jp2/api... run build
+```
+
+Preservados: Corepack (versão pinada), pnpm com frozen lockfile, instalação completa do workspace (incluindo dependências de desenvolvimento necessárias
+ao build) e o build completo da API.
+
+As únicas alterações documentadas para o deploy do banco **existente** são:
+
+- `startCommand` do serviço API (Fase 4): `node scripts/render/preflight.mjs && node scripts/render/start-api.mjs` —
+  sem o bootstrap Mission 2 (que recusa banco existente em C). O bootstrap
+  permanece para bancos novos/espacos dedicados;
+- `preDeployCommand` **removido da proposta** (não existe no plano Free); toda a
+  Fase 2+3 (migrations + provisioning) acontece **fora** do blueprint como
+  one-shot executado manualmente (6.2).
+
+O `autoDeployTrigger` permanece `"off"` — nada deploya sem autorização do Diretor.
+
+## 7. Segurança e dados
 
 ## 7. Segurança e dados
 

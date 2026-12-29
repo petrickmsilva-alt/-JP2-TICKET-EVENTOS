@@ -8,16 +8,16 @@ import { startTestDatabase, type TestDatabase } from './support';
 import {
   analyzeMigrationState,
   checkSchemaAgainstInventory,
-  knownPendingMigrations,
   migrationFileChecksum,
   readMigrationHistory,
   readSchemaObjects,
   runControlledMigration,
   validatePendingImpact,
+  verifyAlreadyCurrent,
   verifyAppliedMigrations,
 } from '../src/homologacao-migration';
 import { loadSchemaInventory } from '../src/schema-inventory';
-import { existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 const PENDING = ['20261228000000_must_change_password', '20261229000000_change_password_function'] as const;
 
@@ -145,13 +145,46 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     }
   });
 
-  it('rejects a pending migration whose impact is missing from the known set', async () => {
-    const known = Object.keys(knownPendingMigrations)[0];
-    expect(known).toBe('20261228000000_must_change_password');
-    // Any pending name absent from the known set is rejected by evaluation.
-    // (The real, pending migration files are:)
-    expect(existsSync('prisma/migrations/20261228000000_must_change_password/migration.sql')).toBe(true);
-    expect(existsSync('prisma/migrations/20261229000000_change_password_function/migration.sql')).toBe(true);
+  it('rejects a pending migration whose impact is not declared — nothing applied, no history, no schema change', async () => {
+    // Build a migration the controlled flow must refuse: an extra migration
+    // after the 17 official ones, with no impact declaration. The controlled
+    // flow must reject BEFORE anything is applied.
+    const inventory = await loadSchemaInventory();
+    const fakeInventory = {
+      ...inventory,
+      migrationNames: [...inventory.migrationNames, '20261230000000_unknown_impact' as never],
+    };
+
+    // Snapshot everything before the attempt.
+    const historyBefore = await readMigrationHistory(client);
+    const objectsBefore = await readSchemaObjects(client);
+    const tablesBefore = await client.query(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
+    );
+
+    await expect(runControlledMigration({ adminUrl: db.adminUrl, inventory: fakeInventory as typeof inventory })).rejects.toThrow(/unknown pending migration/);
+
+    // A second guard: the impact-validation function itself must reject the
+    // unknown migration without applying anything or creating a history row.
+    await expect(validatePendingImpact(client, ['20261230000000_unknown_impact'])).rejects.toThrow(/unknown pending migration/);
+
+    const historyAfter = await readMigrationHistory(client);
+    expect(historyAfter.length).toBe(historyBefore.length);
+    expect(historyAfter.map((row) => row.migrationName)).not.toContain('20261230000000_unknown_impact');
+    for (const row of historyAfter) {
+      const before = historyBefore.find((beforeRow) => beforeRow.migrationName === row.migrationName);
+      expect(row.checksum).toBe(before?.checksum);
+    }
+
+    const objectsAfter = await readSchemaObjects(client);
+    expect(objectsAfter.map((object) => `${object.name}:${object.kind}`)).toEqual(
+      objectsBefore.map((object) => `${object.name}:${object.kind}`),
+    );
+
+    const tablesAfter = await client.query(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
+    );
+    expect(tablesAfter.rows).toEqual(tablesBefore.rows);
   });
 
   it('executes the change-password function as SECURITY DEFINER with RLS-derived identity', async () => {
@@ -224,5 +257,86 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     for (const row of rows) {
       expect(row.checksum).toBe(migrationFileChecksum(row.migrationName));
     }
+  });
+});
+
+describe('mission 3 — already-current state must be verified, never assumed', () => {
+  it('passes the full verification on the current database', async () => {
+    await expect(verifyAlreadyCurrent(client)).resolves.toBeUndefined();
+    const verdict = await analyzeMigrationState(client);
+    expect(verdict.kind).toBe('already_current');
+  });
+
+  it('rejects a missing users.must_change_password column (history is complete)', async () => {
+    await client.query('ALTER TABLE users DROP COLUMN must_change_password');
+    try {
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      if (verdict.kind === 'rejected') expect(verdict.reason).toContain('must_change_password');
+      await expect(runControlledMigration({ adminUrl: db.adminUrl })).rejects.toThrow(/must_change_password/);
+    } finally {
+      await client.query('ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT false');
+    }
+  });
+
+  it('rejects a missing jp2_commerce.jp2_change_password function (history is complete)', async () => {
+    const migrationSql = readFileSync('prisma/migrations/20261229000000_change_password_function/migration.sql', 'utf8');
+    await client.query('DROP FUNCTION jp2_commerce.jp2_change_password(uuid, text)');
+    try {
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      await expect(runControlledMigration({ adminUrl: db.adminUrl })).rejects.toThrow();
+    } finally {
+      // Restore the exact official definition (same file the migration applied).
+      await client.query(migrationSql);
+    }
+    await client.query('REVOKE ALL ON FUNCTION jp2_commerce.jp2_change_password(uuid, text) FROM PUBLIC');
+    await client.query('GRANT EXECUTE ON FUNCTION jp2_commerce.jp2_change_password(uuid, text) TO jp2_runtime');
+    const after = await analyzeMigrationState(client);
+    expect(after.kind).toBe('already_current');
+  });
+
+  it('rejects wrong function grants (PUBLIC EXECUTE + no runtime EXECUTE)', async () => {
+    // Break the grants the official migration applied: PUBLIC must NOT have
+    // EXECUTE and jp2_runtime must.
+    await client.query('REVOKE ALL ON FUNCTION jp2_commerce.jp2_change_password(uuid, text) FROM jp2_runtime');
+    await client.query('GRANT EXECUTE ON FUNCTION jp2_commerce.jp2_change_password(uuid, text) TO PUBLIC');
+    try {
+      await expect(verifyAlreadyCurrent(client)).rejects.toThrow(/jp2_runtime|PUBLIC/);
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+    } finally {
+      await client.query('REVOKE ALL ON FUNCTION jp2_commerce.jp2_change_password(uuid, text) FROM PUBLIC');
+      await client.query('GRANT EXECUTE ON FUNCTION jp2_commerce.jp2_change_password(uuid, text) TO jp2_runtime');
+    }
+    const after = await analyzeMigrationState(client);
+    expect(after.kind).toBe('already_current');
+  });
+
+  it('rejects a schema divergence (unexpected table present)', async () => {
+    await client.query('CREATE TABLE public.mystery_drift_table (id integer)');
+    try {
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      if (verdict.kind === 'rejected') expect(verdict.reason).toContain('unexpected table');
+      await expect(runControlledMigration({ adminUrl: db.adminUrl })).rejects.toThrow(/mystery_drift_table/);
+    } finally {
+      await client.query('DROP TABLE public.mystery_drift_table');
+    }
+    const after = await analyzeMigrationState(client);
+    expect(after.kind).toBe('already_current');
+  });
+
+  it('rejects a schema divergence (unexpected materialized view present)', async () => {
+    await client.query('CREATE MATERIALIZED VIEW public.mystery_drift_view AS SELECT 1 AS one');
+    try {
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      if (verdict.kind === 'rejected') expect(verdict.reason).toContain('materialized view');
+    } finally {
+      await client.query('DROP MATERIALIZED VIEW public.mystery_drift_view');
+    }
+    const after = await analyzeMigrationState(client);
+    expect(after.kind).toBe('already_current');
   });
 });

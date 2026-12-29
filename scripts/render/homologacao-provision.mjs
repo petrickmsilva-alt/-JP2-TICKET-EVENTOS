@@ -1,5 +1,5 @@
 import {
-  databaseModule, databaseRequire, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
+  databaseModule, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
 } from './shared.mjs';
 
 // Mission 3 — one-shot, idempotent MASTER_ADMIN provisioning for the existing
@@ -67,6 +67,7 @@ async function homologacaoProvision() {
     sessionsRevoked: report.sessionsRevoked,
     mfaRevoked: report.mfaRevoked,
     auditWritten: report.auditWritten,
+    credentialRotated: report.credentialRotated,
   }, null, 2));
 }
 

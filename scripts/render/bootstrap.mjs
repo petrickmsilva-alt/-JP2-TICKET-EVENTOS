@@ -70,8 +70,11 @@ async function bootstrap() {
       );
     }
     // Already current falls through to the Mission 2 dedicated check below:
-    // a dedicated, marker-verified database may continue normally; anything
-    // else (real data) is rejected by the dedicated preflight as C — unchanged.
+    // analyzeMigrationState verifies the full schema, history and declared
+    // effects before returning already_current — any drift becomes a
+    // "rejected" verdict here and the Mission 2 dedicated check rejects with
+    // the unchanged C-class result. A dedicated, marker-verified database may
+    // continue normally; anything else (real data) is rejected as C — unchanged.
   } finally {
     await inspectClient.end().catch(() => {});
   }

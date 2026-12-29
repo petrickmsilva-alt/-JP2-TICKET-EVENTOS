@@ -12,7 +12,8 @@
  *                        bootstrap remains the right tool;
  *  - pending_compatible — official history, known pending migrations, compatible
  *                        schema: the controlled flow below;
- *  - already_current    — no pending official migrations; nothing to do;
+ *  - already_current    — no pending official migrations and a fully verified
+ *                        schema, history and declared effects; nothing to do;
  *  - rejected             — unknown/incomplete/divergent/incompatible
  *                          (case C): hard stop.
  *
@@ -109,10 +110,13 @@ export async function readMigrationHistory(client: Client): Promise<HistoryRow[]
 }
 
 /**
- * Reads the schema objects of the existing database: application tables, views
- * and routines (in public and jp2_commerce). Routine identity arguments come
- * from pg_get_function_identity_arguments, the same source the strict preflight
- * uses, so both validators speak the same language.
+ * Reads the schema objects of the existing database: application tables, views,
+ * functions and procedures (in public and jp2_commerce), plus every other
+ * relevant object (materialized views, sequences, foreign tables, partitioned
+ * tables, custom types) so unknown objects can never be silently ignored.
+ * Routine identity arguments come from pg_get_function_identity_arguments, the
+ * same source the strict preflight uses, so both validators speak the same
+ * language.
  */
 export async function readSchemaObjects(client: Client): Promise<SchemaObject[]> {
   const objects = await client.query<{ name: string; kind: string }>(
@@ -124,15 +128,34 @@ export async function readSchemaObjects(client: Client): Promise<SchemaObject[]>
      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname IN ('public', 'jp2_commerce') AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')`,
   );
-  const routines = await client.query<{ name: string; identity: string }>(
+  const routines = await client.query<{ name: string; identity: string; kind: 'f' | 'p' }>(
     `SELECT CASE WHEN n.nspname = 'public' THEN p.proname ELSE n.nspname || '.' || p.proname END AS name,
-            pg_get_function_identity_arguments(p.oid) AS identity
+            pg_get_function_identity_arguments(p.oid) AS identity,
+            p.prokind AS kind
      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname IN ('public', 'jp2_commerce') AND p.prokind IN ('f', 'p')`,
   );
+  const types = await client.query<{ name: string }>(
+    `SELECT CASE WHEN n.nspname = 'public' THEN t.typname ELSE n.nspname || '.' || t.typname END AS name
+     FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+     WHERE n.nspname IN ('public', 'jp2_commerce') AND NOT EXISTS (
+       SELECT 1 FROM pg_type element
+       WHERE element.oid = t.typelem AND element.typarray = t.oid
+     ) AND (
+       t.typtype IN ('e', 'd')
+       OR (t.typtype = 'c' AND EXISTS (
+         SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'
+       ))
+     )`,
+  );
   return [
     ...objects.rows.map((row) => ({ name: row.name, kind: row.kind })),
-    ...routines.rows.map((row) => ({ name: row.name, kind: 'routine', identity: row.identity })),
+    ...routines.rows.map((row) => ({
+      name: row.name,
+      kind: row.kind === 'p' ? 'procedure' : 'routine',
+      identity: row.identity,
+    })),
+    ...types.rows.map((row) => ({ name: row.name, kind: 'type' })),
   ];
 }
 
@@ -186,7 +209,12 @@ export function validateHistory(
 /**
  * Compares the objects present in the database against the expected inventory
  * (tables, views and routines). Every object is required and must match;
- * anything unexpected is a hard stop.
+ * anything unexpected — a drift of schema — is a hard stop. Every object kind
+ * outside the expected three (tables, views, functions) is rejected outright:
+ * materialized views, partitioned tables, foreign tables, sequences,
+ * procedures and custom types are never accepted, whatever the official
+ * inventory might once have contained. Routine identity arguments come from
+ * pg_get_function_identity_arguments and must match the repository exactly.
  */
 export function checkSchemaAgainstInventory(
   objects: readonly SchemaObject[],
@@ -196,6 +224,15 @@ export function checkSchemaAgainstInventory(
   const routineNames = new Set(objects.filter((object) => object.kind === 'routine').map((object) => object.name));
   const viewNames = new Set(objects.filter((object) => object.kind === 'view').map((object) => object.name));
   const problems: string[] = [];
+
+  // Every object whose kind is not expected at all is drift. Nothing is
+  // silently ignored — materialized views, sequences, foreign tables,
+  // partitioned tables, procedures and custom types are all rejected.
+  for (const object of objects) {
+    if (object.kind !== 'table' && object.kind !== 'view' && object.kind !== 'routine') {
+      problems.push(`unexpected ${object.kind}: ${object.name}`);
+    }
+  }
 
   const expectedTables = new Set([...inventory.tables, '_prisma_migrations']);
   for (const table of expectedTables) {
@@ -267,6 +304,16 @@ export function evaluateMigrationState(options: {
   if (history.rejected) return { kind: 'rejected', reason: history.rejected };
 
   if (history.pending.length === 0) {
+    // Already current: nothing is pending, but the schema must still match the
+    // full official inventory before anything is reported as success. An
+    // already-current status is a claim that the schema is complete and
+    // consistent, not a shortcut around verification — any drift, any
+    // unexpected object kind, any missing routine or function identity
+    // mismatch is a hard stop.
+    const problems = checkSchemaAgainstInventory(options.objects, inventory);
+    if (problems.length > 0) {
+      return { kind: 'rejected', reason: `found an incompatible schema: ${problems.join('; ')}` };
+    }
     return { kind: 'already_current', applied: history.applied };
   }
 
@@ -308,7 +355,21 @@ export async function analyzeMigrationState(
     return { kind: 'empty', pending: [...inv.migrationNames].sort() };
   }
   const historyRows = await readMigrationHistory(client);
-  return evaluateMigrationState({ objects, historyRows, inventory: inv, knownPending });
+  const verdict = evaluateMigrationState({ objects, historyRows, inventory: inv, knownPending });
+  if (verdict.kind !== 'already_current') return verdict;
+  // Already current is a positive claim: verify it for real before returning
+  // it. Any drift in the inventory, the migration history or the declared
+  // effects turns the verdict into a rejection — the state is never reported
+  // as already current on incomplete evidence.
+  try {
+    await verifyAlreadyCurrent(client, inv, knownPending);
+    return verdict;
+  } catch (error) {
+    return {
+      kind: 'rejected',
+      reason: error instanceof Error ? error.message : 'already_current verification failed',
+    };
+  }
 }
 
 /**
@@ -378,6 +439,7 @@ export async function verifyAppliedMigrations(
   client: Client,
   pending: readonly string[],
   inventory?: SchemaInventory,
+  knownPending: Record<string, KnownPendingMigration> = knownPendingMigrations,
 ): Promise<void> {
   const inv = inventory ?? await loadSchemaInventory();
   const rows = await readMigrationHistory(client);
@@ -394,7 +456,7 @@ export async function verifyAppliedMigrations(
   }
 
   for (const name of pending) {
-    const effect = knownPendingMigrations[name]?.effect;
+    const effect = knownPending[name]?.effect;
     if (!effect) continue;
     if (effect.kind === 'column') await verifyColumnPresent(client, name, effect);
     else await verifyFunctionPresent(client, name, effect);
@@ -404,6 +466,48 @@ export async function verifyAppliedMigrations(
   const problems = postApplyProblems(objects, inv);
   if (problems.length > 0) {
     throw new Error(`Applied migrations left schema drift: ${problems.join('; ')}`);
+  }
+}
+
+/**
+ * Verifies the state of an already-current database for real: the full object
+ * inventory matches, the history is complete and consistent (no pending, no
+ * drift), and every declared effect is genuinely present and carries the
+ * expected security properties. This runs before any already_current verdict
+ * is reported to a caller and before the migration command reports success —
+ * an already-current status is never accepted on incomplete evidence. Read-only.
+ */
+export async function verifyAlreadyCurrent(
+  client: Client,
+  inventory?: SchemaInventory,
+  knownPending: Record<string, KnownPendingMigration> = knownPendingMigrations,
+): Promise<void> {
+  const inv = inventory ?? await loadSchemaInventory();
+
+  const objects = await readSchemaObjects(client);
+  const problems = checkSchemaAgainstInventory(objects, inv);
+  if (problems.length > 0) {
+    throw new Error(`schema drift in already_current database: ${problems.join('; ')}`);
+  }
+
+  const rows = await readMigrationHistory(client);
+  const history = validateHistory(rows, inv);
+  if (history.rejected) {
+    throw new Error(`history is not consistent: ${history.rejected}`);
+  }
+  if (history.pending.length > 0) {
+    throw new Error(`history has pending migrations: ${history.pending.join(', ')}`);
+  }
+
+  // The declared effects of the mission's official migrations must all be
+  // present and exactly right: the users.must_change_password column and the
+  // jp2_commerce.jp2_change_password function with SECURITY DEFINER, RLS-derived
+  // identity, Argon2id validation, session revocation, REVOKE from PUBLIC and
+  // EXECUTE granted to jp2_runtime only.
+  for (const [name, known] of Object.entries(knownPending)) {
+    const effect = known.effect;
+    if (effect.kind === 'column') await verifyColumnPresent(client, name, effect);
+    else await verifyFunctionPresent(client, name, effect);
   }
 }
 
@@ -520,13 +624,17 @@ export async function runControlledMigration(options: {
   adminUrl: string;
   workspaceRoot?: string;
   applyMigrations?: (adminUrl: string, workspaceRoot: string) => Promise<void>;
+  /** Test injection: an explicit inventory/known-pending map instead of the repository's. */
+  inventory?: SchemaInventory;
+  knownPending?: Record<string, KnownPendingMigration>;
 }): Promise<{
   status: 'applied' | 'already_current';
   pending: string[];
   applied: string[];
 }> {
   const root = options.workspaceRoot ?? repositoryRoot();
-  const inventory = await loadSchemaInventory();
+  const inventory = options.inventory ?? await loadSchemaInventory();
+  const knownPending = options.knownPending ?? knownPendingMigrations;
 
   const client = new Client({ connectionString: options.adminUrl });
   await client.connect();
@@ -541,20 +649,26 @@ export async function runControlledMigration(options: {
       );
     }
     const historyRows = await readMigrationHistory(client);
-    const verdict = evaluateMigrationState({ objects, historyRows, inventory });
+    const verdict = evaluateMigrationState({ objects, historyRows, inventory, knownPending });
     if (verdict.kind === 'rejected') throw new Error(verdict.reason);
     if (verdict.kind === 'empty') throw new Error('Unexpected empty verdict: schema objects exist but empty was classified');
     if (verdict.kind === 'already_current') {
+      // The classification proves the inventory; the live checks prove the
+      // effects (column, function identity, security properties, grants). A
+      // failure here is fatal and the already-current claim is never reported.
+      await verifyAlreadyCurrent(client, inventory);
       return { status: 'already_current', pending: [], applied: [...verdict.applied] };
     }
 
     const pending = [...verdict.pending];
-    await validatePendingImpact(client, pending);
+    await validatePendingImpact(client, pending, knownPending);
 
     const apply = options.applyMigrations ?? defaultApplyMigrations;
     await apply(options.adminUrl, root);
 
-    await verifyAppliedMigrations(client, pending, inventory);
+    await verifyAppliedMigrations(client, pending, inventory, knownPending);
+    // verifyAppliedMigrations validates the effects and history against the
+    // same inventory; the final report is built only when every check passes.
     return { status: 'applied', pending, applied: [...verdict.applied, ...pending] };
   } finally {
     await client.end().catch(() => {});

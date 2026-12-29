@@ -187,7 +187,65 @@ describe('mission 3 — migration compatibility flow', () => {
       expect(result.kind).toBe('rejected');
     });
 
-    it('rejects an extra unexpected routine', () => {
+    it('rejects unexpected object kinds in the schema', () => {
+    const applied = inventory.migrationNames.slice(0, 17); // all official
+    const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
+    for (const [kind, name] of [
+      ['materialized view', 'mematic_view'],
+      ['sequence', 'mematized_seq'],
+      ['foreign table', 'foreign_dst'],
+      ['partitioned table', 'part_thing'],
+      ['procedure', 'weird_proc'],
+      ['type', 'weird_type'],
+    ] as const) {
+      const objects = [...buildPreStateObjects(), { name, kind }];
+      objects.push({ name: 'jp2_commerce.jp2_change_password', kind: 'routine', identity: 'p_user_id uuid, p_password_hash text' });
+      const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
+      expect(result.kind).toBe('rejected');
+      if (result.kind === 'rejected') {
+        expect(result.reason).toContain(`unexpected ${kind}`);
+      }
+    }
+  });
+
+  it('rejects an already-current database whose schema drifted', () => {
+    // 17/17 official migrations applied with valid checksums and the full
+    // inventory — then a drift: the column the migration introduced is
+    // absent from the inventory and the schema disagrees.
+    const applied = inventory.migrationNames.slice(0, 17);
+    const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
+    // An extra view that is not part of the official inventory.
+    const objects = [...buildPreStateObjects(), { name: 'jp2_commerce.jp2_change_password', kind: 'routine', identity: 'p_user_id uuid, p_password_hash text' }, { name: 'evil_view', kind: 'view' }];
+    const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
+    expect(result.kind).toBe('rejected');
+    if (result.kind === 'rejected') expect(result.reason).toContain('unexpected view');
+  });
+
+  it('rejects an already-current database with an unexpected routine identity', () => {
+    const applied = inventory.migrationNames.slice(0, 17);
+    const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
+    const objects = [
+      ...buildPreStateObjects(),
+      { name: 'jp2_commerce.jp2_change_password', kind: 'routine', identity: 'wrong_args' },
+    ];
+    const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
+    expect(result.kind).toBe('rejected');
+    if (result.kind === 'rejected') expect(result.reason).toContain('routine identity mismatch');
+  });
+
+  it('rejects an already-current database with a missing routine', () => {
+    const applied = inventory.migrationNames.slice(0, 17);
+    const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
+    const objects = [
+      ...buildPreStateObjects().filter((object) => object.name !== 'audit_logs').filter((object) => object.kind !== 'routine' || object.name !== 'jp2_commerce.jp2_register_buyer'),
+      { name: 'jp2_commerce.jp2_change_password', kind: 'routine', identity: 'p_user_id uuid, p_password_hash text' },
+    ];
+    const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
+    expect(result.kind).toBe('rejected');
+    if (result.kind === 'rejected') expect(result.reason).toContain('missing');
+  });
+
+  it('rejects an extra unexpected routine', () => {
       const applied = inventory.migrationNames.slice(0, 15);
       const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
       const objects = [...buildPreStateObjects(), { name: 'mystery_routine', kind: 'routine', identity: 'a' }];

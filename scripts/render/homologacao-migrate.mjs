@@ -1,5 +1,5 @@
 import {
-  databaseModule, databaseRequire, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
+  databaseModule, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
 } from './shared.mjs';
 
 // Mission 3 — controlled, additive migration of an EXISTING Neon JP2 database.

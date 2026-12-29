@@ -10,15 +10,19 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hash, verify, argon2id } from 'argon2';
+import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { startTestDatabase, type TestDatabase } from './support';
-import { provisionMissionAdmin } from '../src/homologacao-provision';
+import { provisionMissionAdmin, rotateMissionCredential } from '../src/homologacao-provision';
+import { migrationFileChecksum } from '../src/homologacao-migration';
 
 let db: TestDatabase;
 let client: Client;
 
 const PASSWORD = 'Mission3-Director-2026!';
-const PASSWORD_2 = 'Mission3-Director-Changed-2026!';
+const PASSWORD_DEFINITIVE = 'Mission3-Director-Definitive-2026!';
+const PASSWORD_ROTATION = 'Mission3-Director-Rotated-2026!';
 const EMAIL = 'director@mission3.test';
 const NAME = 'Diretora de Teste';
 const LEGACY_EMAIL = 'master@masterplay.local';
@@ -92,6 +96,7 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     });
     expect(result.status).toBe('created');
     expect(result.auditWritten).toBe(true);
+    expect(result.credentialRotated).toBe(false);
     expect(result.sessionsRevoked).toBe(0);
 
     const user = await client.query(
@@ -119,9 +124,6 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     expect(audit.rows[0].organizer_id).toBeNull();
 
     const snapshotAfter = await countTables();
-    // Tenant/synthetic data is untouched: no events, organizers, venues or
-    // synthetic users are created — only the director identity itself plus
-    // its grants, sessions, MFA enrollment and audit rows.
     for (const table of ['events', 'organizers', 'organizer_contracts', 'venues', 'event_revisions', 'orders', 'payments', 'tickets', 'crm_campaigns']) {
       expect(snapshotAfter[table]).toBe(snapshot[table]);
     }
@@ -137,39 +139,101 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     expect(result.status).toBe('unchanged');
     expect(result.auditWritten).toBe(false);
     expect(result.changedFields).toEqual([]);
+    expect(result.credentialRotated).toBe(false);
     const after = await countTables();
     expect(after.audit_logs).toBe(before.audit_logs);
   });
 
-  it('revokes sessions and MFA on credential change and audits it', async () => {
-    // Pre-existing sessions and MFA enrollment for the director.
-    const master = await client.query(`SELECT id FROM users WHERE email_normalized = $1`, [EMAIL]);
-    const masterId = master.rows[0].id;
+  it('preserves the definitive password, MFA and sessions after the mandatory change (deploy scenario)', async () => {
+    // The full sequence from a real redeploy:
+    //   provision initial password → Director completes the mandatory change →
+    //   Director configures MFA → provisioning runs again (redeploy) →
+    //   definitive credential, MFA and sessions remain exactly as configured.
+    const masterId = (await client.query(`SELECT id FROM users WHERE email_normalized = $1`, [EMAIL])).rows[0].id;
+
+    // Mandatory change completed by the Director: new definitive credential,
+    // mustChangePassword cleared, no sessions (the real RPC revokes them).
+    const definitiveHash = await hash(PASSWORD_DEFINITIVE, { type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
+    await client.query(
+      `UPDATE users SET password_hash = $1, must_change_password = false, mfa_enabled = true WHERE id = $2`,
+      [definitiveHash, masterId],
+    );
+    // The Director configures MFA (as the real flow does).
+    await client.query(
+      `INSERT INTO mfa_enrollments (id, user_id, method, secret_encrypted, status, verified_at, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, 'TOTP', 'fake-secret-encrypted', 'ACTIVE', now(), now(), now())`,
+      [masterId],
+    );
+    // A live session (as the Director's own login after the change would create).
     await client.query(
       `INSERT INTO sessions (id, user_id, refresh_token_hash, csrf_token_hash, expires_at, created_at, updated_at)
        VALUES (gen_random_uuid(), $1, $2, $3, now() + interval '30 days', now(), now())`,
       [masterId, `refresh-${crypto.randomUUID()}`, `csrf-${crypto.randomUUID()}`],
     );
-    await client.query(
-      `INSERT INTO mfa_enrollments (id, user_id, method, secret_encrypted, status, created_at, updated_at)
-       VALUES (gen_random_uuid(), $1, 'TOTP', 'fake-secret-encrypted', 'ACTIVE', now(), now())`,
-      [masterId],
-    );
     const auditBefore = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
 
+    // A redeploy runs the normal provisioning command — the Render-configured
+    // initial password still sits in the environment.
     const result = await provisionMissionAdmin({
-      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_2,
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD,
+    });
+
+    // The normal flow is a no-op for credentials: nothing changes.
+    expect(result.status).toBe('unchanged');
+    expect(result.changedFields).toEqual([]);
+    expect(result.sessionsRevoked).toBe(0);
+    expect(result.mfaRevoked).toBe(0);
+    expect(result.auditWritten).toBe(false);
+
+    // The definitive password is still valid — unchanged and NOT the env one.
+    const user = await client.query(
+      `SELECT password_hash, must_change_password, mfa_enabled, status FROM users WHERE id = $1`, [masterId],
+    );
+    const row = user.rows[0];
+    expect(await verify(row.password_hash, PASSWORD_DEFINITIVE)).toBe(true);
+    expect(await verify(row.password_hash, PASSWORD)).toBe(false);
+    expect(row.must_change_password).toBe(false);
+    expect(row.status).toBe('ACTIVE');
+    expect(row.mfa_enabled).toBe(true);
+
+    // MFA remains active — not revoked, not re-enrollment forced.
+    const activeMfa = await client.query(
+      `SELECT count(*)::int AS count FROM mfa_enrollments WHERE user_id = $1 AND revoked_at IS NULL AND status = 'ACTIVE'`, [masterId],
+    );
+    expect(activeMfa.rows[0].count).toBe(1);
+
+    // Neither session is revoked or touched.
+    const sessions = await client.query(
+      `SELECT count(*)::int AS count FROM sessions WHERE user_id = $1 AND revoked_at IS NULL`, [masterId],
+    );
+    expect(sessions.rows[0].count).toBe(1);
+
+    // No audit row was written by the normal redeploy path.
+    const auditAfter = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
+    expect(auditAfter.rows[0].count).toBe(auditBefore.rows[0].count);
+  });
+
+  it('rotates the credential ONLY through the explicit rotation path', async () => {
+    // Rotate PASSWORD_DEFINITIVE → PASSWORD_ROTATION explicitly.
+    const masterId = (await client.query(`SELECT id FROM users WHERE email_normalized = $1`, [EMAIL])).rows[0].id;
+    const auditBefore = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
+
+    const result = await rotateMissionCredential({
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION, allowCredentialRotation: true,
     });
     expect(result.status).toBe('updated');
-    expect(result.changedFields).toContain('password');
+    expect(result.credentialRotated).toBe(true);
     expect(result.sessionsRevoked).toBe(1);
     expect(result.mfaRevoked).toBe(1);
 
-    const user = await client.query(`SELECT password_hash, status, mfa_enabled, must_change_password FROM users WHERE id = $1`, [masterId]);
-    expect(user.rows[0].password_hash).not.toBeNull();
-    expect(user.rows[0].password_hash).toMatch(/^\$argon2id\$/);
-    expect(user.rows[0].status).toBe('ACTIVE');
-    expect(user.rows[0].must_change_password).toBe(true);
+    const user = await client.query(
+      `SELECT password_hash, status, mfa_enabled, must_change_password FROM users WHERE id = $1`, [masterId],
+    );
+    const row = user.rows[0];
+    expect(await verify(row.password_hash, PASSWORD_ROTATION)).toBe(true);
+    expect(row.status).toBe('ACTIVE');
+    expect(row.mfa_enabled).toBe(false);
+    expect(row.must_change_password).toBe(true);
 
     const session = await client.query(`SELECT revoked_at, mfa_verified_at FROM sessions WHERE user_id = $1 AND revoked_at IS NOT NULL`, [masterId]);
     expect(session.rows).toHaveLength(1);
@@ -180,15 +244,21 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     expect(mfa.rows[0].status).toBe('REVOKED');
 
     const audit = await client.query(`SELECT action FROM audit_logs WHERE actor_user_id = $1 ORDER BY created_at`, [masterId]);
-    expect(audit.rows.map((row) => row.action)).toContain('identity.admin.credential_changed');
+    expect(audit.rows.map((row) => row.action)).toContain('identity.admin.credential_rotated');
     const auditAfter = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
     expect(auditAfter.rows[0].count - auditBefore.rows[0].count).toBe(1);
+
+    // The rotation never created tenant data.
+    const auditActions = await client.query(
+      `SELECT action FROM audit_logs WHERE actor_user_id = $1 ORDER BY created_at`, [masterId],
+    );
+    expect(auditActions.rows.every((audit) => ['identity.admin.provisioned', 'identity.admin.credential_rotated'].includes(audit.action))).toBe(true);
   });
 
   it('reactivates a non-ACTIVE master identity', async () => {
     await client.query(`UPDATE users SET status = 'PENDING_VERIFICATION' WHERE email_normalized = $1`, [EMAIL]);
     const result = await provisionMissionAdmin({
-      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_2,
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION,
     });
     expect(result.status).toBe('updated');
     expect(result.changedFields).toContain('reactivated');
@@ -202,7 +272,7 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     await client.query(`UPDATE user_roles SET revoked_at = now(), revoked_by = $1
                         WHERE user_id = $1 AND revoked_at IS NULL`, [master.rows[0].id]);
     const result = await provisionMissionAdmin({
-      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_2,
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION,
     });
     expect(result.status).toBe('updated');
     expect(result.changedFields).toEqual(['role_granted']);
@@ -230,7 +300,7 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     );
 
     await expect(provisionMissionAdmin({
-      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_2,
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION,
     })).rejects.toThrow(/unexpected active global role/);
 
     const afterAudit = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
@@ -247,6 +317,82 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     );
   });
 
+  it('repairs only the configured name, leaving credentials, MFA and sessions untouched', async () => {
+    const before = await client.query(`SELECT id, password_hash, mfa_enabled FROM users WHERE email_normalized = $1`, [EMAIL]);
+    const masterId = before.rows[0].id;
+    const beforeHash = before.rows[0].password_hash;
+    const auditBefore = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
+
+    const result = await provisionMissionAdmin({
+      adminUrl: db.adminUrl, email: EMAIL, name: 'Different Configured Name', password: PASSWORD_ROTATION,
+    });
+
+    expect(result.status).toBe('updated');
+    expect(result.changedFields).toEqual(['identity']);
+    expect(result.credentialRotated).toBe(false);
+    expect(result.sessionsRevoked).toBe(0);
+    expect(result.mfaRevoked).toBe(0);
+
+    const after = await client.query(`SELECT full_name, password_hash, status, mfa_enabled, must_change_password FROM users WHERE id = $1`, [masterId]);
+    expect(after.rows[0].full_name).toBe('Different Configured Name');
+    expect(after.rows[0].password_hash).toBe(beforeHash);
+    expect(after.rows[0].status).toBe('ACTIVE');
+    expect(after.rows[0].mfa_enabled).toBe(false);
+    expect(after.rows[0].must_change_password).toBe(true);
+    const auditAfter = await client.query(`SELECT count(*)::int AS count FROM audit_logs`);
+    expect(auditAfter.rows[0].count - auditBefore.rows[0].count).toBe(1);
+
+    // Restore the configured name for the remaining tests.
+    await client.query(`UPDATE users SET full_name = $1 WHERE id = $2`, [NAME, masterId]);
+  });
+
+  it('repairs only the email casing, leaving the credential and MFA untouched', async () => {
+    const masterId = (await client.query(`SELECT id FROM users WHERE email_normalized = $1`, [EMAIL])).rows[0].id;
+    const beforeHash = (await client.query(`SELECT password_hash FROM users WHERE id = $1`, [masterId])).rows[0].password_hash;
+    // The stored email differs in case from the normalized contract; the
+    // provisioning contract lowercases via the login zod schema.
+    await client.query(`UPDATE users SET email = 'Director@Mission3.Test' WHERE id = $1`, [masterId]);
+
+    const result = await provisionMissionAdmin({
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION,
+    });
+    expect(result.status).toBe('updated');
+    expect(result.changedFields).toEqual(['identity']);
+
+    const after = await client.query(`SELECT email, password_hash, status, mfa_enabled FROM users WHERE id = $1`, [masterId]);
+    expect(after.rows[0].email).toBe(EMAIL);
+    expect(after.rows[0].password_hash).toBe(beforeHash);
+    expect(after.rows[0].status).toBe('ACTIVE');
+    expect(after.rows[0].mfa_enabled).toBe(false);
+  });
+
+  it('refuses to provision when the change_password_function migration is missing', async () => {
+    await client.query(`DELETE FROM _prisma_migrations WHERE migration_name = '20261229000000_change_password_function'`);
+    try {
+      await expect(provisionMissionAdmin({
+        adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD,
+      })).rejects.toThrow(/not applied/);
+    } finally {
+      await client.query(
+        `INSERT INTO _prisma_migrations (id, migration_name, checksum, finished_at, logs, rolled_back_at, applied_steps_count)
+         VALUES (gen_random_uuid()::text, '20261229000000_change_password_function', $1, now(), '', NULL, 1)`,
+        [migrationFileChecksum('20261229000000_change_password_function')],
+      );
+    }
+  });
+
+  it('refuses to provision when the change_password function is missing', async () => {
+    const migrationSql = readFileSync('prisma/migrations/20261229000000_change_password_function/migration.sql', 'utf8');
+    await client.query('DROP FUNCTION jp2_commerce.jp2_change_password(uuid, text)');
+    try {
+      await expect(provisionMissionAdmin({
+        adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD,
+      })).rejects.toThrow(/change_password_function/);
+    } finally {
+      await client.query(migrationSql);
+    }
+  });
+
   it('preserves the legacy placeholder and never retires it via this flow', async () => {
     // Legacy placeholder, already retired (no live state) — must be preserved.
     await client.query(
@@ -256,7 +402,7 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     );
 
     const result = await provisionMissionAdmin({
-      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_2,
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION,
     });
     expect(result.status).toBe('unchanged');
 
@@ -279,7 +425,7 @@ describe('mission 3 — idempotent MASTER_ADMIN provisioning', () => {
     const beforeUser = await client.query(`SELECT password_hash, status FROM users WHERE email_normalized = $1`, [EMAIL]);
 
     await expect(provisionMissionAdmin({
-      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_2,
+      adminUrl: db.adminUrl, email: EMAIL, name: NAME, password: PASSWORD_ROTATION,
     })).rejects.toThrow(/still live/);
 
     const afterUser = await client.query(`SELECT password_hash, status FROM users WHERE email_normalized = $1`, [EMAIL]);

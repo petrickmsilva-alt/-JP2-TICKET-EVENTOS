@@ -335,6 +335,9 @@ importers:
 
   packages/database:
     dependencies:
+      '@jp2/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@jp2/permissions':
         specifier: workspace:*
         version: link:../permissions
