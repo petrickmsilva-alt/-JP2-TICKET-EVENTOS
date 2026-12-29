@@ -31,6 +31,11 @@ const principal = (verified: boolean, email = 'master@masterplay.local') => ({
   email, mfaVerifiedAt: verified ? new Date() : null,
 }) as Principal;
 
+const privilegedPrincipal = (verified: boolean, overrides: Record<string, unknown> = {}) => ({
+  email: 'socio@jp2.local', mfaVerifiedAt: verified ? new Date() : null, mustChangePassword: false,
+  profileTypes: ['INTERNAL_OPERATOR'], ...overrides,
+}) as Principal;
+
 describe('homologação access guard', () => {
   it('classifies health and login as public but homologação data as protected', () => {
     expect(classifyHomologacaoRoute('GET', '/api/v1/health')).toBe('public');
@@ -162,5 +167,99 @@ describe('forced initial password change', () => {
     process.env.HOMOLOGACAO_MODE = 'false';
     const { instance } = guard(false, unlockedPrincipal(true));
     await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).resolves.toBe(true);
+  });
+});
+
+
+describe('server-side MFA gate for privileged profiles', () => {
+  it('blocks admin routes for a privileged principal without verified MFA', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const { instance, auth } = guard(false, privilegedPrincipal(false));
+    for (const [method, path] of [
+      ['GET', '/api/v1/events'],
+      ['GET', '/api/v1/team/invites'],
+      ['POST', '/api/v1/team/invites'],
+      ['GET', '/api/v1/team/members'],
+      ['GET', '/api/v1/organizers'],
+      ['POST', '/api/v1/coupons'],
+    ] as const) {
+      await expect(instance.canActivate(context(method, path, 'token'))).rejects.toMatchObject({
+        status: 403, code: 'MFA_REQUIRED',
+      });
+    }
+    expect(auth.resolvePrincipal).toHaveBeenCalled();
+  });
+
+  it('allows only the session bootstrap and MFA flow while verification is pending', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const { instance } = guard(false, privilegedPrincipal(false));
+    await expect(instance.canActivate(context('GET', '/api/v1/auth/session', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/session/refresh', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/logout', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/enroll', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/confirm', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/verify', 'token'))).resolves.toBe(true);
+  });
+
+  it('activates admin routes after MFA verification', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const { instance } = guard(false, privilegedPrincipal(true));
+    await expect(instance.canActivate(context('GET', '/api/v1/team/members', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).resolves.toBe(true);
+  });
+
+  it('does not impose the MFA gate on non-privileged profiles', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const buyer = { email: 'buyer@jp2.local', mfaVerifiedAt: null, mustChangePassword: false, profileTypes: ['BUYER'] } as Principal;
+    const { instance } = guard(false, buyer);
+    await expect(instance.canActivate(context('GET', '/api/v1/public/events', 'token'))).resolves.toBe(true);
+  });
+
+  it('never exempts the Diretor (MASTER_ADMIN) from the gate', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const director = {
+      email: 'director@jp2.local', mfaVerifiedAt: null, mustChangePassword: false,
+      profileTypes: ['MASTER_ADMIN'],
+    } as Principal;
+    const { instance } = guard(false, director);
+    await expect(instance.canActivate(context('GET', '/api/v1/team/members', 'token'))).rejects.toMatchObject({
+      status: 403, code: 'MFA_REQUIRED',
+    });
+  });
+
+  it('still blocks protected routes in homologação mode without verified MFA (unchanged)', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const { instance } = guard(false, privilegedPrincipal(false, { email: 'master@masterplay.local' }));
+    await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
+      status: 403, code: 'MFA_REQUIRED',
+    });
+  });
+});
+
+describe('team accept route in homologação mode', () => {
+  it('classifies POST /team/accept as public in homologação mode', () => {
+    expect(classifyHomologacaoRoute('POST', '/api/v1/team/accept')).toBe('public');
+  });
+
+  it('keeps every other team route protected in homologação mode', () => {
+    expect(classifyHomologacaoRoute('GET', '/api/v1/team/invites')).toBe('protected');
+    expect(classifyHomologacaoRoute('POST', '/api/v1/team/invites')).toBe('protected');
+    expect(classifyHomologacaoRoute('GET', '/api/v1/team/members')).toBe('protected');
+    expect(classifyHomologacaoRoute('POST', '/api/v1/team/members/00000000-0000-0000-0000-000000000000/suspend')).toBe('protected');
+  });
+
+  it('lets an unauthenticated sócio reach the accept endpoint in homologação mode', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const { instance, auth } = guard(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/team/accept'))).resolves.toBe(true);
+    expect(auth.resolvePrincipal).not.toHaveBeenCalled();
+  });
+
+  it('still blocks the public accept route when it is not public-decorated', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const { instance } = guard(false, { email: 'nobody@jp2.local', mfaVerifiedAt: null, profileTypes: ['INTERNAL_OPERATOR'] } as Principal);
+    await expect(instance.canActivate(context('POST', '/api/v1/team/accept', 'token'))).rejects.toMatchObject({
+      status: 401, code: 'SESSION_INVALID',
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash } from 'argon2';
 import type { CreateTeamInviteInput, ListTeamInvitesQuery, TeamAcceptInput } from '@jp2/contracts';
 import { AuditService } from '../audit/audit.service';
@@ -47,6 +47,8 @@ function effectiveStatus(invite: { status: string; expiresAt: Date }): string {
  */
 @Injectable()
 export class TeamService {
+  private readonly logger = new Logger('TeamService');
+
   constructor(
     private readonly database: DatabaseService,
     private readonly authorization: AuthorizationService,
@@ -243,62 +245,63 @@ export class TeamService {
       }
 
       const profileDef = teamProfileByCode(invite.profile);
-      if (!profileDef) throw new Error(`Unknown team profile ${invite.profile}`);
+      if (!profileDef) {
+        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_INVALID', 'Team profile is invalid');
+      }
       const passwordHash = await hash(input.password, {
         type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
       });
 
-      const user = await tx.user.create({ data: {
-        email: invite.email,
-        emailNormalized: invite.emailNormalized,
-        fullName: input.fullName,
-        passwordHash,
-        status: 'ACTIVE',
-        mfaEnabled: false,
-        mustChangePassword: false,
-      } });
-      const roleCode = teamRoleCodeFor(invite.profile);
-      let role = await tx.role.findUnique({ where: { code: roleCode } });
-      if (!role) {
-        role = await tx.role.create({ data: {
-          code: roleCode,
-          name: profileDef.name,
-          profileType: 'INTERNAL_OPERATOR',
-          scope: 'GLOBAL',
-          isSystem: true,
-        } });
-        const permissions = await tx.permission.findMany({ where: { code: { in: [...profileDef.permissionCodes] } } });
-        if (permissions.length !== profileDef.permissionCodes.length) {
-          throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_INVALID', 'Team profile contains an unknown permission code');
+      // Provision atomically through the narrow SECURITY DEFINER function: the
+      // runtime role can never insert into users or user_roles directly. The
+      // function re-derives the invite row (the credential), re-validates it and
+      // inserts the user row + its single team grant — nothing else is trusted.
+      let userId: string;
+      try {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "jp2_commerce"."jp2_register_team_member"(${invite.id}::uuid, ${input.fullName}, ${passwordHash}) AS "id"
+        `;
+        userId = rows[0]?.id as string;
+        if (!userId) throw new Error('Function returned no user id');
+      } catch (error) {
+        if (error instanceof ApiException) throw error;
+        this.logger.error(JSON.stringify({
+          event: 'team.invite.accept_failed', correlationId: metadata.correlationId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        }));
+        const message = error instanceof Error ? error.message : '';
+        if (message.includes('INVITE_EXPIRED')) {
+          throw new ApiException(HttpStatus.GONE, 'INVITE_EXPIRED', 'This invite has expired');
         }
-        for (const permission of permissions) {
-          await tx.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        if (message.includes('INVITE_ALREADY_USED')) {
+          throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ALREADY_USED', 'This invite has already been accepted or revoked');
         }
+        if (message.includes('INVITE_INVALID')) {
+          throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+        }
+        if (message.includes('TEAM_PROFILE_ROLE_NOT_CONFIGURED')) {
+          throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_ROLE_MISSING', 'The team role is missing — run the database seed');
+        }
+        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROVISION_FAILED', 'The sócio could not be provisioned');
       }
 
-      await tx.userRole.create({ data: {
-        userId: user.id,
-        roleId: role.id,
-        grantedBy: invite.invitedById,
-        grantedAt: now,
-      } });
-
       await tx.teamInvite.update({ where: { id: invite.id }, data: {
-        status: 'ACCEPTED', acceptedById: user.id, acceptedAt: now,
+        status: 'ACCEPTED', acceptedById: userId, acceptedAt: now,
       } });
 
       // Manual audit insert — the actor is the accepted user (mirrors the register flow).
+      await tx.$queryRaw`SELECT set_config('app.user_id', ${userId}, true)`;
       await tx.$executeRaw`
         INSERT INTO "audit_logs" (
           "id", "actor_user_id", "organizer_id", "action", "entity_type", "entity_id", "correlation_id"
         ) VALUES (
-          gen_random_uuid(), ${user.id}::uuid, NULL, 'team.invite.accepted',
-          'user', ${user.id}::uuid, ${metadata.correlationId}::uuid
+          gen_random_uuid(), ${userId}::uuid, NULL, 'team.invite.accepted',
+          'user', ${userId}::uuid, ${metadata.correlationId}::uuid
         )`;
 
       return {
-        id: user.id,
-        email: user.email,
+        id: userId,
+        email: invite.email,
         profile: invite.profile,
         mustChangePassword: false,
         mfaRequired: true,
@@ -320,7 +323,8 @@ export class TeamService {
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
       if (user.status === 'SUSPENDED') conflict('TEAM_ALREADY_SUSPENDED', 'This member is already suspended');
-      await tx.user.update({ where: { id: userId }, data: { status: 'SUSPENDED' } });
+      if (user.status !== 'ACTIVE') conflict('TEAM_LIFECYCLE_CONFLICT', 'This member is not active');
+      await this.teamFunction('SUSPEND', () => tx.$queryRaw`SELECT "jp2_commerce"."jp2_team_member_suspend"(${userId}::uuid) AS status`);
       await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.audit.record(tx, principal, {
         action: 'team.access.suspended', entityType: 'user', entityId: userId,
@@ -341,12 +345,12 @@ export class TeamService {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
-      const revoked = await tx.userRole.updateMany({
-        where: { userId, revokedAt: null, role: { code: { startsWith: 'TEAM_' } } },
-        data: { revokedAt: new Date(), revokedBy: principal.id },
-      });
-      if (revoked.count === 0) conflict('TEAM_ACCESS_ALREADY_REVOKED', 'This member already has no active team access');
-      await tx.user.update({ where: { id: userId }, data: { status: 'REVOKED' } });
+      if (user.status !== 'ACTIVE' && user.status !== 'SUSPENDED') {
+        conflict('TEAM_ACCESS_ALREADY_REVOKED', 'This member has no active team access');
+      }
+      const rows = await this.teamFunction('REVOKE', () => tx.$queryRaw<Array<{ status: number }>>`SELECT "jp2_commerce"."jp2_team_member_revoke"(${userId}::uuid) AS status`) as Array<{ status: number }>;
+      const revoked = rows[0]?.status ?? 0;
+      if (revoked === 0) conflict('TEAM_ACCESS_ALREADY_REVOKED', 'This member already has no active team access');
       await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.audit.record(tx, principal, {
         action: 'team.access.revoked', entityType: 'user', entityId: userId,
@@ -368,7 +372,7 @@ export class TeamService {
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
       if (user.status !== 'SUSPENDED') conflict('TEAM_NOT_SUSPENDED', 'Only suspended members can be restored');
-      await tx.user.update({ where: { id: userId }, data: { status: 'ACTIVE' } });
+      await this.teamFunction('RESTORE', () => tx.$queryRaw`SELECT "jp2_commerce"."jp2_team_member_restore"(${userId}::uuid) AS status`);
       await this.audit.record(tx, principal, {
         action: 'team.access.restored', entityType: 'user', entityId: userId,
         after: { status: 'ACTIVE' }, correlationId: context.correlationId,
@@ -391,33 +395,41 @@ export class TeamService {
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
       if (user.status !== 'ACTIVE') conflict('TEAM_ACCESS_NOT_ACTIVE', 'Changing a profile is only available to active members');
-      await tx.userRole.updateMany({
-        where: { userId, revokedAt: null, role: { code: { startsWith: 'TEAM_' } } },
-        data: { revokedAt: new Date(), revokedBy: principal.id },
-      });
-      const roleCode = teamRoleCodeFor(profile);
-      let role = await tx.role.findUnique({ where: { code: roleCode } });
-      if (!role) {
-        role = await tx.role.create({ data: {
-          code: roleCode, name: profileDef.name, profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL', isSystem: true,
-        } });
-        const permissions = await tx.permission.findMany({ where: { code: { in: [...profileDef.permissionCodes] } } });
-        if (permissions.length !== profileDef.permissionCodes.length) {
-          throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_INVALID', 'Team profile contains an unknown permission code');
-        }
-        for (const permission of permissions) {
-          await tx.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
-        }
-      }
-      await tx.userRole.create({ data: {
-        userId, roleId: role.id, grantedBy: principal.id, grantedAt: new Date(),
-      } });
+      const rows = await this.teamFunction('CHANGE_PROFILE', () => tx.$queryRaw<Array<{ status: string }>>`SELECT "jp2_commerce"."jp2_team_member_change_profile"(${userId}::uuid, ${profile}) AS status`) as Array<{ status: string }>;
+      const roleCode = rows[0]?.status;
       await this.audit.record(tx, principal, {
         action: 'team.access.profile.changed', entityType: 'user', entityId: userId,
         after: { profile }, correlationId: context.correlationId,
       });
       return { id: user.id, profile, roleCode };
     });
+  }
+
+  /**
+   * Runs a SECURITY DEFINER identity function and maps its failures to
+   * service-level errors. The function re-derives the actor and the subject;
+   * it only ever touches identity-table mutations, never the caller's input
+   * beyond the minimal identity facts the service already validated.
+   */
+  private async teamFunction<T>(label: string, operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      this.logger.error(JSON.stringify({
+        event: 'team.function.failed', label,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      }));
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('TEAM_NOT_A_MEMBER')) conflict('TEAM_NOT_A_MEMBER', 'This user is not a team member');
+      if (message.includes('USER_NOT_FOUND')) notFound();
+      if (message.includes('INVALID_PROFILE')) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
+      if (message.includes('INVALID_STATUS_TRANSITION')) conflict('TEAM_LIFECYCLE_CONFLICT', 'The requested status transition is not allowed');
+      if (message.includes('TEAM_PROFILE_ROLE_NOT_CONFIGURED')) {
+        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_ROLE_MISSING', 'The team role is missing — run the database seed');
+      }
+      if (message.includes('FORBIDDEN')) forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can do this');
+      throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_LIFECYCLE_FAILED', 'The team action could not be completed');
+    }
   }
 
   // ---------- helpers ----------

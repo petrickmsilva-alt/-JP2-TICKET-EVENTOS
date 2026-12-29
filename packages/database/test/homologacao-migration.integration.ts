@@ -1,7 +1,9 @@
 // Mission 3 — migration compatibility flow against the simulated existing
-// JP2 database: 15 applied migrations, 2 pending, official history, no real
+// JP2 database: 17 applied migrations, 2 pending, official history, no real
 // data (the file-local embedded database is disposable; nothing is ever
-// persisted to the real Neon database by this test).
+// persisted to the real Neon database by this test). The two pending
+// migrations are the team invite runtime hardening pair:
+// 20261229100000_team_invites and 20261229110000_team_invites_runtime_grants.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { startTestDatabase, type TestDatabase } from './support';
@@ -19,7 +21,7 @@ import {
 import { loadSchemaInventory } from '../src/schema-inventory';
 import { readFileSync } from 'node:fs';
 
-const PENDING = ['20261228000000_must_change_password', '20261229000000_change_password_function'] as const;
+const PENDING = ['20261229100000_team_invites', '20261229110000_team_invites_runtime_grants'] as const;
 
 let db: TestDatabase;
 let client: Client;
@@ -28,10 +30,21 @@ beforeAll(async () => {
   db = await startTestDatabase(false);
   client = new Client({ connectionString: db.adminUrl });
   await client.connect();
-  // Simulate the mission state: schema from the first 15 migrations and the
-  // corresponding history; the two pending effects are absent.
-  await client.query('ALTER TABLE users DROP COLUMN must_change_password');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_change_password(uuid, text)');
+  // Simulate the mission state: the schema from the first 17 migrations and
+  // the corresponding history; the two pending effects are absent.
+  // The team_invites table, the five SECURITY DEFINER functions, the two
+  // lifecycle statuses (SUSPENDED/REVOKED) and the runtime/definer grants all
+  // disappear before the controlled flow runs.
+  await client.query('DROP TABLE team_invites');
+  await client.query('ALTER TABLE users DROP CONSTRAINT users_status_check');
+  await client.query("ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (\"status\" IN ('PENDING_VERIFICATION', 'ACTIVE', 'BLOCKED'))");
+  await client.query('REVOKE UPDATE (status) ON users FROM jp2_commerce_definer');
+  await client.query('REVOKE UPDATE (revoked_at, revoked_by) ON user_roles FROM jp2_commerce_definer');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_register_team_member(uuid, text, text)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_suspend(uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_restore(uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_revoke(uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_change_profile(uuid, text)');
   await client.query(`DELETE FROM _prisma_migrations WHERE migration_name = ANY($1)`, [PENDING]);
 }, 180_000);
 
@@ -46,7 +59,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     expect(verdict.kind).toBe('pending_compatible');
     if (verdict.kind !== 'pending_compatible') throw new Error('unreachable');
     expect(verdict.pending).toEqual([...PENDING]);
-    expect(verdict.applied).toHaveLength(15);
+    expect(verdict.applied).toHaveLength(17);
   });
 
   it('validates the pre-state impact (both effects absent)', async () => {
@@ -57,22 +70,63 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('applied');
     expect(report.pending).toEqual([...PENDING]);
-    expect(report.applied).toHaveLength(17);
+    expect(report.applied).toHaveLength(19);
 
-    const column = await client.query(
-      `SELECT 1 FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'must_change_password'`,
+    // The team_invites table exists with the expected constraint.
+    const table = await client.query(
+      `SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'team_invites'`,
     );
-    expect(column.rows).toHaveLength(1);
+    expect(table.rows).toHaveLength(1);
 
-    const fn = await client.query(
-      `SELECT pg_get_function_identity_arguments(p.oid) AS identity, p.prosecdef
+    // The status check permits the two lifecycle statuses again.
+    const clause = await client.query(
+      `SELECT pg_get_constraintdef(c.oid) AS check_clause
+       FROM pg_constraint c
+       JOIN pg_class t ON t.oid = c.conrelid
+       JOIN pg_namespace n ON n.oid = t.relnamespace
+       WHERE n.nspname = 'public' AND t.relname = 'users' AND c.conname = 'users_status_check'`,
+    );
+    expect(clause.rows[0].check_clause).toContain('SUSPENDED');
+    expect(clause.rows[0].check_clause).toContain('REVOKED');
+
+    // The five SECURITY DEFINER functions are present, owned by the definer,
+    // search-path pinned, PUBLIC revoked, EXECUTE granted to jp2_runtime.
+    const functions = await client.query(
+      `SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS identity, p.prosecdef, pg_get_userbyid(p.proowner) AS owner
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'jp2_commerce' AND p.proname = 'jp2_change_password'`,
+       WHERE n.nspname = 'jp2_commerce' AND (p.proname = 'jp2_register_team_member' OR p.proname LIKE 'jp2_team_member_%')`,
     );
-    expect(fn.rows).toHaveLength(1);
-    expect(fn.rows[0].identity).toBe('p_user_id uuid, p_password_hash text');
-    expect(fn.rows[0].prosecdef).toBe(true);
+    expect(functions.rows.map((row) => row.proname).sort()).toEqual([
+      'jp2_register_team_member',
+      'jp2_team_member_change_profile',
+      'jp2_team_member_restore',
+      'jp2_team_member_revoke',
+      'jp2_team_member_suspend',
+    ]);
+    for (const row of functions.rows) {
+      expect(row.prosecdef).toBe(true);
+      expect(row.owner).toBe('jp2_commerce_definer');
+    }
+
+    // The runtime grants are present.
+    const runtimeGrants = await client.query(
+      `SELECT has_table_privilege('jp2_runtime', 'public.team_invites', 'SELECT') AS select_grant,
+              has_table_privilege('jp2_runtime', 'public.team_invites', 'INSERT') AS insert_grant,
+              has_table_privilege('jp2_runtime', 'public.team_invites', 'UPDATE') AS update_grant`,
+    );
+    expect(runtimeGrants.rows[0].select_grant).toBe(true);
+    expect(runtimeGrants.rows[0].insert_grant).toBe(true);
+    expect(runtimeGrants.rows[0].update_grant).toBe(true);
+
+    const definerColumnGrants = await client.query(
+      `SELECT has_column_privilege('jp2_commerce_definer', 'public.users', 'status', 'UPDATE') AS status_update,
+              has_column_privilege('jp2_commerce_definer', 'public.user_roles', 'revoked_at', 'UPDATE') AS revoked_at_update,
+              has_column_privilege('jp2_commerce_definer', 'public.user_roles', 'revoked_by', 'UPDATE') AS revoked_by_update`,
+    );
+    expect(definerColumnGrants.rows[0].status_update).toBe(true);
+    expect(definerColumnGrants.rows[0].revoked_at_update).toBe(true);
+    expect(definerColumnGrants.rows[0].revoked_by_update).toBe(true);
 
     await expect(verifyAppliedMigrations(client, [...PENDING])).resolves.toBeUndefined();
 
@@ -87,7 +141,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('already_current');
     const rows = await readMigrationHistory(client);
-    expect(rows).toHaveLength(17);
+    expect(rows).toHaveLength(19);
     // No duplicates, no re-creation: every official migration appears exactly once.
     for (const name of rows.map((row) => row.migrationName)) {
       expect(rows.filter((row) => row.migrationName === name)).toHaveLength(1);
@@ -103,7 +157,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
       const verdict = await analyzeMigrationState(client);
       expect(verdict.kind).toBe('rejected');
       const after = await client.query(`SELECT count(*)::int AS count FROM _prisma_migrations`);
-      expect(after.rows[0].count).toBe(17);
+      expect(after.rows[0].count).toBe(19);
     } finally {
       await client.query(`UPDATE _prisma_migrations SET checksum = $1 WHERE migration_name = '20261227000000_crm_intelligence'`, [original.rows[0].checksum]);
     }

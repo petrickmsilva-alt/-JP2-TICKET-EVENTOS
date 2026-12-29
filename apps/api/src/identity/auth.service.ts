@@ -240,6 +240,13 @@ export class AuthService {
       await this.audit.record(tx, principal, {
         action: 'identity.mfa.enrollment_started', entityType: 'user', entityId: principal.id, correlationId,
       });
+      const teamRoleCode = await this.teamRoleCode(tx, principal.id);
+      if (teamRoleCode) {
+        await this.audit.record(tx, principal, {
+          action: 'team.mfa.setup_started', entityType: 'user', entityId: principal.id,
+          after: { roleCode: teamRoleCode }, correlationId,
+        });
+      }
     });
     return { provisioningUri: provisioningUri(principal.email, secret) };
   }
@@ -264,6 +271,14 @@ export class AuthService {
         await this.audit.record(tx, principal, {
           action: 'identity.mfa.enabled', entityType: 'user', entityId: principal.id, correlationId,
         });
+        const teamRoleCode = await this.teamRoleCode(tx, principal.id);
+        if (teamRoleCode) {
+          await this.audit.record(tx, principal, {
+            action: 'team.mfa.completed', entityType: 'user', entityId: principal.id,
+            after: { roleCode: teamRoleCode, mfaVerifiedAt: now.toISOString() }, correlationId,
+          });
+        }
+        await this.recordTeamAccessActivation(tx, principal, correlationId);
         return toSessionResponse({ ...principal, mfaEnabled: true, mfaVerifiedAt: now });
       });
     } catch (error) {
@@ -293,6 +308,14 @@ export class AuthService {
         await this.audit.record(tx, principal, {
           action: 'identity.mfa.verified', entityType: 'session', entityId: principal.sessionId, correlationId,
         });
+        const teamRoleCode = await this.teamRoleCode(tx, principal.id);
+        if (teamRoleCode) {
+          await this.audit.record(tx, principal, {
+            action: 'team.mfa.completed', entityType: 'user', entityId: principal.id,
+            after: { roleCode: teamRoleCode, mfaVerifiedAt: now.toISOString() }, correlationId,
+          });
+        }
+        await this.recordTeamAccessActivation(tx, principal, correlationId);
         return toSessionResponse({ ...principal, mfaVerifiedAt: now });
       });
     } catch (error) {
@@ -334,6 +357,38 @@ export class AuthService {
         correlationId: metadata.correlationId,
       });
     });
+  }
+
+
+  /**
+   * When a sócio (active TEAM_* role) carries verified MFA, record the fact
+   * that their access is now effectively activated — after the MFA-verified
+   * session exists, before any admin route is reachable. Silent no-op for
+   * non-team members so master/buyer flows are untouched.
+   */
+  private async recordTeamAccessActivation(
+    tx: import('@jp2/database').Prisma.TransactionClient,
+    principal: Principal,
+    correlationId: string,
+  ): Promise<void> {
+    const teamRoleCode = await this.teamRoleCode(tx, principal.id);
+    if (!teamRoleCode) return;
+    await this.audit.record(tx, principal, {
+      action: 'team.access.activated', entityType: 'user', entityId: principal.id,
+      after: { roleCode: teamRoleCode, mfaVerifiedAt: new Date().toISOString() },
+      correlationId,
+    });
+  }
+
+  private async teamRoleCode(
+    tx: import('@jp2/database').Prisma.TransactionClient,
+    userId: string,
+  ): Promise<string | null> {
+    const teamRole = await tx.userRole.findFirst({
+      where: { userId, revokedAt: null, role: { code: { startsWith: 'TEAM_' } } },
+      select: { role: { select: { code: true } } },
+    });
+    return teamRole?.role.code ?? null;
   }
 
   private async consumeTotpStep(

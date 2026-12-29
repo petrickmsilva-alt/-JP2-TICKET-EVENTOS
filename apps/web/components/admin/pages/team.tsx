@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { useAdminData } from '../admin-context';
 import { PageHeader } from '../page-header';
 import { PageEmpty, PageError, PageLoading, PagePermission, PageNotice } from '../page-states';
-import { apiFetch } from '../../../lib/api';
+import { apiFetch, ApiError } from '../../../lib/api';
 import { adminErrorMessage } from '../../../lib/admin-errors';
 
 /**
@@ -68,7 +68,35 @@ export function TeamPage() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteProfile, setInviteProfile] = useState<string>('CONSULTA');
   const [latestToken, setLatestToken] = useState<{ token: string; email: string } | null>(null);
-  const [reason, setReason] = useState('');
+  const [reasonByMember, setReasonByMember] = useState<Record<string, string>>({});
+  // Unsaved profile drafts — a select value is never trusted until the
+  // backend persists the change; the persisted member.profile is the baseline.
+  const [profileDrafts, setProfileDrafts] = useState<Record<string, string>>({});
+
+  function reasonFor(memberId: string): string {
+    return reasonByMember[memberId] ?? '';
+  }
+
+  function setReasonFor(memberId: string, value: string) {
+    setReasonByMember((current) => ({ ...current, [memberId]: value }));
+  }
+
+  function profileSelectValue(member: TeamMember): string {
+    return profileDrafts[member.id] ?? member.profile ?? 'CONSULTA';
+  }
+
+  function draftProfile(member: TeamMember, value: string) {
+    setProfileDrafts((current) => ({ ...current, [member.id]: value }));
+  }
+
+  function clearProfileDraft(memberId: string) {
+    setProfileDrafts((current) => {
+      if (!(memberId in current)) return current;
+      const next = { ...current };
+      delete next[memberId];
+      return next;
+    });
+  }
 
   const load = useCallback(async () => {
     if (!isDirector) { setLoading(false); return; }
@@ -149,16 +177,27 @@ export function TeamPage() {
     }
   }
 
-  async function changeProfile(member: TeamMember, profile: (typeof PROFILES)[number]['code'] | string) {
+  async function changeProfile(member: TeamMember, profile: string) {
     setError(null); setNotice(null); setBusy(member.id);
     try {
-      await apiFetch(`/team/members/${encodeURIComponent(member.id)}/profile`, {
+      const result = await apiFetch<{ id: string; profile: string }>(`/team/members/${encodeURIComponent(member.id)}/profile`, {
         method: 'POST', body: { profile },
       });
-      setNotice(`Perfil de ${member.email} alterado para ${profileName(profile)}.`);
+      // Reflect the profile effectively persisted — never the optimistic draft.
+      const persisted = result.profile ?? profile;
+      setMembers((current) => current.map((item) => (item.id === member.id ? { ...item, profile: persisted } : item)));
+      clearProfileDraft(member.id);
+      setNotice(`Perfil de ${member.email} alterado para ${profileName(persisted)}.`);
       await load();
     } catch (reason: unknown) {
-      setError(adminErrorMessage(reason));
+      // Restore the persisted value — the select must never show a profile
+      // the backend did not persist. The operator always sees the localized
+      // message, with the technical detail appended when the backend gave one.
+      clearProfileDraft(member.id);
+      const fallback = 'Não foi possível alterar o perfil — o valor anterior foi mantido.';
+      setError(reason instanceof ApiError
+        ? `${fallback} ${adminErrorMessage(reason, '')}`.trim()
+        : fallback);
     } finally {
       setBusy(null);
     }
@@ -282,9 +321,13 @@ export function TeamPage() {
                         {member.profile !== null && (
                           <select
                             className="mp-team-profile-switch"
-                            defaultValue={member.profile}
+                            value={profileSelectValue(member)}
                             aria-label={`Alterar perfil de ${member.email}`}
-                            onChange={(e) => void changeProfile(member, e.target.value as (typeof PROFILES)[number]['code'])}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              draftProfile(member, next);
+                              void changeProfile(member, next);
+                            }}
                             disabled={busy === member.id}
                           >
                             {PROFILES.map((p) => <option key={p.code} value={p.code}>{p.label}</option>)}
@@ -298,8 +341,8 @@ export function TeamPage() {
                           <input
                             type="text"
                             className="mp-team-reason"
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
+                            value={reasonFor(member.id)}
+                            onChange={(e) => setReasonFor(member.id, e.target.value)}
                             maxLength={500}
                             placeholder="Motivo (mín. 3)"
                             aria-label={`Motivo da ação sobre ${member.email}`}
@@ -307,16 +350,16 @@ export function TeamPage() {
                           <button
                             type="button"
                             className="secondary"
-                            disabled={busy === member.id || reason.trim().length < 3}
-                            onClick={() => void memberAction(member.id, 'suspend', { reason: reason.trim() })}
+                            disabled={busy === member.id || reasonFor(member.id).trim().length < 3}
+                            onClick={() => void memberAction(member.id, 'suspend', { reason: reasonFor(member.id).trim() })}
                           >
                             Suspender
                           </button>
                           <button
                             type="button"
                             className="secondary destructive"
-                            disabled={busy === member.id || reason.trim().length < 3}
-                            onClick={() => void memberAction(member.id, 'revoke', { reason: reason.trim() })}
+                            disabled={busy === member.id || reasonFor(member.id).trim().length < 3}
+                            onClick={() => void memberAction(member.id, 'revoke', { reason: reasonFor(member.id).trim() })}
                           >
                             Revogar acesso
                           </button>

@@ -29,15 +29,27 @@ function context(p = principal()): RequestContext {
   return { correlationId: 'corr-test', principal: p, ip: '127.0.0.1', userAgent: null };
 }
 
+const TOKEN_SECRET = 'A'.repeat(43);
+
+function pendingInvite() {
+  return {
+    id: 'test-uuid-0000-0000-0000-000000000000', email: 'socio@test.local', emailNormalized: 'socio@test.local',
+    profile: 'CONSULTA', tokenHash: hashToken(TOKEN_SECRET), status: 'PENDING',
+    expiresAt: new Date(Date.now() + 3600_000), invitedById: 'director-a', acceptedById: null,
+    acceptedAt: null, revokedAt: null, createdAt: new Date(),
+  };
+}
+
 describe('TeamService', () => {
   const tx = {
     teamInvite: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
-    user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    role: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
-    rolePermission: { create: vi.fn() },
-    userRole: { create: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
-    permission: { findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
+    role: { findMany: vi.fn() },
+    userRole: { findFirst: vi.fn(), findMany: vi.fn() },
     session: { updateMany: vi.fn() },
+    // Raw RPC calls: the accept flow provisions via jp2_register_team_member and
+    // the Diretor-side actions call the SECURITY DEFINER lifecycle functions.
+    $queryRaw: vi.fn(),
     $executeRaw: vi.fn(),
   };
 
@@ -139,6 +151,147 @@ describe('TeamService', () => {
       { ip: '127.0.0.1', correlationId: 'corr-accept' },
       { token: `${'test-uuid-0000-0000-0000-000000000000'}.${'A'.repeat(43)}`, fullName: 'Sócio', password: 'password-very-long-12345' },
     )).rejects.toThrow('account already exists');
+  });
+
+  it('creates the sócio as ACTIVE without MFA and audits the acceptance', async () => {
+    tx.teamInvite.findFirst.mockResolvedValue(pendingInvite());
+    tx.user.findUnique.mockResolvedValue(null);
+    tx.$queryRaw.mockResolvedValue([{ id: 'socio-new-a' }]);
+    tx.teamInvite.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ ...pendingInvite(), ...data }));
+    tx.$executeRaw.mockResolvedValue(0);
+    const result = await service.acceptInvite(
+      { ip: '127.0.0.1', correlationId: 'corr-accept' },
+      { token: `test-uuid-0000-0000-0000-000000000000.${TOKEN_SECRET}`, fullName: 'Sócio', password: 'password-very-long-12345' },
+    );
+    expect(result.id).toBe('socio-new-a');
+    expect(result.mfaRequired).toBe(true);
+    // Provisioning runs the narrow SECURITY DEFINER function — never raw Prisma
+    // inserts into identity tables (the runtime role cannot insert users or
+    // user_roles). The sócio is created by the function, not by the caller.
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    expect(String.raw({ raw: sqlStrings })).toContain('jp2_register_team_member');
+    // Acceptance audit written with the manual insert (actor = the sócio).
+    expect(tx.$executeRaw).toHaveBeenCalled();
+    const [auditSql] = tx.$executeRaw.mock.calls[0];
+    expect(String.raw({ raw: auditSql })).toContain('team.invite.accepted');
+    // Invite marked ACCEPTED, token never persisted.
+    expect(tx.teamInvite.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'test-uuid-0000-0000-0000-000000000000' },
+      data: expect.objectContaining({ status: 'ACCEPTED', acceptedById: 'socio-new-a' }),
+    }));
+    expect(tx.teamInvite.create).not.toHaveBeenCalled();
+  });
+
+  it('consumes the IP rate limit before touching the invite', async () => {
+    tx.teamInvite.findFirst.mockResolvedValue(pendingInvite());
+    tx.user.findUnique.mockResolvedValue(null);
+    tx.$queryRaw.mockResolvedValue([{ id: 'socio-new-a' }]);
+    tx.teamInvite.update.mockResolvedValue({});
+    tx.$executeRaw.mockResolvedValue(0);
+    await service.acceptInvite(
+      { ip: '127.0.0.1', correlationId: 'corr-accept' },
+      { token: `test-uuid-0000-0000-0000-000000000000.${TOKEN_SECRET}`, fullName: 'Sócio', password: 'password-very-long-12345' },
+    );
+    expect(rateLimitMock.consume).toHaveBeenCalledWith('team:accept:ip:127.0.0.1', 10, 3600);
+  });
+
+  it('revokes an invite and audits it', async () => {
+    const p = principal();
+    tx.teamInvite.findUnique.mockResolvedValue(pendingInvite());
+    tx.teamInvite.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ ...pendingInvite(), ...data }));
+    const result = await service.revokeInvite(context(p), 'test-uuid-0000-0000-0000-000000000000');
+    expect(result.status).toBe('REVOKED');
+    expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
+      action: 'team.invite.revoked', entityType: 'team_invite',
+    }));
+  });
+
+  it('refuses to revoke a non-pending invite', async () => {
+    tx.teamInvite.findUnique.mockResolvedValue({ ...pendingInvite(), status: 'ACCEPTED' });
+    await expect(service.revokeInvite(context(), 'test-uuid-0000-0000-0000-000000000000'))
+      .rejects.toThrow('Only pending invites can be revoked');
+  });
+
+  it('suspends a member, revokes sessions and audits it', async () => {
+    const p = principal();
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'ACTIVE' });
+    tx.userRole.findFirst.mockResolvedValue({ id: 'ur-a', revokedAt: null, role: { code: 'TEAM_CONSULTA' } });
+    tx.$queryRaw.mockResolvedValue([{ status: 'SUSPENDED' }]);
+    tx.session.updateMany.mockResolvedValue({ count: 1 });
+    const result = await service.suspendMember(context(p), 'socio-a', 'razão válida');
+    expect(result.status).toBe('SUSPENDED');
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    expect(String.raw({ raw: sqlStrings })).toContain('jp2_team_member_suspend');
+    expect(tx.session.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'socio-a', revokedAt: null } }));
+    expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
+      action: 'team.access.suspended', entityType: 'user', entityId: 'socio-a',
+    }));
+  });
+
+  it('refuses self-suspension and non-member suspension', async () => {
+    await expect(service.suspendMember(context(), 'director-a', 'razão válida'))
+      .rejects.toThrow('Self-action is forbidden');
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'ACTIVE' });
+    tx.userRole.findFirst.mockResolvedValue(null);
+    await expect(service.suspendMember(context(), 'socio-a', 'razão válida'))
+      .rejects.toThrow('not a team member');
+  });
+
+  it('restores a suspended member and refuses restoring an active one', async () => {
+    const p = principal();
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'SUSPENDED' });
+    tx.userRole.findFirst.mockResolvedValue({ id: 'ur-a', revokedAt: null, role: { code: 'TEAM_CONSULTA' } });
+    tx.$queryRaw.mockResolvedValue([{ status: 'ACTIVE' }]);
+    const result = await service.restoreMember(context(p), 'socio-a');
+    expect(result.status).toBe('ACTIVE');
+    expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
+      action: 'team.access.restored', entityType: 'user', entityId: 'socio-a',
+    }));
+
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'ACTIVE' });
+    tx.userRole.findFirst.mockResolvedValue({ id: 'ur-a', revokedAt: null, role: { code: 'TEAM_CONSULTA' } });
+    await expect(service.restoreMember(context(p), 'socio-a')).rejects.toThrow('Only suspended members can be restored');
+  });
+
+  it('revokes a member access, revoking roles and sessions, never touching the director', async () => {
+    const p = principal();
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'ACTIVE' });
+    tx.userRole.findFirst.mockResolvedValue({ id: 'ur-a', revokedAt: null, role: { code: 'TEAM_CONSULTA' } });
+    tx.$queryRaw.mockResolvedValue([{ status: 1 }]);
+    tx.session.updateMany.mockResolvedValue({ count: 1 });
+    const result = await service.revokeAccess(context(p), 'socio-a', 'razão válida');
+    expect(result.status).toBe('REVOKED');
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    expect(String.raw({ raw: sqlStrings })).toContain('jp2_team_member_revoke');
+    expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
+      action: 'team.access.revoked', entityType: 'user', entityId: 'socio-a',
+    }));
+  });
+
+  it('changes the profile of a member, revoking the old role and auditing it', async () => {
+    const p = principal();
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'ACTIVE' });
+    tx.userRole.findFirst.mockResolvedValue({ id: 'ur-a', revokedAt: null, role: { code: 'TEAM_CONSULTA' } });
+    tx.$queryRaw.mockResolvedValue([{ status: 'TEAM_EVENTOS' }]);
+    const result = await service.changeProfile(context(p), 'socio-a', 'EVENTOS');
+    expect(result).toMatchObject({ id: 'socio-a', profile: 'EVENTOS', roleCode: 'TEAM_EVENTOS' });
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    expect(String.raw({ raw: sqlStrings })).toContain('jp2_team_member_change_profile');
+    expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
+      action: 'team.access.profile.changed', entityType: 'user', entityId: 'socio-a',
+      after: { profile: 'EVENTOS' },
+    }));
+  });
+
+  it('refuses profile change for non-active members', async () => {
+    tx.user.findUnique.mockResolvedValue({ id: 'socio-a', email: 'socio@test.local', status: 'SUSPENDED' });
+    tx.userRole.findFirst.mockResolvedValue({ id: 'ur-a', revokedAt: null, role: { code: 'TEAM_CONSULTA' } });
+    await expect(service.changeProfile(context(), 'socio-a', 'EVENTOS'))
+      .rejects.toThrow('only available to active members');
   });
 
   it('lists only active members for a profile and filters by profile', async () => {

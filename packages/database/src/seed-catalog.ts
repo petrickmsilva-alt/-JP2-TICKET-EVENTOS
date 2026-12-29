@@ -1,4 +1,4 @@
-import type { ProfileType, RoleScope } from '@jp2/permissions';
+import { TEAM_PROFILES, type ProfileType, type RoleScope } from '@jp2/permissions';
 
 export interface RoleDefinition {
   code: string;
@@ -9,7 +9,7 @@ export interface RoleDefinition {
   permissionCodes?: readonly string[];
 }
 
-export const roleDefinitions: readonly RoleDefinition[] = [
+const baseRoleDefinitions: readonly RoleDefinition[] = [
   { code: 'master_global', name: 'Administrador master', profileType: 'MASTER_ADMIN', scope: 'GLOBAL' },
   { code: 'operator_global', name: 'Operador interno', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL' },
   { code: 'organizer_scope', name: 'Organizador contratante', profileType: 'ORGANIZER', scope: 'ORGANIZER' },
@@ -43,6 +43,22 @@ export const roleDefinitions: readonly RoleDefinition[] = [
     permissionCodes: ['audit.read'],
   },
 ];
+
+/**
+ * Pre-provisioned roles for every sócio accepted through the team module.
+ * The role list is derived from the SAME catalog the API and contracts use —
+ * no hand-maintained copies — so an invite can never grant a profile whose
+ * role does not exist before acceptance.
+ */
+export const teamRoleDefinitions: readonly RoleDefinition[] = TEAM_PROFILES.map((profile) => ({
+  code: `TEAM_${profile.code}`,
+  name: profile.name,
+  profileType: 'INTERNAL_OPERATOR',
+  scope: 'GLOBAL',
+  permissionCodes: profile.permissionCodes,
+}));
+
+export const roleDefinitions: readonly RoleDefinition[] = [...baseRoleDefinitions, ...teamRoleDefinitions];
 
 export const seedCategories = [
   ['GENERAL', 'Eventos em geral', null],

@@ -38,23 +38,48 @@ function row(name: string, checksum: string, finishedAt: string | null = '2026-1
 // for each pending migration, so the pre-state objects drop exactly what the
 // pending migrations introduce (the routine for the function migration, the
 // table for the new-table migration).
-function buildPreStateObjects(applied: readonly string[]): SchemaObject[] {
-  const pending = [...inventory.migrationNames].sort().slice(applied.length);
+/**
+ * The Mission 3 controlled flow only applies migrations it knows about. A new
+ * database migration is therefore unknown until its impact is validated — this
+ * suite builds the fake inventory its pending-state cases need (the pre-existing
+ * 18 official migrations), leaving the new team runtime hardening migration
+ * unvalidated, exactly the state a Mission-3 target is expected to refuse.
+ */
+function knownOnlyInventory() {
+  const unvalidated = ['20261229110000_team_invites_runtime_grants'];
+  const unknownRoutines = [
+    'jp2_commerce.jp2_register_team_member',
+    'jp2_commerce.jp2_team_member_suspend',
+    'jp2_commerce.jp2_team_member_restore',
+    'jp2_commerce.jp2_team_member_revoke',
+    'jp2_commerce.jp2_team_member_change_profile',
+  ];
+  const migrationNames = [...inventory.migrationNames].filter((name) => !unvalidated.includes(name));
+  const routines = new Map(inventory.routines);
+  for (const name of unknownRoutines) routines.delete(name);
+  return { ...inventory, migrationNames, routines };
+}
+
+function buildPreStateObjects(applied: readonly string[], objectInventory: typeof inventory = inventory): SchemaObject[] {
+  const pending = [...objectInventory.migrationNames].sort().slice(applied.length);
   const pendingRoutines = new Set<string>();
   const pendingTables = new Set<string>();
   for (const name of pending) {
-    const effect: KnownPendingEffect | undefined = (knownPendingMigrations as Record<string, { effect: KnownPendingEffect }>)[name]?.effect;
-    if (effect?.kind === 'function') pendingRoutines.add(`${effect.schema}.${effect.name}`);
-    if (effect?.kind === 'table') pendingTables.add(effect.table);
+    const known = (knownPendingMigrations as Record<string, { effects: KnownPendingEffect[] }>)[name];
+    for (const effect of known?.effects ?? []) {
+      if (effect.kind === 'function') pendingRoutines.add(`${effect.schema}.${effect.name}`);
+      if (effect.kind === 'functions') for (const fn of effect.functions) pendingRoutines.add(`${effect.schema}.${fn.name}`);
+      if (effect.kind === 'table') pendingTables.add(effect.table);
+    }
   }
   const objects: SchemaObject[] = [];
-  for (const table of inventory.tables) {
+  for (const table of objectInventory.tables) {
     if (pendingTables.has(table)) continue;
     objects.push({ name: table, kind: 'table' });
   }
   objects.push({ name: '_prisma_migrations', kind: 'table' });
-  for (const view of inventory.views) objects.push({ name: view, kind: 'view' });
-  for (const [name, identity] of inventory.routines.entries()) {
+  for (const view of objectInventory.views) objects.push({ name: view, kind: 'view' });
+  for (const [name, identity] of objectInventory.routines.entries()) {
     if (pendingRoutines.has(name)) continue;
     objects.push({ name, kind: 'routine', identity });
   }
@@ -141,13 +166,16 @@ describe('mission 3 — migration compatibility flow', () => {
     });
 
     it('classifies a compatible pending state', () => {
-      const applied = inventory.migrationNames.slice(0, 15); // official prefix, all pending migrations known
+      // Pending migrations are exactly the 3 known ones: the prefix is official
+      // and every pending migration is impact-validated.
+      const knownInventory = knownOnlyInventory();
+      const applied = knownInventory.migrationNames.slice(0, 15);
       const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
-      const result = evaluateMigrationState({ objects: buildPreStateObjects(applied), historyRows: rows, inventory });
+      const result = evaluateMigrationState({ objects: buildPreStateObjects(applied, knownInventory), historyRows: rows, inventory: knownInventory });
       expect(result.kind).toBe('pending_compatible');
       if (result.kind === 'pending_compatible') {
         expect(result.applied).toEqual(applied);
-        expect(result.pending).toEqual(inventory.migrationNames.slice(15));
+        expect(result.pending).toEqual(knownInventory.migrationNames.slice(15));
       }
     });
 
@@ -175,10 +203,11 @@ describe('mission 3 — migration compatibility flow', () => {
     });
 
     it('rejects an incompatible schema', () => {
-      const applied = inventory.migrationNames.slice(0, 15); // official prefix, all pending migrations known
+      const knownInventory = knownOnlyInventory();
+      const applied = knownInventory.migrationNames.slice(0, 15); // official prefix, all pending migrations known
       const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
-      const objects = buildPreStateObjects(applied).filter((object) => object.name !== 'events');
-      const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
+      const objects = buildPreStateObjects(applied, knownInventory).filter((object) => object.name !== 'events');
+      const result = evaluateMigrationState({ objects, historyRows: rows, inventory: knownInventory });
       expect(result.kind).toBe('rejected');
       if (result.kind === 'rejected') {
         expect(result.reason).toContain('incompatible schema');
@@ -186,12 +215,13 @@ describe('mission 3 — migration compatibility flow', () => {
     });
 
     it('rejects an incompatible routine (identity mismatch)', () => {
-      const applied = inventory.migrationNames.slice(0, 15); // official prefix, all pending migrations known
+      const knownInventory = knownOnlyInventory();
+      const applied = knownInventory.migrationNames.slice(0, 15); // official prefix, all pending migrations known
       const rows = applied.map((name) => row(name, migrationFileChecksum(name)));
-      const objects = buildPreStateObjects(applied).map((object) => object.name === 'jp2_commerce.jp2_register_buyer'
+      const objects = buildPreStateObjects(applied, knownInventory).map((object) => object.name === 'jp2_commerce.jp2_register_buyer'
         ? { ...object, identity: 'something_else' }
         : object);
-      const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
+      const result = evaluateMigrationState({ objects, historyRows: rows, inventory: knownInventory });
       expect(result.kind).toBe('rejected');
       if (result.kind === 'rejected') expect(result.reason).toContain('routine identity mismatch');
     });
