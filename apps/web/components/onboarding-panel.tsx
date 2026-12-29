@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { SessionResponse, OnboardingDetail, CorrectionRequestPresentation, OnboardingEventPresentation } from '@jp2/contracts';
-import { ApiError } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import {
   getOnboardingDetail, getOnboardingHistory, listOnboardingQueue,
   onboardingAction, registerOrganizer, requestCorrection, reviewCorrection,
@@ -10,10 +10,6 @@ import {
 } from '../lib/onboarding';
 import { startKycCase, simulateKycOutcome, reviewKycCase } from '../lib/kyc';
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado';
-}
 
 const ONS_LABEL: Record<string, string> = {
   INCOMPLETE: 'Incompleto', PENDING_VALIDATION: 'Pendente de validação', UNDER_REVIEW: 'Em revisão',
@@ -55,7 +51,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       const result = await listOnboardingQueue({ status: statusFilter || undefined, limit: 50 });
       setData(result);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -78,7 +74,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       const historyResult = await getOnboardingHistory(organizerId);
       setHistory(historyResult.items);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     }
   }, []);
 
@@ -101,7 +97,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setNote(''); setBlockReason('');
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -122,7 +118,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setRegForm((prev) => ({ ...prev, representativeDocument: '' }));
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -137,7 +133,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setCorrectionReason('');
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -150,7 +146,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setNotice(approve ? 'Correção aceita — volta para PENDING_VALIDATION.' : 'Correção rejeitada.');
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -163,7 +159,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setNotice('Caso KYC iniciado (TEST) — aguardando conclusão do provedor.');
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -176,7 +172,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setNotice(`Resultado do KYC simulado: ${outcome} (apenas TEST).`);
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -189,7 +185,7 @@ export function OnboardingPanel({ session }: { session: SessionResponse }) {
       setNotice(`Revisão manual registrada: ${decision}.`);
       await load();
       await select(selectedId);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 

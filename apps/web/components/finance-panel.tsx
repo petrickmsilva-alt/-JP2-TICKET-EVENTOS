@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import { money } from '../lib/commerce';
 import type { EventFinanceReport, OrganizerBalance, PayoutPresentation } from '@jp2/contracts';
 import {
@@ -26,10 +26,6 @@ const PAYOUT_STATUS_LABEL: Record<string, string> = {
   REJECTED: 'Rejeitado', CANCELLED: 'Cancelado', FAILED: 'Falhou', REQUIRES_ACTION: 'Requer ação',
 };
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado';
-}
 
 function formatDate(value: string): string {
   const date = new Date(value);
@@ -131,7 +127,7 @@ export function FinancePanel({
         setBalance(balanceResult);
         setPayouts(payoutList.items);
       } catch (reason) {
-        if (active) setError(errorMessage(reason));
+        if (active) setError(adminErrorMessage(reason));
       } finally {
         if (active) setLoading(false);
       }
@@ -146,7 +142,7 @@ export function FinancePanel({
     setReport(null);
     getEventFinanceReport(selectedEvent.id)
       .then((result) => { if (active) setReport(result); })
-      .catch((reason) => { if (active) setError(errorMessage(reason)); });
+      .catch((reason) => { if (active) setError(adminErrorMessage(reason)); });
     return () => { active = false; };
   }, [selectedEvent]);
 
@@ -180,7 +176,7 @@ export function FinancePanel({
       setNotice(`Repasse ${money(cents)} solicitado (${PAYOUT_STATUS_LABEL[created.status] ?? created.status}).`);
       setAmountBrl(''); setReason('');
       await reload();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusyPayoutId(null); }
   }
 
@@ -190,7 +186,7 @@ export function FinancePanel({
       const updated = await cancelPayout(payout.id, keyFor(`payout-cancel:${payout.id}:${payout.version}`));
       setNotice(`Repasse ${money(payout.amountCents)} cancelado (${PAYOUT_STATUS_LABEL[updated.status] ?? updated.status}).`);
       await reload();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusyPayoutId(null); }
   }
 

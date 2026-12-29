@@ -49,6 +49,43 @@ describe('same-origin API client', () => {
     expect(new Headers(fetchMock.mock.calls[0]![1]?.headers).get('x-csrf-token')).toBeNull();
   });
 
+  it('rejects HTTP 200 with an unparseable body as INVALID_RESPONSE — never null', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('not json', { status: 200 })));
+    vi.stubGlobal('document', { cookie: '' });
+    const promise = apiFetch('/finance/summary');
+    await expect(promise).rejects.toMatchObject({
+      name: 'ApiError',
+      problem: { code: 'INVALID_RESPONSE', status: 200 },
+    });
+    await promise.catch((error: unknown) => {
+      expect(error).toBeInstanceOf(ApiError);
+    });
+  });
+
+  it('rejects HTTP 200 with a null JSON payload — not a valid empty result', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('null', { status: 200 })));
+    vi.stubGlobal('document', { cookie: '' });
+    await expect(apiFetch('/events?limit=100')).rejects.toMatchObject({
+      name: 'ApiError',
+      problem: { code: 'INVALID_RESPONSE' },
+    });
+  });
+
+  it('rejects HTTP 200 with a bare JSON string payload', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('"texto"', { status: 200 })));
+    vi.stubGlobal('document', { cookie: '' });
+    await expect(apiFetch('/events?limit=100')).rejects.toMatchObject({
+      name: 'ApiError',
+      problem: { code: 'INVALID_RESPONSE' },
+    });
+  });
+
+  it('still returns bare array payloads (audit log style) as ready', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[{"id":"x","action":"created"}]', { status: 200 })));
+    vi.stubGlobal('document', { cookie: '' });
+    await expect(apiFetch<Array<{ id: string; action: string }>>('/audit?limit=50')).resolves.toEqual([{ id: 'x', action: 'created' }]);
+  });
+
   it('rejects absolute and protocol-relative paths', async () => {
     await expect(apiFetch('https://example.com/steal')).rejects.toThrow('API path must be relative');
     await expect(apiFetch('//example.com/steal')).rejects.toThrow('API path must be relative');

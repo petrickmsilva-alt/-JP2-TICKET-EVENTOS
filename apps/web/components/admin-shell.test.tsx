@@ -50,9 +50,25 @@ describe('AdminShell — módulos e honestidade', () => {
   it('disables Em breve and Sem permissão modules, keeping the anchor ones active', () => {
     const html = renderToStaticMarkup(shell(<p>conteúdo</p>));
     // soon module button carries is-disabled class and is disabled
-    expect(html).toMatch(/Relatórios[^<]*<\/span>\s*<small>Em breve<\/small>/);
+    expect(html).toMatch(/Relatórios[^<]*<\/span>\s*<small[^>]*>Em breve<\/small>/);
     // active module carries aria-current
     expect(html).toContain('aria-current="true"');
+  });
+
+  it('presents the institutional identity in the topbar (role + contact email)', () => {
+    const html = renderToStaticMarkup(
+      <AdminShell
+        title="Diretor Master PlayX"
+        subtitle="contato@masterplayx.com.br"
+        user={{ fullName: 'Diretor Master PlayX', email: 'contato@masterplayx.com.br', profileTypes: ['MASTER_ADMIN'] }}
+        onLogout={() => undefined}
+      >
+        <p>conteúdo</p>
+      </AdminShell>,
+    );
+    expect(html).toContain('Diretor Master PlayX');
+    expect(html).toContain('contato@masterplayx.com.br');
+    expect(html).not.toContain('Master Admin');
   });
 
   it('renders the sidebar extras only for the documentation', () => {

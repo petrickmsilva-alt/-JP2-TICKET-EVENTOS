@@ -10,6 +10,8 @@ export interface AdminModule {
   /** Anchor target ("#overview") or a real route ("/organizador"). */
   href: string;
   icon: string;
+  /** Sidebar group label — rendered as a small section label. */
+  group?: string | undefined;
   /**
    * 'soon' — no backend/interface yet: visible but disabled, never mistakable for working.
    * 'permission-denied' — real section, but this user lacks the permission.
@@ -29,8 +31,13 @@ interface AdminShellProps {
   onNavigate?: (id: string) => void | undefined;
 }
 
+const STATUS_BADGE: Record<string, string> = {
+  soon: 'Em breve',
+  'permission-denied': 'Sem permissão',
+};
+
 /**
- * SaaS-style admin shell: black topbar + sticky module sidebar + main canvas.
+ * SaaS-style admin shell: black topbar + grouped module sidebar + main canvas.
  * Honesty is the feature: modules without backend/permission are visibly
  * marked — a "Em breve" module is never rendered as if it worked.
  */
@@ -47,6 +54,14 @@ export function AdminShell({
 }: AdminShellProps) {
   const pathname = usePathname();
   const list = modules ?? [];
+
+  const groups: Array<{ label: string; items: AdminModule[] }> = [];
+  for (const module of list) {
+    const label = module.group ?? 'Geral';
+    const last = groups[groups.length - 1];
+    if (label === last?.label) last.items.push(module);
+    else groups.push({ label, items: [module] });
+  }
 
   const isActive = (module: AdminModule) => {
     if (module.href.startsWith('#')) return activeId === module.id;
@@ -65,6 +80,9 @@ export function AdminShell({
       }
     }
   };
+
+  const realCount = list.filter((module) => module.status !== 'soon' && module.status !== 'permission-denied').length;
+  const soonCount = list.filter((module) => module.status === 'soon').length;
 
   return (
     <div className="mp-admin-shell">
@@ -93,55 +111,59 @@ export function AdminShell({
       <div className="mp-admin-body">
         <aside className="mp-admin-sidebar" aria-label="Módulos do painel">
           <nav aria-label="Módulos">
-            <ul className="mp-admin-nav">
-              {list.map((module) => {
-                const soon = module.status === 'soon';
-                const denied = module.status === 'permission-denied';
-                const disabled = soon || denied;
-                const badge = soon ? 'Em breve' : denied ? 'Sem permissão' : undefined;
-                const active = isActive(module);
-                const content = (
-                  <>
-                    <span aria-hidden="true">{module.icon}</span>
-                    <span>{module.label}</span>
-                    {badge && <small>{badge}</small>}
-                  </>
-                );
-                return (
-                  <li key={module.id}>
-                    {module.href.startsWith('#') ? (
-                      <button
-                        type="button"
-                        className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
-                        aria-current={active ? 'true' : undefined}
-                        aria-disabled={disabled || undefined}
-                        disabled={disabled}
-                        onClick={() => navigate(module)}
-                      >
-                        {content}
-                      </button>
-                    ) : (
-                      <Link
-                        href={module.href}
-                        className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
-                        aria-current={active ? 'page' : undefined}
-                        aria-disabled={disabled || undefined}
-                        onClick={() => navigate(module)}
-                      >
-                        {content}
-                      </Link>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            {groups.map((group) => (
+              <div key={group.label} className="mp-admin-nav-group">
+                <p className="mp-admin-nav-group-label">{group.label}</p>
+                <ul className="mp-admin-nav">
+                  {group.items.map((module) => {
+                    const disabled = module.status === 'soon' || module.status === 'permission-denied';
+                    const badge = module.status && STATUS_BADGE[module.status] ? STATUS_BADGE[module.status] : undefined;
+                    const active = isActive(module);
+                    const content = (
+                      <>
+                        <span className="mp-admin-nav-icon" aria-hidden="true">{module.icon}</span>
+                        <span className="mp-admin-nav-text">{module.label}</span>
+                        {badge && <small className="mp-admin-nav-chip">{badge}</small>}
+                      </>
+                    );
+                    return (
+                      <li key={module.id}>
+                        {module.href.startsWith('#') ? (
+                          <button
+                            type="button"
+                            className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
+                            aria-current={active ? 'true' : undefined}
+                            aria-disabled={disabled || undefined}
+                            disabled={disabled}
+                            onClick={() => navigate(module)}
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <Link
+                            href={module.href}
+                            className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
+                            aria-current={active ? 'page' : undefined}
+                            aria-disabled={disabled || undefined}
+                            onClick={() => navigate(module)}
+                          >
+                            {content}
+                          </Link>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
           </nav>
           <div className="mp-admin-sidebar-foot">
             <p>Legenda</p>
             <ul>
-              <li>“Em breve” — módulo sem backing nesta versão</li>
+              <li>“Em breve” — módulo sem backend nesta versão</li>
               <li>“Sem permissão” — bloqueado pelo servidor</li>
             </ul>
+            <p className="mp-admin-sidebar-foot-note">{realCount} módulo(s) operacional(is){soonCount ? ` · ${soonCount} ainda indisponível(is)` : ''} — contados exatamente como aparecem nesta página.</p>
           </div>
         </aside>
 

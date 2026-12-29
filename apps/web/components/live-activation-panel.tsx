@@ -2,14 +2,10 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import { listProviderConfigs, verifyProviderConfig, updateProviderConfig } from '../lib/finance';
 import { listKycProviders, verifyKycProvider, activateKycProviderLive } from '../lib/kyc';
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado';
-}
 
 interface PsiView {
   kind: 'PSP' | 'KYC';
@@ -58,7 +54,7 @@ function LiveGroup({ label, buildView, verify, activate }: {
     setError(null);
     try {
       setItems(await buildView());
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setLoading(false); }
   }, [buildView]);
 
@@ -70,7 +66,7 @@ function LiveGroup({ label, buildView, verify, activate }: {
     try {
       await verify(item); setNotice(`${item.providerCode} (${item.environment}) verificado.`);
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -84,7 +80,7 @@ function LiveGroup({ label, buildView, verify, activate }: {
       setNotice(`${item.providerCode} (${item.environment}) ativado explicitamente.`);
       setReason('');
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 

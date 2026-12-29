@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import { money } from '../lib/commerce';
 import { listCampaigns, eventMarketingStats, type MarketingCampaignSummary, type EventMarketingStats } from '../lib/marketing';
 import { FeaturedPanel } from './featured-panel';
@@ -14,10 +14,6 @@ interface EventRef {
   status: string;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado.';
-}
 
 function CampaignTable({ rows, empty }: { rows: MarketingCampaignSummary[]; empty: string }) {
   if (!rows.length) return <p className="muted">{empty}</p>;
@@ -54,14 +50,14 @@ export function MarketingPanel({ session, events }: { session: SessionResponse; 
     setError(null);
     listCampaigns()
       .then((result) => { if (active) setCampaigns(result.campaigns); })
-      .catch((reason) => { if (active) setError(errorMessage(reason)); });
+      .catch((reason) => { if (active) setError(adminErrorMessage(reason)); });
     return () => { active = false; };
   }, [session]);
 
   async function loadStats(eventId: string) {
     setBusy(true); setError(null); setSelectedId(eventId); setStats(null);
     try { setStats(await eventMarketingStats(eventId)); }
-    catch (reason) { setError(errorMessage(reason)); setSelectedId(null); }
+    catch (reason) { setError(adminErrorMessage(reason)); setSelectedId(null); }
     finally { setBusy(false); }
   }
 

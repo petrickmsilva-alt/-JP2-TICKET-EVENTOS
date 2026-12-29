@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { SectionHead } from './admin-ui';
 
 interface AdminSectionProps {
   id: string;
@@ -13,14 +14,13 @@ interface AdminSectionProps {
 export function AdminSection({ id, title, eyebrow, description, actions, children }: AdminSectionProps) {
   return (
     <section id={id} className="mp-admin-section" aria-labelledby={`${id}-section-title`}>
-      <div className="mp-admin-section-head">
-        <div>
-          {eyebrow && <p className="mp-eyebrow">{eyebrow}</p>}
-          <h2 id={`${id}-section-title`}>{title}</h2>
-          {description && <p className="muted mp-admin-section-desc">{description}</p>}
-        </div>
-        {actions && <div className="mp-admin-section-actions">{actions}</div>}
-      </div>
+      <SectionHead
+        eyebrow={eyebrow}
+        title={title}
+        description={description}
+        actions={actions}
+        headingId={`${id}-section-title`}
+      />
       {children}
     </section>
   );
