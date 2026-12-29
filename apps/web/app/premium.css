@@ -790,6 +790,16 @@
 .mp-unavailable-title { margin: 0; font-weight: 750; font-size: 0.9rem; color: var(--mp-ink); letter-spacing: -0.01em; }
 .mp-unavailable-detail { margin: 0; font-size: 0.8rem; color: var(--mp-muted); overflow-wrap: anywhere; }
 
+/* ---------- Admin dashboard — per-source local states ---------- */
+.mp-syncing { display: flex; align-items: center; gap: 10px; padding: 10px 4px; color: var(--mp-muted); font-size: 0.82rem; }
+.mp-syncing--compact { padding: 8px 4px; font-size: 0.78rem; }
+.mp-syncing-spinner { width: 14px; height: 14px; flex: 0 0 auto; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--mp-faint) 45%, transparent); border-top-color: var(--mp-accent); animation: mp-syncing-spin 0.9s linear infinite; }
+@keyframes mp-syncing-spin { to { transform: rotate(360deg); } }
+.mp-syncing-text { overflow-wrap: anywhere; }
+.mp-syncing--error { align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border: 1px dashed color-mix(in srgb, var(--mp-warning) 60%, var(--mp-line)); border-radius: var(--mp-radius-sm); padding: 10px 14px; background: color-mix(in srgb, var(--mp-warning) 5%, var(--mp-surface-2)); }
+.mp-syncing-note { margin: 0; font-size: 0.76rem; color: var(--mp-faint); font-style: italic; letter-spacing: 0.02em; }
+.mp-kpi-grid .mp-syncing { grid-column: 1 / -1; }
+
 .mp-organizer-group { display: grid; gap: 6px; }
 .mp-organizer-group + .mp-organizer-group { margin-top: 12px; }
 .mp-organizer-group-label {

@@ -54,5 +54,15 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
       ...(Array.isArray(payload?.issues) ? { issues: payload.issues as NonNullable<ApiProblem['issues']> } : {}),
     });
   }
+  // A 2xx response with an unparseable body or an explicit JSON `null` payload is
+  // NOT a valid empty result — treat it as a source error instead of silently
+  // returning `null` as a ready/empty value.
+  if (payload === null || typeof payload !== 'object') {
+    throw new ApiError({
+      status: response.status,
+      code: 'INVALID_RESPONSE',
+      detail: 'Resposta inválida do servidor (corpo não é um objeto JSON).',
+    });
+  }
   return payload as T;
 }

@@ -17,6 +17,7 @@ const KNOWN_CODES: Record<string, string> = {
   RATE_LIMITED: 'Muitas tentativas. Aguarde um instante e tente novamente.',
   INTERNAL_ERROR: 'Erro interno do servidor.',
   NOT_AVAILABLE: 'Serviço indisponível no momento.',
+  INVALID_RESPONSE: 'Resposta inválida do servidor — a fonte está indisponível.',
 };
 
 function describeIssue(issue: { path: string; message: string }): string {

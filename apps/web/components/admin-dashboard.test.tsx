@@ -219,6 +219,265 @@ describe('AdminDashboard — failed sources, honest states', () => {
   });
 });
 
+describe('AdminDashboard — Mission 5.2 rotation & resilience', () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('re-fetches organizers when the session rotates — data never goes stale', async () => {
+    let organizersCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/organizers')) {
+        organizersCalls += 1;
+        return { items: [{
+          id: organizersCalls === 1 ? 'o-1' : 'o-2',
+          legalName: organizersCalls === 1 ? 'Org Anterior' : 'Org Rotated',
+          tradeName: null,
+          status: 'DRAFT',
+          version: organizersCalls,
+        }] };
+      }
+      if (path.startsWith('/events')) return { items: [] };
+      if (path.startsWith('/orders')) return { data: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    const sessionA = session(ALL_PERMISSIONS);
+    const view = render(<AdminDashboard session={sessionA} />);
+
+    // old data renders after the initial fetch
+    expect(await screen.findByText('Org Anterior')).toBeTruthy();
+    const organizersBefore = organizersCalls;
+
+    // session rotation: a NEW session object with the same permissions
+    view.rerender(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Org Rotated')).toBeTruthy();
+    });
+    expect(organizersCalls).toBeGreaterThan(organizersBefore);
+  });
+
+  it('does not re-fetch on same-session re-renders', async () => {
+    mockRoutes({});
+    const s = session(ALL_PERMISSIONS);
+    const view = render(<AdminDashboard session={s} />);
+    await screen.findByText('Pedidos (amostra)');
+
+    const before = callCountFor('/organizers');
+    view.rerender(<AdminDashboard session={s} />);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(callCountFor('/organizers')).toBe(before);
+  });
+
+  it('keeps previously loaded data when a re-sync of a failed source preserves it', async () => {
+    let eventsCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/events')) {
+        eventsCalls += 1;
+        if (eventsCalls === 1) return { items: [{ id: 'ev-1', title: 'Evento Preservado', slug: 'ev-1', status: 'PUBLISHED', startsAt: '2027-06-01T00:00:00.000Z' }] };
+        throw new Error('rotacao falhou');
+      }
+      if (path.startsWith('/orders')) return { data: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      if (path.startsWith('/organizers')) return { items: [] };
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    const view = render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    expect(await screen.findByText('Evento Preservado')).toBeTruthy();
+    expect(screen.getByText('Eventos no escopo')).toBeTruthy();
+
+    // session rotation → events re-fetch fails → the previously loaded data must stay on screen
+    view.rerender(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Indicadores indisponíveis: Eventos', { exact: false })).toBeTruthy();
+    });
+    // data was not erased by the failed re-sync
+    expect(screen.getByText('Eventos no escopo')).toBeTruthy();
+    expect(screen.getByText('Evento Preservado')).toBeTruthy();
+    expect(screen.queryByText('Eventos indisponíveis')).toBeNull();
+    expect(eventsCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('retry with other sources stays loaded — ready sections never go back to empty', async () => {
+    let eventsCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/events')) {
+        eventsCalls += 1;
+        if (eventsCalls === 1) throw new Error('falha de eventos');
+        return { items: [] };
+      }
+      if (path.startsWith('/orders')) return { data: [{ id: 'order-1', status: 'PENDING_PAYMENT', createdAt: '2027-06-01T00:00:00.000Z' }] };
+      if (path.startsWith('/finance/summary')) return summary();
+      if (path.startsWith('/organizers')) return { items: [{ id: 'org-1', legalName: 'Org Um', tradeName: null, status: 'DRAFT', version: 1 }] };
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    expect(await screen.findByText('Eventos indisponíveis')).toBeTruthy();
+    expect(screen.getByText('Pedidos (amostra)')).toBeTruthy();
+    const ordersBefore = callCountFor('/orders');
+    const financeBefore = callCountFor('/finance/summary');
+    const organizersBefore = callCountFor('/organizers');
+
+    // click the per-source retry for events
+    const eventsBlock = screen.getByLabelText('Eventos indisponíveis');
+    fireEvent.click(eventsBlock.querySelector('button') as HTMLButtonElement);
+
+    // after retry resolves, the ready sections are untouched
+    await waitFor(() => {
+      expect(screen.queryByText('Eventos indisponíveis')).toBeNull();
+    });
+    expect(screen.getByText('Pedidos (amostra)')).toBeTruthy();
+    expect(screen.getByText('Faturamento bruto')).toBeTruthy();
+    expect(screen.getByText('Rascunhos')).toBeTruthy();
+    // other sources were not re-fetched by the retry
+    expect(callCountFor('/orders')).toBe(ordersBefore);
+    expect(callCountFor('/finance/summary')).toBe(financeBefore);
+    expect(callCountFor('/organizers')).toBe(organizersBefore);
+  });
+});
+
+describe('AdminDashboard — invalid HTTP 200 responses (finding #2)', () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('treats a 200 response with null payload as source error — never as empty', async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/events')) return null as unknown as { items: unknown[] };
+      if (path.startsWith('/orders')) return { data: [] as unknown[] };
+      if (path.startsWith('/finance/summary')) return summary();
+      if (path.startsWith('/organizers')) return { items: [] };
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    expect(await screen.findByText('Eventos indisponíveis')).toBeTruthy();
+    expect(screen.queryByText('Eventos no escopo')).toBeNull();
+    expect(screen.queryByText('Nenhum evento publicado com data futura')).toBeNull();
+    // valid empty list is NOT shown as verified empty — the source errored
+    expect(screen.queryByText('Eventos e eventos no escopo')).toBeNull();
+  });
+
+  it('treats a 200 response with an unexpected envelope as source error', async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/events')) return { items: [{ unexpected: true }] } as unknown as { items: unknown[] };
+      if (path.startsWith('/orders')) return { data: [] as unknown[] };
+      if (path.startsWith('/finance/summary')) return summary();
+      if (path.startsWith('/organizers')) return { items: [] };
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    expect(await screen.findByText('Eventos indisponíveis')).toBeTruthy();
+    expect(screen.queryByText('Eventos no escopo')).toBeNull();
+  });
+
+  it('treats a 200 with the wrong envelope key as source error — not as an empty list', async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/orders')) return { items: [{ id: 'o-1', status: 'PENDING_PAYMENT', createdAt: '2027-06-01T00:00:00.000Z' }] } as unknown as { data: unknown[] };
+      if (path.startsWith('/events')) return { items: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      if (path.startsWith('/organizers')) return { items: [] };
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    expect(await screen.findByText('Pedidos indisponíveis')).toBeTruthy();
+    expect(screen.queryByText('Pedidos (amostra)')).toBeNull();
+    expect(screen.queryByText('Nenhum pedido na fila')).toBeNull();
+  });
+
+  it('still shows a verified empty list as a legitimately empty source', async () => {
+    mockRoutes({
+      events: { status: 'ok', data: [] },
+      orders: { status: 'ok', data: [] },
+      finance: { status: 'ok', data: summary({ requested: 0, completed: 0, rejected: 0 }) },
+      organizers: { status: 'ok', data: [] },
+    });
+
+    render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    expect(await screen.findByText('Nenhum pedido na fila')).toBeTruthy();
+    expect(screen.getByText('Nenhum organizador pendente')).toBeTruthy();
+    expect(screen.getByText('Faturamento bruto')).toBeTruthy();
+  });
+});
+
+describe('AdminDashboard — session rotation edge cases', () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('does not let a stale fetch from the previous session overwrite the new session state', async () => {
+    const deferred: { resolve?: (value: unknown) => void; reject?: (reason: unknown) => void } = {};
+    let organizersCalls = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/organizers')) {
+        organizersCalls += 1;
+        if (organizersCalls === 1) {
+          // first (stale session A) request — resolves only much later
+          return new Promise((resolve) => { deferred.resolve = resolve; }) as Promise<unknown>;
+        }
+        return { items: [{ id: 'o-new', legalName: 'Org Nova', tradeName: null, status: 'DRAFT', version: 2 }] };
+      }
+      if (path.startsWith('/events')) return { items: [] };
+      if (path.startsWith('/orders')) return { data: [] };
+      if (path.startsWith('/finance/summary')) return summary();
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    const view = render(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+    // rotation bumps the session generation: session A's pending fetch is discarded
+    view.rerender(<AdminDashboard session={session(ALL_PERMISSIONS)} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Org Nova')).toBeTruthy();
+    });
+
+    // now the stale session A fetch resolves — it must NOT overwrite the current state
+    deferred.resolve?.({ items: [{ id: 'o-old', legalName: 'Org Stale', tradeName: null, status: 'DRAFT', version: 1 }] });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText('Org Stale')).toBeNull();
+    expect(screen.getByText('Org Nova')).toBeTruthy();
+  });
+
+  it('clears source data when the current session loses the read permission', async () => {
+    mockRoutes({
+      organizers: { status: 'ok', data: [{ id: 'o-1', legalName: 'Org Um', tradeName: null, status: 'DRAFT', version: 1 }] },
+    });
+    const view = render(<AdminDashboard session={session(['organizers.read'])} />);
+    expect(await screen.findByText('Org Um')).toBeTruthy();
+
+    // rotation revokes organizers.read → data is dropped, not kept on screen
+    view.rerender(<AdminDashboard session={session([])} />);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Org Um')).toBeNull();
+    });
+  });
+});
+
 describe('AdminDashboard — verified data rendering', () => {
   beforeEach(() => {
     apiFetchMock.mockReset();
