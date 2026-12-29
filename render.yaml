@@ -23,7 +23,6 @@ services:
       corepack pnpm --filter @jp2/api... run build
     startCommand: >-
       node scripts/render/preflight.mjs &&
-      node scripts/render/bootstrap.mjs &&
       node scripts/render/start-api.mjs
     envVars:
       - {key: NODE_VERSION, value: "22.14.0"}

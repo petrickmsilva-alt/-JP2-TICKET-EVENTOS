@@ -100,7 +100,7 @@ GRANT jp2_commerce_definer TO <admin>;
 | 8. Marcador HMAC | `packages/database/src/homologacao-preflight.ts:513-534` (`initializeHomologacaoDatabaseMarker`) | Fingerprint HMAC vinculado à `AUTH_ENCRYPTION_KEY` (`homologacaoDatabaseFingerprint`, `src`) — após migrations, **antes** de qualquer seed |
 | 9. Seeds | `bootstrap.mjs:69-71` → `seed.js` (base catalog, additive, recusa duplicatas) → `homologacao-seed.js` (sintéticos; recusa `SEED_DEV_USERS=true`, `ENABLE_REAL_APPROVALS=true`, senha dev) |
 | 10. Runtime start (Render) | `scripts/render/start-api.mjs` | NODE_ENV=production; `SEED_DEV_USERS=false`; `ENABLE_REAL_APPROVALS=false`; DATABASE_SSL ∈ {require,no-verify,verify-full}; runtime URL derivada; **limpa/remove** DATABASE_URL, RUNTIME_DATABASE_PASSWORD, HOMOLOGACAO_MASTER_PASSWORD/TOTP, SEED_DEV_USERS da env |
-| 11. CLI deploy gate (Render) | `scripts/render/preflight.mjs` (invocado antes do bootstrap) | Verifica `verify-full` (produção → obrigatório), URL identity offline, admin/runtime com TLS stream (client-side) + `evaluateHomologacaoApproval` (`ready=true` exige schemaCreate + databaseConnect + databaseCreate + runtimeSafe + runtimeDatabaseConnect + definerSafe + runtimeAuthentication + TLS client-side de ambos) |
+| 11. CLI deploy gate (Render) | `scripts/render/preflight.mjs` (invocado antes do start da aplicação) | Verifica `verify-full` (produção → obrigatório), URL identity offline, admin/runtime com TLS stream (client-side) + `evaluateHomologacaoApproval` (`ready=true` exige schemaCreate + databaseConnect + databaseCreate + runtimeSafe + runtimeDatabaseConnect + definerSafe + runtimeAuthentication + TLS client-side de ambos) |
 | 12. Recusa lista | `scripts/render/preflight.mjs:8-34` + `tls-approval.ts:42-54` (`evaluateHomologacaoApproval`) | Recusa se qualquer verificação quebra; runtime TLS inacessível → `runtimeAuthentication=false` → `ready=false` |
 
 ### Riscos de configuração incorreta
@@ -195,19 +195,19 @@ GRANT jp2_commerce_definer TO <admin>;
 - **Evidência de sucesso**: Render mostra os 2 serviços (API + Web) ativos; serviços `jp2-homologacao-api` e `jp2-homologacao-web` sem erros de env.
 - **Interrupção**: qualquer erro de build/deploy → parar e relatar; não tentar novamente sem autorização.
 
-### Etapa 5 — Bootstrap (script, no contexto Render)
+### Etapa 5 — Start da aplicação (Render startCommand)
 - **Pré-condições**: Etapa 4 bem-sucedida; autorização explícita do Diretor.
-- **Ação** (Render startCommand): `node scripts/render/preflight.mjs && node scripts/render/bootstrap.mjs && node scripts/render/start-api.mjs`
+- **Ação** (Render startCommand): `node scripts/render/preflight.mjs && node scripts/render/start-api.mjs` — **sem** bootstrap, migração ou provisionamento no startup. O banco existente não passa pelo bootstrap Mission 2 (que recusa banco não vazio); ele permanece para bancos novos/espaços dedicados.
 - **Evidência de sucesso**:
   - preflight.mjs report: `ready: true`, TLS client-side de ambos (admin+runtime) verificado
-  - bootstrap.mjs log: `Neon homologação target verified...`, `Runtime role jp2_runtime verified...`, `Dedicated homologação database marker verified`, `Render bootstrap completed...`
-  - Contagem Prisma: `SELECT count(*) FROM _prisma_migrations` = 8
-  - HMAC marker presente: `SELECT count(*) FROM homologacao_runtime_state` = 1
-  - Seed verificado (homologação users/organizers/events/venues/contracts/revisions sintéticas; 1 único registro cada)
-- **Interrupção**: qualquer falha em `preflight.mjs` ou `bootstrap.mjs` → interromper deploy; nenhuma migration subsequente; nenhum seed; nenhum `idempotencia_keys`/`audit_logs` não-homologação.
+  - start-api.mjs: processo da API sobe (NODE_ENV=production; sem bootstrap, sem migração, sem seed)
+- **Interrupção**: qualquer falha em `preflight.mjs` → interromper deploy.
+- **Etapas de migração/provisionamento (Mission 3)** — fora do start command, apenas após autorização explícita do Diretor:
+  - Etapa A: `node scripts/render/homologacao-migrate.mjs` (somente o migrador; valida Neon/TLS/histórico/checksums/efeitos antes de escrever)
+  - Etapa B (após sucesso da Etapa A): `node scripts/render/homologacao-provision.mjs` (somente o provisionador — segredos apenas no ambiente protegido)
 
 ### Etapa 6 — Smoke tests e verificação
-- **Pré-condições**: Etapa 5 concluída.
+- **Pré-condições**: Etapa 5 concluída (start normal; migração/provisionamento concluídos pelo Diretor quando aplicável).
 - **Ação**: via navegador (Web `jp2-homologacao-web.onrender.com`) + API health (`/api/v1/health`):
   - Login de `master@masterplay.local` + enrollment/MFA TOTP (Masterplay sintética, não produção)
   - Smoke remoto: lista de tópicos/paineis de leitura (ex.: `/api/v1/events`/`/health`)
@@ -217,7 +217,7 @@ GRANT jp2_commerce_definer TO <admin>;
 
 ## 6. O que NÃO pode ser feito (restrições absolutas — reforçadas)
 
-- Nenhuma DDL, migration, seed nesta etapa (Etapas 0-4 são gate/etapa manual only; bootstrap é Etapa 5, separado).
+- Nenhuma DDL, migration, seed nesta etapa (Etapas 0-4 são gate/etapa manual only; migrations/provisionamento são uma operação manual separada, não o startup).
 - Nenhuma criação/branch/projeto Neon (Etapa 1, manual) — não a partir desta auditoria.
 - Nenhuma mudança em segredos, variáveis, ou serviços do Render (Etapa 3+) — operador manual.
 - Nenhuma modificação em jp2_commerce_definer/jp2_runtime existentes (pré-existente; jamais alterar).

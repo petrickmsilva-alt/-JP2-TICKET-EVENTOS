@@ -22,6 +22,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { databaseModule, redact, root } from './render/shared.mjs';
 
 const { assertNeonTargetUrlIdentity, neonExpectedAdminRole, neonExpectedRuntimeRole } = databaseModule('homologacao-preflight');
@@ -327,6 +328,105 @@ async function runSuite() {
     if (!(neonAt < lockAt && lockAt < migrateAt && migrateAt < seedAt && seedAt < homologacaoSeedAt)) {
       throw new Error('bootstrap.mjs must validate Neon identity before lock, migration and seeds');
     }
+  });
+
+  // --- Structural: the normal API start command never runs bootstrap, the
+  // controlled migration or identity provisioning (Mission 3 controlled flow).
+  check('normal API start command contains only preflight + start-api (no bootstrap, no migration, no provisioning)', () => {
+    const blueprint = readFileSync(path.join(root, 'render.yaml'), 'utf8');
+    const yaml = parseYaml(blueprint);
+    const api = (yaml.services ?? []).find((service) => service.name === 'jp2-homologacao-api');
+    if (!api) throw new Error('render.yaml is missing the API service');
+    const start = api.startCommand ?? '';
+    if (!start.includes('scripts/render/preflight.mjs')) throw new Error('API start must run preflight first');
+    if (!start.includes('scripts/render/start-api.mjs')) throw new Error('API start must run start-api');
+    if (start.indexOf('preflight.mjs') > start.indexOf('start-api.mjs')) throw new Error('preflight must run before start-api');
+    for (const forbidden of ['bootstrap.mjs', 'homologacao-migrate.mjs', 'homologacao-provision.mjs']) {
+      if (start.includes(forbidden)) throw new Error(`API start must not run ${forbidden} (got: ${start})`);
+    }
+  });
+
+  // --- Structural: the controlled operational workflow (migration + provisioning).
+  check('controlled operational workflow: workflow_dispatch + protected environment + gated steps', () => {
+    const workflowPath = path.join(root, '.github', 'workflows', 'homologacao-controlled-flow.yml');
+    const yaml = parseYaml(readFileSync(workflowPath, 'utf8'));
+
+    // Manual only: workflow_dispatch is the only trigger.
+    const on = yaml.on ?? yaml.true;
+    const triggers = on && typeof on === 'object' && !Array.isArray(on) ? Object.keys(on) : [];
+    if (triggers.length !== 1 || triggers[0] !== 'workflow_dispatch') {
+      throw new Error(`workflow must be workflow_dispatch ONLY (got triggers: ${triggers.join(', ')})`);
+    }
+    const dispatch = on.workflow_dispatch ?? {};
+    if (!dispatch || dispatch.inputs?.reason?.required !== true) {
+      throw new Error('workflow_dispatch must require an explicit reason (audit trail)');
+    }
+
+    // Both etapas must run in the protected environment.
+    const jobs = yaml.jobs ?? {};
+    const names = Object.keys(jobs);
+    if (names.length !== 2) throw new Error(`workflow must have exactly Etapa A and Etapa B jobs (got: ${names.join(', ')})`);
+    const [etapaAName, etapaBName] = names;
+    const etapaA = jobs[etapaAName];
+    const etapaB = jobs[etapaBName];
+    if (etapaA.environment !== 'homologacao-mission3') throw new Error('Etapa A must declare the protected homologacao-mission3 environment');
+    if (etapaB.environment !== 'homologacao-mission3') throw new Error('Etapa B must declare the protected homologacao-mission3 environment');
+
+    // Etapa B depends on Etapa A success — a migration failure blocks provisioning.
+    if (etapaB.needs !== etapaAName) throw new Error(`Etapa B must require "${etapaAName}" (got: ${etapaB.needs})`);
+    if (etapaB.if !== 'success()') throw new Error('Etapa B must run only when Etapa A succeeds (if: success())');
+
+    // No step/job carries continue-on-error; Etapa B is the terminal stage.
+    for (const [jobName, job] of Object.entries(jobs)) {
+      if (job['continue-on-error'] === true || job.continueOnError === true) throw new Error(`${jobName} must not carry continue-on-error`);
+      for (const step of job.steps ?? []) {
+        if (step['continue-on-error'] === true || step.continueOnError === true) throw new Error(`${jobName}: a step must not carry continue-on-error`);
+      }
+    }
+    const lastStepB = etapaB.steps?.[etapaB.steps.length - 1];
+    if (typeof lastStepB?.run !== 'string' || !lastStepB.run.includes('homologacao-provision.mjs')) {
+      throw new Error('the terminal step must be the provisioning CLI (Etapa B)');
+    }
+
+    // Install/compile steps carry NO secrets: only the CLI run steps may.
+    for (const [jobName, job] of Object.entries(jobs)) {
+      for (const step of job.steps ?? []) {
+        const env = step.env ?? {};
+        const stepIsCli = typeof step.run === 'string' && /homologacao-(migrate|provision)\.mjs/.test(step.run);
+        if (!stepIsCli && (Object.keys(env).some((key) => /PASSWORD|SECRET|KEY/u.test(key)) || /\$\{\s*secrets\./.test(JSON.stringify(env)))) {
+          throw new Error(`${jobName}: build/install step "${step.name}" must not carry secrets`);
+        }
+        if (stepIsCli && Object.keys(env).filter((key) => /PASSWORD|SECRET|KEY/u.test(key)).length === 0) {
+          // Every CLI run step carries at least one secret.
+          throw new Error(`${jobName}: CLI step "${step.name}" must not run without secrets`);
+        }
+      }
+    }
+
+    // Etapa A: only the migration CLI, with the Neon/migration contract env — not the master identity or AUTH_ENCRYPTION_KEY.
+    const cliA = (etapaA.steps ?? []).find((step) => typeof step.run === 'string' && step.run.includes('homologacao-migrate.mjs'));
+    if (!cliA) throw new Error('Etapa A must run homologacao-migrate.mjs');
+    const envA = cliA.env ?? {};
+    for (const key of ['DATABASE_URL', 'RUNTIME_DATABASE_PASSWORD', 'NEON_EXPECTED_HOST', 'DATABASE_SSL', 'HOMOLOGACAO_MODE', 'ENABLE_REAL_APPROVALS', 'SEED_DEV_USERS', 'NODE_ENV']) {
+      if (!(key in envA)) throw new Error(`Etapa A must require ${key}`);
+    }
+    for (const key of ['AUTH_ENCRYPTION_KEY', 'HOMOLOGACAO_MASTER_EMAIL', 'HOMOLOGACAO_MASTER_NAME', 'HOMOLOGACAO_MASTER_PASSWORD']) {
+      if (key in envA) throw new Error(`Etapa A must not require ${key} (identity provisioning data belongs to Etapa B)`);
+    }
+    if (envA.DATABASE_SSL !== 'verify-full') throw new Error('Etapa A must require DATABASE_SSL=verify-full');
+    if (envA.NODE_ENV !== 'production') throw new Error('Etapa A must require NODE_ENV=production');
+    if (envA.HOMOLOGACAO_MODE !== 'true') throw new Error('Etapa A must require HOMOLOGACAO_MODE=true');
+
+    // Etapa B: only the provisioning CLI, carrying the full controlled contract (master identity + hosting + secrets).
+    const cliB = (etapaB.steps ?? []).find((step) => typeof step.run === 'string' && step.run.includes('homologacao-provision.mjs'));
+    if (!cliB) throw new Error('Etapa B must run homologacao-provision.mjs');
+    const envB = cliB.env ?? {};
+    for (const key of ['DATABASE_URL', 'RUNTIME_DATABASE_PASSWORD', 'NEON_EXPECTED_HOST', 'DATABASE_SSL', 'HOMOLOGACAO_MODE', 'ENABLE_REAL_APPROVALS', 'SEED_DEV_USERS', 'NODE_ENV', 'AUTH_ENCRYPTION_KEY', 'HOMOLOGACAO_MASTER_EMAIL', 'HOMOLOGACAO_MASTER_NAME', 'HOMOLOGACAO_MASTER_PASSWORD']) {
+      if (!(key in envB)) throw new Error(`Etapa B must require ${key}`);
+    }
+    if (envB.NODE_ENV !== 'production') throw new Error('Etapa B must require NODE_ENV=production');
+    if (envB.DATABASE_SSL !== 'verify-full') throw new Error('Etapa B must require DATABASE_SSL=verify-full');
+    if (envB.HOMOLOGACAO_MASTER_PASSWORD !== '${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}') throw new Error('master password must come from the protected environment, never inline');
   });
 
   console.log('');

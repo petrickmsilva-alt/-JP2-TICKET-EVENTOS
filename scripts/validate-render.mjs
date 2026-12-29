@@ -35,10 +35,15 @@ for (const [name, service] of Object.entries(services)) {
 }
 const apiStart = services['jp2-homologacao-api'].startCommand;
 const preflightAt = apiStart.indexOf('node scripts/render/preflight.mjs');
-const bootstrapAt = apiStart.indexOf('node scripts/render/bootstrap.mjs');
 const apiAt = apiStart.indexOf('node scripts/render/start-api.mjs');
-assert(preflightAt >= 0 && preflightAt < bootstrapAt && bootstrapAt < apiAt,
-  'API start must run preflight, then locked bootstrap, then the production server');
+assert(preflightAt >= 0 && preflightAt < apiAt,
+  'API start must run preflight, then the production server');
+// The normal start command must NEVER run the dedicated bootstrap (it rejects
+// the existing Neon database), the controlled migration, or identity
+// provisioning: those are one-shot operational steps, not boot logic.
+for (const forbidden of ['bootstrap.mjs', 'homologacao-migrate.mjs', 'homologacao-provision.mjs']) {
+  assert(apiStart.indexOf(forbidden) === -1, `API start must not run ${forbidden}`);
+}
 assert(services['jp2-homologacao-web'].startCommand === 'node scripts/render/start-web.mjs', 'Web start wrapper mismatch');
 
 const bootstrap = readFileSync(new URL('../scripts/render/bootstrap.mjs', import.meta.url), 'utf8');
