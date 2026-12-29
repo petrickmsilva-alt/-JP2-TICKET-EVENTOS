@@ -1,0 +1,164 @@
+# Homologação Mission 3 — MASTER_ADMIN definitivo (retiro legado + provisionamento)
+#
+# Workflow INDEPENDENTE e ÚNICO para a operação de recuperação definitiva do
+# acesso administrativo. Substitui o encadeamento de dois workflows
+# (retirada legada + provisionamento): UMA operação, uma transação, uma decisão.
+#
+# O que este workflow faz (dry-run ou confirm, exclusivos):
+#   1. Valida o placeholder legado `master@masterplay.local` (somente leitura):
+#      strict target, sessões/MFA/grants — aborta sem escrita em qualquer
+#      violação.
+#   2. Valida a identidade oficial env-configurada (HOMOLOGACAO_MASTER_EMAIL /
+#      NAME / PASSWORD): role master_global, grant global organizer-less,
+#      sem roles inesperadas, credential inicial apenas enquanto o troca
+#      obrigatória de senha não foi concluída.
+#   3. Confirm (somente com `mode=confirm` + aprovação no ambiente): aplica em
+#      UMA transação — retira o placeholder legado (grants revogados, status
+#      PENDING_VERIFICATION, record preservado, auditoria) E provisiona/
+#      repara a identidade oficial (fields, grant master_global, credential
+#      inicial, mandatory first-access change, auditoria). Rollback total em
+#      qualquer falha.
+#
+# Regras deste workflow (Mission 3 — operação definitiva):
+#  - workflow_dispatch ONLY — nunca automático em push/PR/schedule.
+#  - Ambos os jobs rodam em GitHub Environment PROTEGIDO
+#    (`homologacao-mission3`): a execução exige aprovação no ambiente antes
+#    de qualquer escrita. Não há escrita sem essa aprovação, em qualquer modo.
+#  - Dois modos EXCLUSIVOS via input `mode`:
+#      - `dry-run`  → `node scripts/render/homologacao-master-admin.mjs`
+#                     (simulação read-only — nenhum dado é tocado)
+#      - `confirm`  → `node scripts/render/homologacao-master-admin.mjs --confirm`
+#                     (aplica a operação — EXCLUSIVAMENTE com este modo)
+#    O dry-run NUNCA dispara o confirm: ambos os jobs são excluídos de
+#    `inputs.mode` e nenhum tem `needs` ou chaining automático.
+#  - O modo `confirm` é sempre uma decisão explícita do Diretor, registrada
+#    no `reason` de cada execução — sem bypass de aprovação, sem fallbacks.
+#  - Apenas os segredos/variáveis existentes do ambiente protegido (sem valores
+#    novos): DATABASE_URL, RUNTIME_DATABASE_PASSWORD, NEON_EXPECTED_HOST,
+#    HOMOLOGACAO_MASTER_EMAIL, HOMOLOGACAO_MASTER_NAME, HOMOLOGACAO_MASTER_PASSWORD.
+#  - Nenhum input escolhe alvo: a CLI valida exclusivamente o placeholder
+#    legado (retiro) e a identidade env-configurada (provisionamento).
+#  - Migrations NÃO são re-aplicadas por este workflow (já concluídas).
+#  - TLS verify-full + validação do host Neon esperado (delegado à CLI).
+#  - Nenhum segredo no build/install: apenas o dummy não-secreto para
+#    prisma generate + tsc; os steps de conexão recebem apenas os do ambiente.
+#
+# Configuração pendente no GitHub (fora deste repositório):
+#   O Environment `homologacao-mission3` já existente precisa conter:
+#     Segredos: DATABASE_URL, RUNTIME_DATABASE_PASSWORD,
+#               HOMOLOGACAO_MASTER_EMAIL, HOMOLOGACAO_MASTER_NAME,
+#               HOMOLOGACAO_MASTER_PASSWORD
+#     Variável: NEON_EXPECTED_HOST
+#   (Sem valores novos.) Não há AUTH_ENCRYPTION_KEY/TOTP_SECRET aqui: a
+#   operação não toca nenhuma credencial além da senha inicial do diretor.
+name: Homologação Mission 3 — MASTER_ADMIN definitivo
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run (simulação read-only) ou confirm (aplica retiro + provisionamento — somente após aprovação)'
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - confirm
+      reason:
+        description: 'Motivo da autorização manual (registrado para auditoria)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homologacao-mission3
+  cancel-in-progress: false
+
+env:
+  # Dummy não-secreto usado apenas para prisma generate + tsc durante build.
+  # Nunca aponta para o banco real; os steps que conectam sobrescrevem isto
+  # com os segredos do ambiente protegido.
+  DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/build-dummy
+  PRISMA_OFFLINE_STRICT: '1'
+
+jobs:
+  simulacao-dry-run:
+    name: MASTER_ADMIN — simulação (dry-run)
+    if: ${{ inputs.mode == 'dry-run' }}
+    runs-on: ubuntu-latest
+    environment: homologacao-mission3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node 22.14.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Install Corepack 0.34.6 (pinned)
+        run: npm install --global corepack@0.34.6
+      - name: Enable Corepack
+        run: corepack enable
+      - name: pnpm install (frozen lockfile)
+        run: corepack pnpm install --frozen-lockfile --config.production=false
+      - name: "Compile required workspaces (@jp2/database: prisma generate + tsc)"
+        run: corepack pnpm --filter @jp2/database... run build
+      - name: MASTER_ADMIN — combined dry-run (read-only)
+        env:
+          # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          AUDIT_REASON: ${{ inputs.reason }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
+          NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
+          HOMOLOGACAO_MASTER_EMAIL: ${{ secrets.HOMOLOGACAO_MASTER_EMAIL }}
+          HOMOLOGACAO_MASTER_NAME: ${{ secrets.HOMOLOGACAO_MASTER_NAME }}
+          HOMOLOGACAO_MASTER_PASSWORD: ${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}
+          DATABASE_SSL: verify-full
+          HOMOLOGACAO_MODE: 'true'
+          ENABLE_REAL_APPROVALS: 'false'
+          SEED_DEV_USERS: 'false'
+          NODE_ENV: production
+        run: |
+          printf 'Autorização manual — motivo: %s\n' "$AUDIT_REASON"
+          node scripts/render/homologacao-master-admin.mjs
+
+  operacao-confirm:
+    name: MASTER_ADMIN — operação confirmada (autorizada)
+    if: ${{ inputs.mode == 'confirm' }}
+    runs-on: ubuntu-latest
+    environment: homologacao-mission3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node 22.14.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Install Corepack 0.34.6 (pinned)
+        run: npm install --global corepack@0.34.6
+      - name: Enable Corepack
+        run: corepack enable
+      - name: pnpm install (frozen lockfile)
+        run: corepack pnpm install --frozen-lockfile --config.production=false
+      - name: "Compile required workspaces (@jp2/database: prisma generate + tsc)"
+        run: corepack pnpm --filter @jp2/database... run build
+      - name: MASTER_ADMIN — combined confirm (retiro + provisionamento)
+        env:
+          # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          AUDIT_REASON: ${{ inputs.reason }}
+          AUDIT_MODE: ${{ inputs.mode }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
+          NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
+          HOMOLOGACAO_MASTER_EMAIL: ${{ secrets.HOMOLOGACAO_MASTER_EMAIL }}
+          HOMOLOGACAO_MASTER_NAME: ${{ secrets.HOMOLOGACAO_MASTER_NAME }}
+          HOMOLOGACAO_MASTER_PASSWORD: ${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}
+          DATABASE_SSL: verify-full
+          HOMOLOGACAO_MODE: 'true'
+          ENABLE_REAL_APPROVALS: 'false'
+          SEED_DEV_USERS: 'false'
+          NODE_ENV: production
+        run: |
+          printf 'Autorização manual — motivo: %s\n' "$AUDIT_REASON"
+          printf 'Confirmação explícita — modo confirm (retiro + provisionamento aplicados somente agora): %s\n' "$AUDIT_MODE"
+          node scripts/render/homologacao-master-admin.mjs --confirm

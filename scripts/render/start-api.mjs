@@ -6,7 +6,9 @@ async function start() {
   if (process.env.NODE_ENV !== 'production') {
     throw new Error('Render API start requires NODE_ENV=production; refusing to lower environment guards');
   }
-  if (process.env.SEED_DEV_USERS === 'true') throw new Error('SEED_DEV_USERS=true is forbidden at runtime');
+  if (process.env.SEED_DEV_USERS !== undefined && process.env.SEED_DEV_USERS !== 'false') {
+    throw new Error('SEED_DEV_USERS must be absent or "false" at runtime');
+  }
   if (process.env.HOMOLOGACAO_MODE === 'true' && process.env.ENABLE_REAL_APPROVALS === 'true') {
     throw new Error('HOMOLOGACAO_MODE=true requires ENABLE_REAL_APPROVALS=false');
   }

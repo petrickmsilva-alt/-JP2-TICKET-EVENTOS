@@ -22,8 +22,8 @@ async function homologacaoMigrate() {
   if (process.env.ENABLE_REAL_APPROVALS !== 'false') {
     throw new Error('ENABLE_REAL_APPROVALS=false is required for the Neon-backed homologação');
   }
-  if (process.env.SEED_DEV_USERS === 'true') {
-    throw new Error('SEED_DEV_USERS=false is required for the Neon-backed homologação');
+  if (process.env.SEED_DEV_USERS !== undefined && process.env.SEED_DEV_USERS !== 'false') {
+    throw new Error('SEED_DEV_USERS=false (or unset) is required for the Neon-backed homologação');
   }
   if (process.env.NODE_ENV !== 'production' && process.env.RENDER !== 'true') {
     throw new Error('NODE_ENV=production (or RENDER=true) is required for this command');

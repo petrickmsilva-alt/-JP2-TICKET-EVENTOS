@@ -202,14 +202,16 @@ GRANT jp2_commerce_definer TO <admin>;
   - preflight.mjs report: `ready: true`, TLS client-side de ambos (admin+runtime) verificado
   - start-api.mjs: processo da API sobe (NODE_ENV=production; sem bootstrap, sem migração, sem seed)
 - **Interrupção**: qualquer falha em `preflight.mjs` → interromper deploy.
-- **Etapas de migração/provisionamento (Mission 3)** — fora do start command, apenas após autorização explícita do Diretor:
-  - Etapa A: `node scripts/render/homologacao-migrate.mjs` (somente o migrador; valida Neon/TLS/histórico/checksums/efeitos antes de escrever)
-  - Etapa B (após sucesso da Etapa A): `node scripts/render/homologacao-provision.mjs` (somente o provisionador — segredos apenas no ambiente protegido)
+- **Etapa 5b — Recuperação definitiva do MASTER_ADMIN (Mission 3)** — fora do start command, apenas após autorização explícita do Diretor:
+  - Etapa A (migração): já concluída (`52515028562`); não re-executada. O workflow consolidado valida a presença das duas migrations (read-only).
+  - Operação consolidada: `node scripts/render/homologacao-master-admin.mjs` (simulação read-only) → `--confirm` (após aprovação explícita do Diretor; aplica retiro do placeholder + provisionamento/reparo da identidade oficial em **uma única transação**, rollback total em qualquer falha) — ver §4.1 do RENDER_HOMOLOGACAO_MIGRATION.md
+  - Workflow: [`.github/workflows/homologacao-master-admin.yml`](.github/workflows/homologacao-master-admin.yml) (`mode=dry-run` → `mode=confirm`, ambiente `homologacao-mission3`, exclusivos, sem chaining)
+  - Resultado: identidade oficial (`HOMOLOGACAO_MASTER_EMAIL`) ACTIVE, master_global, MASTER_ADMIN, `must_change_password=true` (primeiro acesso — troca obrigatória), MFA/TOTP a enrollar no fluxo normal da aplicação
 
 ### Etapa 6 — Smoke tests e verificação
 - **Pré-condições**: Etapa 5 concluída (start normal; migração/provisionamento concluídos pelo Diretor quando aplicável).
 - **Ação**: via navegador (Web `jp2-homologacao-web.onrender.com`) + API health (`/api/v1/health`):
-  - Login de `master@masterplay.local` + enrollment/MFA TOTP (Masterplay sintética, não produção)
+  - Login da identidade oficial (`HOMOLOGACAO_MASTER_EMAIL`) + enrollment/MFA TOTP (homologação sintética, não produção) — após a retirada do placeholder legado, a identidade legada não autentica mais
   - Smoke remoto: lista de tópicos/paineis de leitura (ex.: `/api/v1/events`/`/health`)
   - Logout/rotação de sessão
 - **Evidência de sucesso**: 200 health; 200/401/403 conforme esperado; nenhuma tentativa de escrita real (toda mutação bloqueada por guardas de homologação)

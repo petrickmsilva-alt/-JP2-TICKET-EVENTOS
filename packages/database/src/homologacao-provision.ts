@@ -155,7 +155,7 @@ async function assertLegacySafe(admin: PrismaClient, masterEmail: string): Promi
  * is proven to carry both required migrations with the expected effects,
  * checksums and security properties.
  */
-async function assertMigrationsApplied(admin: PrismaClient): Promise<void> {
+export async function assertMigrationsApplied(admin: PrismaClient): Promise<void> {
   // The two official migrations, their official history records and checksums.
   const history = await admin.$queryRaw<Array<{ migration_name: string; checksum: string; finished_at: string | null; rolled_back_at: string | null }>>`
     SELECT migration_name, checksum, finished_at, rolled_back_at FROM public._prisma_migrations
@@ -239,22 +239,34 @@ function defaultMasterOptions(options: ProvisionOptions): { email: string; name:
   return { email: identity.email, name: identity.name, password };
 }
 
-interface CheckedIdentity {
+export interface CheckedIdentity {
   role: { id: string; code: string };
   existing: { id: string; status: string; mustChangePassword: boolean; email: string; fullName: string; passwordHash: string | null } | null;
   grant: { id: string } | null;
 }
 
-async function checkIdentity(admin: PrismaClient, email: string): Promise<CheckedIdentity> {
+export async function getMasterRole(admin: PrismaClient): Promise<{ id: string; code: string }> {
   const role = await admin.role.findUnique({ where: { code: 'master_global' } });
   if (!role) {
     throw new Error('Master role "master_global" is missing — run the base seed first, then re-run this command');
   }
+  return role;
+}
 
-  // The legacy placeholder must be preserved, never retired or used as a
-  // shortcut. Fail closed before any change.
-  await assertLegacySafe(admin, email);
+export interface ExistingMasterIdentity {
+  id: string;
+  status: string;
+  mustChangePassword: boolean;
+  email: string;
+  fullName: string;
+  passwordHash: string | null;
+}
 
+export async function loadExistingAndGrant(
+  admin: PrismaClient,
+  role: { id: string; code: string },
+  email: string,
+): Promise<{ existing: ExistingMasterIdentity | null; grant: { id: string } | null }> {
   const existing = await admin.user.findUnique({ where: { emailNormalized: email } });
 
   if (existing) {
@@ -277,15 +289,188 @@ async function checkIdentity(admin: PrismaClient, email: string): Promise<Checke
     ? await admin.userRole.findFirst({ where: { userId: existing.id, roleId: role.id, organizerId: null, revokedAt: null } })
     : null;
 
-  return { role, existing, grant };
+  return { existing, grant };
 }
 
 /**
- * The normal, one-shot, idempotent provisioning flow. It NEVER changes the
- * credential of an existing identity: the first credential is applied exactly
- * once, at creation time. A re-run is a pure repair of identity fields,
- * status and role grants — the definitive password the Director chose, MFA
- * state and sessions are all preserved.
+ * Role lookup + existing-identity + grant lookup, with the unexpected-role
+ * check. Exported for the combined Mission 3 master-admin operation, which
+ * retires the legacy placeholder in the same transaction before provisioning;
+ * the legacy placeholder abort (assertLegacySafe) is deliberately NOT part of
+ * this helper.
+ */
+export async function checkMasterTarget(admin: PrismaClient, email: string): Promise<CheckedIdentity> {
+  const role = await getMasterRole(admin);
+  const { existing, grant } = await loadExistingAndGrant(admin, role, email);
+  return { role, existing, grant };
+}
+
+export interface MasterProvisioningPlan {
+  role: { id: string; code: string };
+  existing: ExistingMasterIdentity | null;
+  grant: { id: string } | null;
+  email: string;
+  name: string;
+  password: string;
+  initialCredentialMissing: boolean;
+  credentialRepair: boolean;
+  grantNeeded: boolean;
+  identityChanged: boolean;
+  statusChanged: boolean;
+  changed: string[];
+  auditBefore: Prisma.InputJsonValue;
+  auditAfter: Prisma.InputJsonValue;
+}
+
+/**
+ * Computes the provisioning plan from the checked state. Exported for the
+ * combined Mission 3 master-admin operation, which applies the same plan
+ * inside its own single transaction.
+ */
+export async function planMasterProvisioning(
+  role: { id: string; code: string },
+  existing: ExistingMasterIdentity | null,
+  grant: { id: string } | null,
+  options: { email: string; name: string; password: string },
+): Promise<MasterProvisioningPlan> {
+  const { email, name, password } = options;
+
+  // The initial credential is the env-configured password. It is applied ONLY
+  // while NO definitive credential exists for the identity:
+  //   - the identity does not exist yet (creation), or
+  //   - the mandatory password change has NOT been completed (mustChangePassword = true), or
+  //   - the identity carries no usable credential at all (passwordHash = null).
+  // Once the Director has completed the mandatory change, the definitive
+  // credential exists (mustChangePassword = false, real hash) and this flow
+  // never touches it — never restores, re-issues, resets or deploys it.
+  // MFA/sessions are never revoked here either: credential-related revocation
+  // lives exclusively in the explicit rotation path.
+  const initialCredentialMissing = !existing || existing.passwordHash === null || existing.mustChangePassword;
+  const passwordMatches = existing?.passwordHash ? await verify(existing.passwordHash, password).catch(() => false) : false;
+  const credentialRepair = initialCredentialMissing && !passwordMatches;
+  const grantNeeded = !grant;
+  const identityChanged = existing ? (existing.email !== email || existing.fullName !== name) : false;
+  const statusChanged = existing ? existing.status !== 'ACTIVE' : false;
+
+  const changed: string[] = [];
+  if (credentialRepair && !existing) changed.push('created');
+  if (credentialRepair && existing) changed.push('password');
+  if (identityChanged) changed.push('identity');
+  if (statusChanged) changed.push('reactivated');
+  if (grantNeeded) changed.push('role_granted');
+
+  let auditBefore: Prisma.InputJsonValue;
+  let auditAfter: Prisma.InputJsonValue;
+  if (!existing) {
+    auditBefore = { status: 'PENDING_VERIFICATION' };
+    auditAfter = { status: 'ACTIVE', mustChangePassword: true, role: 'master_global', source: 'mission-3-provisioning' };
+  } else {
+    auditBefore = { status: existing.status, mustChangePassword: existing.mustChangePassword };
+    auditAfter = {
+      status: statusChanged ? 'ACTIVE' : existing.status,
+      mustChangePassword: credentialRepair ? true : existing.mustChangePassword,
+      role: 'master_global',
+      source: 'mission-3-provisioning',
+      reactivated: statusChanged,
+      passwordInitialReapplied: credentialRepair && Boolean(existing),
+    };
+  }
+
+  return {
+    role, existing, grant, email, name, password,
+    initialCredentialMissing, credentialRepair, grantNeeded, identityChanged, statusChanged,
+    changed, auditBefore, auditAfter,
+  };
+}
+
+/**
+ * Transaction-scoped provisioning body shared by the standalone provisioning
+ * flow and the combined Mission 3 master-admin operation. Creates or updates
+ * the identity, grants the master_global role (when missing) and writes the
+ * audit row — all inside the caller's transaction.
+ */
+export interface AppliedMasterProvisioning {
+  status: 'created' | 'updated';
+  userId: string;
+  changedFields: string[];
+  auditWritten: boolean;
+}
+
+export async function applyMasterProvisioningInTransaction(
+  tx: Prisma.TransactionClient,
+  plan: MasterProvisioningPlan,
+): Promise<AppliedMasterProvisioning> {
+  const { email, name, password, role, existing, grantNeeded } = plan;
+  let actorIdValue: string;
+
+  if (!existing) {
+    const created = await tx.user.create({
+      data: {
+        emailNormalized: email, email, fullName: name,
+        passwordHash: await passwordDigest(password), status: 'ACTIVE', mfaEnabled: false, mustChangePassword: true,
+      },
+    });
+    actorIdValue = created.id;
+  } else {
+    const data: { email?: string; emailNormalized?: string; fullName?: string; status?: string; passwordHash?: string; mustChangePassword?: boolean } = {};
+    if (existing.email !== email) {
+      data.email = email;
+      data.emailNormalized = email;
+    }
+    if (existing.fullName !== name) data.fullName = name;
+    if (plan.statusChanged) data.status = 'ACTIVE';
+    if (plan.credentialRepair) {
+      // Initial-credential (re-)application while the mandatory change is
+      // NOT yet complete. Never runs for a completed change.
+      data.passwordHash = await passwordDigest(password);
+      data.mustChangePassword = true;
+    }
+    if (Object.keys(data).length > 0) {
+      const updated = await tx.user.update({ where: { id: existing.id }, data });
+      actorIdValue = updated.id;
+    } else {
+      actorIdValue = existing.id;
+    }
+  }
+
+  if (grantNeeded) {
+    await tx.userRole.create({
+      data: { userId: actorIdValue, roleId: role.id, grantedBy: actorIdValue },
+    });
+  }
+
+  if (plan.changed.length > 0) {
+    await tx.auditLog.create({
+      data: {
+        actorUserId: actorIdValue,
+        organizerId: null,
+        action: 'identity.admin.provisioned',
+        entityType: 'user',
+        entityId: actorIdValue,
+        before: plan.auditBefore,
+        after: plan.auditAfter,
+        correlationId: randomUUID(),
+      },
+    });
+  }
+
+  return {
+    status: existing ? 'updated' : 'created',
+    userId: actorIdValue,
+    changedFields: plan.changed,
+    auditWritten: plan.changed.length > 0,
+  };
+}
+
+/**
+ * The normal, one-shot, idempotent provisioning flow. A re-run repairs
+ * identity fields, status and role grants — and, while the mandatory change
+ * is incomplete (mustChangePassword = true) or no usable credential exists
+ * (passwordHash = null), reapplies the initial env-configured password (with a
+ * hash mismatch). Once the mandatory change is COMPLETE — definitive hash
+ * present, mustChangePassword = false — the definitive credential is NEVER
+ * touched: it is neither re-applied, restored, reset nor redeployed.
+ * MFA state and sessions are never revoked by this flow either.
  */
 export async function provisionMissionAdmin(options: ProvisionOptions): Promise<ProvisionResult> {
   const { email, name, password } = defaultMasterOptions(options);
@@ -293,113 +478,29 @@ export async function provisionMissionAdmin(options: ProvisionOptions): Promise<
   const admin = createDatabaseClient(options.adminUrl);
   try {
     await assertMigrationsApplied(admin);
-    const { role, existing, grant } = await checkIdentity(admin, email);
+    const role = await getMasterRole(admin);
 
-    // The initial credential is the env-configured password. It is applied ONLY
-    // while NO definitive credential exists for the identity:
-    //   - the identity does not exist yet (creation), or
-    //   - the mandatory password change has NOT been completed (mustChangePassword = true), or
-    //   - the identity carries no usable credential at all (passwordHash = null).
-    // Once the Director has completed the mandatory change, the definitive
-    // credential exists (mustChangePassword = false, real hash) and this flow
-    // never touches it — never restores, re-issues, resets or deploys it.
-    // MFA/sessions are never revoked here either: credential-related revocation
-    // lives exclusively in the explicit rotation path.
-    const initialCredentialMissing = !existing || existing.passwordHash === null || existing.mustChangePassword;
-    const passwordMatches = existing?.passwordHash ? await verify(existing.passwordHash, password).catch(() => false) : false;
-    const credentialRepair = initialCredentialMissing && !passwordMatches;
-    const grantNeeded = !grant;
-    const identityChanged = existing ? (existing.email !== email || existing.fullName !== name) : false;
-    const statusChanged = existing ? existing.status !== 'ACTIVE' : false;
+    // The legacy placeholder must be preserved, never retired or used as a
+    // shortcut. Fail closed before any change.
+    await assertLegacySafe(admin, email);
 
-    if (existing && !identityChanged && !grantNeeded && !statusChanged && !credentialRepair) {
+    const { existing, grant } = await loadExistingAndGrant(admin, role, email);
+    const plan = await planMasterProvisioning(role, existing, grant, { email, name, password });
+
+    if (existing && !plan.identityChanged && !plan.grantNeeded && !plan.statusChanged && !plan.credentialRepair) {
       // Fully idempotent, no-op: identity already provisioned exactly.
       return { status: 'unchanged', userId: existing.id, changedFields: [], sessionsRevoked: 0, mfaRevoked: 0, auditWritten: false, credentialRotated: false };
     }
 
-    const changed: string[] = [];
-    if (credentialRepair && !existing) changed.push('created');
-    if (credentialRepair && existing) changed.push('password');
-    if (identityChanged) changed.push('identity');
-    if (statusChanged) changed.push('reactivated');
-    if (grantNeeded) changed.push('role_granted');
-
-    const { actorId } = await admin.$transaction(async (tx) => {
-      let actorIdValue: string;
-      let auditBefore: Prisma.InputJsonValue;
-      let auditAfter: Prisma.InputJsonValue;
-      if (!existing) {
-        const created = await tx.user.create({
-          data: {
-            emailNormalized: email, email, fullName: name,
-            passwordHash: await passwordDigest(password), status: 'ACTIVE', mfaEnabled: false, mustChangePassword: true,
-          },
-        });
-        actorIdValue = created.id;
-        auditBefore = { status: 'PENDING_VERIFICATION' };
-        auditAfter = { status: 'ACTIVE', mustChangePassword: true, role: 'master_global', source: 'mission-3-provisioning' };
-      } else {
-        const data: { email?: string; emailNormalized?: string; fullName?: string; status?: string; passwordHash?: string; mustChangePassword?: boolean } = {};
-        if (existing.email !== email) {
-          data.email = email;
-          data.emailNormalized = email;
-        }
-        if (existing.fullName !== name) data.fullName = name;
-        if (statusChanged) data.status = 'ACTIVE';
-        if (credentialRepair) {
-          // Initial-credential (re-)application while the mandatory change is
-          // NOT yet complete. Never runs for a completed change.
-          data.passwordHash = await passwordDigest(password);
-          data.mustChangePassword = true;
-        }
-        if (Object.keys(data).length > 0) {
-          const updated = await tx.user.update({ where: { id: existing.id }, data });
-          actorIdValue = updated.id;
-        } else {
-          actorIdValue = existing.id;
-        }
-        auditBefore = { status: existing.status, mustChangePassword: existing.mustChangePassword };
-        auditAfter = {
-          status: statusChanged ? 'ACTIVE' : existing.status,
-          mustChangePassword: credentialRepair ? true : existing.mustChangePassword,
-          role: 'master_global',
-          source: 'mission-3-provisioning',
-          reactivated: statusChanged,
-          passwordInitialReapplied: credentialRepair && Boolean(existing),
-        };
-      }
-
-      if (grantNeeded) {
-        await tx.userRole.create({
-          data: { userId: actorIdValue, roleId: role.id, grantedBy: actorIdValue },
-        });
-      }
-
-      if (changed.length > 0) {
-        await tx.auditLog.create({
-          data: {
-            actorUserId: actorIdValue,
-            organizerId: null,
-            action: 'identity.admin.provisioned',
-            entityType: 'user',
-            entityId: actorIdValue,
-            before: auditBefore,
-            after: auditAfter,
-            correlationId: randomUUID(),
-          },
-        });
-      }
-
-      return { actorId: actorIdValue };
-    });
+    const result = await admin.$transaction(async (tx) => applyMasterProvisioningInTransaction(tx, plan));
 
     return {
-      status: existing ? 'updated' : 'created',
-      userId: actorId,
-      changedFields: changed,
+      status: result.status,
+      userId: result.userId,
+      changedFields: result.changedFields,
       sessionsRevoked: 0,
       mfaRevoked: 0,
-      auditWritten: changed.length > 0,
+      auditWritten: result.auditWritten,
       credentialRotated: false,
     };
   } finally {
@@ -426,7 +527,11 @@ export async function rotateMissionCredential(options: RotationOptions): Promise
   const admin = createDatabaseClient(options.adminUrl);
   try {
     await assertMigrationsApplied(admin);
-    const { role, existing, grant } = await checkIdentity(admin, email);
+    const role = await getMasterRole(admin);
+    // The legacy placeholder must be preserved, never retired or used as a
+    // shortcut. Fail closed before any change.
+    await assertLegacySafe(admin, email);
+    const { existing, grant } = await loadExistingAndGrant(admin, role, email);
 
     if (!existing) {
       throw new Error('No existing identity to rotate; use the normal provisioning flow to create the director identity first');
