@@ -50,7 +50,7 @@ describe('AdminShell — módulos e honestidade', () => {
   it('disables Em breve and Sem permissão modules, keeping the anchor ones active', () => {
     const html = renderToStaticMarkup(shell(<p>conteúdo</p>));
     // soon module button carries is-disabled class and is disabled
-    expect(html).toMatch(/Relatórios[^<]*<\/span>\s*<small>Em breve<\/small>/);
+    expect(html).toMatch(/Relatórios[^<]*<\/span>\s*<small[^>]*>Em breve<\/small>/);
     // active module carries aria-current
     expect(html).toContain('aria-current="true"');
   });

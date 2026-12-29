@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import { listFeatured, setFeatured, type FeaturedEvent } from '../lib/featured';
 
 interface FeaturedPanelProps {
@@ -10,10 +10,6 @@ interface FeaturedPanelProps {
   events: { id: string; title: string; slug: string; status: string }[];
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado.';
-}
 
 /** Admin vitrine: featured/vitrine management (Fluxo I, Frente 10). */
 export function FeaturedPanel({ session, events }: FeaturedPanelProps) {
@@ -29,7 +25,7 @@ export function FeaturedPanel({ session, events }: FeaturedPanelProps) {
       const result = await listFeatured();
       setItems(result.items);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
       setItems([]);
     }
   }, []);
@@ -48,7 +44,7 @@ export function FeaturedPanel({ session, events }: FeaturedPanelProps) {
       await setFeatured(event.id, { enabled: !event.isFeatured, order: 0 });
       await refresh();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally { setBusyId(null); }
   }
 

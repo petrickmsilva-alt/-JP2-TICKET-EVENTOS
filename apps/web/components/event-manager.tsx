@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError, apiFetch } from '../lib/api';
+import { apiFetch } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 
 /**
  * Gerenciamento de eventos — cria rascunhos via API (POST /events) e integra as
@@ -34,15 +35,6 @@ interface Props {
   organizers: OrganizerRef[];
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    const issues = error.problem.issues?.length
-      ? ` — ${error.problem.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`
-      : '';
-    return `${error.problem.detail}${issues} [${error.problem.code}]`;
-  }
-  return error instanceof Error ? error.message : 'Erro inesperado';
-}
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: 'Rascunho', PENDING_APPROVAL: 'Pendente', APPROVED: 'Aprovado',
@@ -109,7 +101,7 @@ export function EventManager({ session, organizers }: Props) {
       const result = await apiFetch<{ items: ManagedEvent[] }>('/events?limit=50');
       setEvents(result.items);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -154,7 +146,7 @@ export function EventManager({ session, organizers }: Props) {
       if (action === 'suspend') setSuspendReasons((reasons) => ({ ...reasons, [event.id]: '' }));
       await load();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setBusy(null);
     }
@@ -227,7 +219,7 @@ export function EventManager({ session, organizers }: Props) {
       setWizardStep(1);
       await load();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setBusy(null);
     }

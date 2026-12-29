@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import { money } from '../lib/commerce';
 import {
   approvePayout, createProviderConfig, getReconciliationReport, listAccounts,
@@ -18,10 +18,6 @@ interface OrganizerRef {
   tradeName: string | null;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado';
-}
 
 const STATUS_LABEL: Record<string, string> = {
   REQUESTED: 'Solicitado', APPROVED: 'Aprovado', PROCESSING: 'Processando', PAID: 'Pago',
@@ -89,7 +85,7 @@ function ProviderSection() {
       const result = await listProviderConfigs();
       setConfigs(result.items);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -115,7 +111,7 @@ function ProviderSection() {
       setApiKey(''); setApiSecret(''); setWebhookSecret('');
       setNotice('Configuração do provedor criada — credenciais cifradas no servidor.');
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -126,7 +122,7 @@ function ProviderSection() {
       setRotationApiKey(''); setRotationApiSecret(''); setRotationWebhookSecret('');
       setNotice(`Credenciais de ${config.providerCode} atualizadas (rotação). Nenhuma credencial é reexibida.`);
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -136,7 +132,7 @@ function ProviderSection() {
       await verifyProviderConfig(config.id);
       setNotice(`Provedor ${config.providerCode} (${config.environment}) verificado.`);
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -146,7 +142,7 @@ function ProviderSection() {
       await updateProviderConfig(config.id, { enabled, version: config.version }, keyFor(keys.current, `provider-enable:${config.id}:${config.version}`));
       setNotice(enabled ? `Provedor ${config.providerCode} (${config.environment}) habilitado.` : `Provedor ${config.providerCode} (${config.environment}) desabilitado.`);
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -246,7 +242,7 @@ function AccountSection({ session, organizers }: { session: SessionResponse; org
     try {
       setAccounts((await listAccounts()).items);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -265,7 +261,7 @@ function AccountSection({ session, organizers }: { session: SessionResponse; org
         keyFor(keys.current, `account-validate:${account.id}:${account.version}:${validationStatus}:${String(payoutEnabled)}`));
       setNotice(`Conta de ${account.beneficiaryName} atualizada para ${validationStatus}.`);
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -331,7 +327,7 @@ function PayoutQueue({ session, organizers }: { session: SessionResponse; organi
       const result = await listPayouts({ limit: 20 });
       setPayouts(result.items);
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -349,7 +345,7 @@ function PayoutQueue({ session, organizers }: { session: SessionResponse; organi
       await ops[action](id, keyFor(keys.current, `payout-${action}:${id}`));
       setNotice(`Repasse ${label}.`);
       await load();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(null); }
   }
 
@@ -403,7 +399,7 @@ function Reconciliation({ organizers }: { organizers: OrganizerRef[] }) {
     setLoading(true);
     getReconciliationReport()
       .then((result) => { if (active) setReport(result); })
-      .catch((reason) => { if (active) setError(errorMessage(reason)); })
+      .catch((reason) => { if (active) setError(adminErrorMessage(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);

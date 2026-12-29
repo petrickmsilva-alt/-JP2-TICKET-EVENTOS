@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
 import { ApiError, apiFetch } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 import { PermissionBadges, PublicEventCard, type PublicEventView } from './views';
 import { CouponsPanel } from './coupons-panel';
 import { MarketingPanel } from './marketing-panel';
@@ -28,8 +29,7 @@ interface AuditView {
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Unexpected error';
+  return adminErrorMessage(error, 'Não foi possível concluir a operação.');
 }
 
 function PermissionNotice({ id, title, reason }: { id: string; title: string; reason: string }) {
@@ -132,20 +132,20 @@ export function Jp2App() {
     || has('finance.provider.manage') || has('finance.accounts.manage') || has('finance.payouts.manage');
 
   const modules = useMemo<AdminModule[]>(() => [
-    { id: 'overview', label: 'Visão geral', href: '#overview', icon: '◉' },
-    { id: 'organizers', label: 'Organizadores', href: '#organizers', icon: '◈', status: has('organizers.read') ? undefined : 'permission-denied' },
-    { id: 'events', label: 'Eventos', href: '#events', icon: '▤', status: has('events.read.internal') ? undefined : 'permission-denied' },
-    { id: 'coupons', label: 'Cupons', href: '#coupons', icon: '▢', status: has('coupons.read.internal') ? undefined : 'permission-denied' },
-    { id: 'marketing', label: 'Marketing', href: '#marketing', icon: '★' },
-    { id: 'finance', label: 'Financeiro', href: '#finance', icon: '◇', status: financeGranted ? undefined : 'permission-denied' },
-    { id: 'crm', label: 'CRM e onboarding', href: '#crm', icon: '▸' },
-    { id: 'audit', label: 'Auditoria', href: '#audit', icon: '№', status: has('audit.read') ? undefined : 'permission-denied' },
-    { id: 'public', label: 'Consultar público', href: '#public', icon: '◔' },
-    { id: 'reports', label: 'Relatórios', href: '#reports', icon: '▥', status: 'soon' },
-    { id: 'notifications', label: 'Notificações', href: '#notifications', icon: '◐', status: 'soon' },
-    { id: 'security', label: 'Segurança', href: '#security', icon: '▢', status: 'soon' },
-    { id: 'settings', label: 'Configurações', href: '#settings', icon: '⚙', status: 'soon' },
-    { id: 'support', label: 'Suporte', href: '#support', icon: '?', status: 'soon' },
+    { id: 'overview', label: 'Visão geral', href: '#overview', icon: '◉', group: 'Operação' },
+    { id: 'organizers', label: 'Organizadores', href: '#organizers', icon: '◈', group: 'Operação', status: has('organizers.read') ? undefined : 'permission-denied' },
+    { id: 'events', label: 'Eventos', href: '#events', icon: '▤', group: 'Operação', status: has('events.read.internal') ? undefined : 'permission-denied' },
+    { id: 'coupons', label: 'Cupons', href: '#coupons', icon: '▢', group: 'Operação', status: has('coupons.read.internal') ? undefined : 'permission-denied' },
+    { id: 'marketing', label: 'Marketing', href: '#marketing', icon: '★', group: 'Operação', status: has('marketing.campaigns.read') ? undefined : 'permission-denied' },
+    { id: 'finance', label: 'Financeiro', href: '#finance', icon: '◇', group: 'Operação', status: financeGranted ? undefined : 'permission-denied' },
+    { id: 'crm', label: 'CRM e onboarding', href: '#crm', icon: '▸', group: 'Operação' },
+    { id: 'audit', label: 'Auditoria', href: '#audit', icon: '№', group: 'Governança', status: has('audit.read') ? undefined : 'permission-denied' },
+    { id: 'security', label: 'Segurança', href: '#security', icon: '🛡', group: 'Governança' },
+    { id: 'public', label: 'Consultar público', href: '#public', icon: '◔', group: 'Governança' },
+    { id: 'reports', label: 'Relatórios', href: '#reports', icon: '▥', group: 'Roadmap', status: 'soon' },
+    { id: 'notifications', label: 'Notificações', href: '#notifications', icon: '◐', group: 'Roadmap', status: 'soon' },
+    { id: 'settings', label: 'Configurações', href: '#settings', icon: '⚙', group: 'Roadmap', status: 'soon' },
+    { id: 'support', label: 'Suporte', href: '#support', icon: '?', group: 'Roadmap', status: 'soon' },
   ], [session]);
 
   const soonModules = useMemo(() => modules.filter((module) => module.status === 'soon'), [modules]);
@@ -183,10 +183,38 @@ export function Jp2App() {
       onNavigate={setActiveId}
     >
       {error && <div className="mp-alert" role="alert">{error}</div>}
-      <section className="mp-admin-session-card" aria-labelledby="session-title">
+      <section id="security" className="mp-admin-session-card" aria-labelledby="session-title">
         <div className="mp-admin-section-head">
-          <div><h2 id="session-title">Sessão</h2><p>{session.user.email}</p></div>
-          <div className="actions"><button disabled={busy} onClick={refreshSession} className="mp-admin-logout">Rotacionar sessão</button></div>
+          <div>
+            <p className="mp-eyebrow">Governança</p>
+            <h2 id="session-title">Segurança e sessão</h2>
+            <p>{session.user.email}</p>
+          </div>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={refreshSession} className="mp-admin-logout">Rotacionar sessão</button>
+          </div>
+        </div>
+        <div className="mp-security-grid">
+          <div className="mp-security-item">
+            <span className="mp-security-key">Perfis</span>
+            <span className="mp-security-val">{session.user.profileTypes.join(' · ')}</span>
+          </div>
+          <div className="mp-security-item">
+            <span className="mp-security-key">MFA / TOTP</span>
+            <span className="mp-security-val">
+              {session.user.mfaEnabled ? 'Ativado' : 'Não configurado'}
+              {' · '}
+              {session.user.mfaVerified ? 'verificado nesta sessão' : 'não verificado nesta sessão'}
+            </span>
+          </div>
+          <div className="mp-security-item">
+            <span className="mp-security-key">Expira em</span>
+            <span className="mp-security-val">{new Date(session.expiresAt).toLocaleString('pt-BR')}</span>
+          </div>
+          <div className="mp-security-item">
+            <span className="mp-security-key">Troca de senha</span>
+            <span className="mp-security-val">{session.passwordChangeRequired ? 'pendente — obrigatória' : 'não exigida'}</span>
+          </div>
         </div>
         <PermissionBadges permissions={session.permissions} />
       </section>
@@ -208,7 +236,7 @@ export function Jp2App() {
       {panelReady && session && (
         <>
           <div id="overview">
-            <AdminDashboard session={session} />
+            <AdminDashboard session={session} organizers={organizers} />
           </div>
 
           {has('organizers.read') ? (

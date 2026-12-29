@@ -2,12 +2,9 @@
 
 import { useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { ApiError, apiFetch } from '../lib/api';
+import { apiFetch } from '../lib/api';
+import { adminErrorMessage } from '../lib/admin-errors';
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Unexpected error';
-}
 
 /**
  * Forced initial password change — shown when the director logs in with the
@@ -41,7 +38,7 @@ export function PasswordChangePanel({
       });
       setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
       onComplete();
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(false); }
   }
 
@@ -90,7 +87,7 @@ export function AdminLogin({
     try {
       const result = await apiFetch<SessionResponse>('/auth/login', { method: 'POST', body: { email, password } });
       onSession(result); setPassword(''); setMfaCode(''); setEnrollment(null);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(false); }
   }
 
@@ -99,7 +96,7 @@ export function AdminLogin({
     try {
       const result = await apiFetch<{ provisioningUri: string }>('/auth/mfa/enroll', { method: 'POST', body: {} });
       setEnrollment(result.provisioningUri);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(false); }
   }
 
@@ -111,7 +108,7 @@ export function AdminLogin({
         method: 'POST', body: { code: mfaCode },
       });
       onSession(result); setMfaCode(''); setEnrollment(null);
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) { setError(adminErrorMessage(reason)); }
     finally { setBusy(false); }
   }
 

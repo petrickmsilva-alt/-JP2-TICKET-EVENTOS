@@ -1,11 +1,10 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { ApiError } from '../../lib/api';
+import { adminErrorMessage } from '../../lib/admin-errors';
 
 export function errorOf(error: unknown): string {
-  if (error instanceof ApiError) return `${error.problem.detail} [${error.problem.code}]`;
-  return error instanceof Error ? error.message : 'Erro inesperado';
+  return adminErrorMessage(error, 'Erro inesperado');
 }
 
 export function money(cents: number | null | undefined): string {
