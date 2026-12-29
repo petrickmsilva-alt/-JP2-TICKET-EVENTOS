@@ -10,13 +10,14 @@
     "validate": "node ../../scripts/prisma-offline.mjs validate",
     "migrate:deploy": "node ../../scripts/prisma-offline.mjs migrate deploy",
     "seed": "tsx src/seed.ts",
-    "seed:homologação": "tsx src/homologacao-seed.ts",
+    "seed:homologa\u00e7\u00e3o": "tsx src/homologacao-seed.ts",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "corepack pnpm generate && vitest run --project unit",
     "test:integration": "corepack pnpm generate && vitest run --project integration"
   },
   "dependencies": {
+    "@jp2/contracts": "workspace:*",
     "@jp2/permissions": "workspace:*",
     "argon2": "0.44.0",
     "@prisma/adapter-pg": "6.19.3",
