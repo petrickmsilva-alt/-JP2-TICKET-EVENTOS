@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -76,5 +77,51 @@ describe('AdminShell — módulos e honestidade', () => {
   it('renders the environment chip when provided', () => {
     const html = renderToStaticMarkup(shell(<p>conteúdo</p>, { environmentChip: <span>HOMOLOGAÇÃO</span> }));
     expect(html).toContain('HOMOLOGAÇÃO');
+  });
+});
+
+/* ---------- shell state toggles (collapse / drawer) ---------- */
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach } from 'vitest';
+
+afterEach(cleanup);
+
+describe('AdminShell — interaction', () => {
+  it('toggles the desktop icon rail via the collapse button', () => {
+    const { container } = render(shell(<p>conteúdo</p>));
+    const shellEl = container.querySelector('.mp-admin-shell');
+    expect(shellEl?.className).not.toContain('is-collapsed');
+    fireEvent.click(screen.getByRole('button', { name: /Recolher menu lateral/i }));
+    expect(shellEl?.className).toContain('is-collapsed');
+    // the rail collapsed — sidebar content is still present in the DOM (aria-current kept)
+    expect(screen.getByRole('link', { name: 'Eventos' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Expandir menu lateral/i }));
+    expect(shellEl?.className).not.toContain('is-collapsed');
+  });
+
+  it('opens and closes the mobile drawer (toggle + close + overlay)', () => {
+    const { container } = render(shell(<p>conteúdo</p>));
+    expect(container.querySelector('.mp-admin-sidebar')?.className).not.toContain('is-open');
+    fireEvent.click(screen.getByRole('button', { name: /Abrir menu de navegação/i }));
+    expect(container.querySelector('.mp-admin-sidebar')?.className).toContain('is-open');
+    expect(container.querySelector('.mp-admin-drawer-overlay')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Fechar menu de navegação/i }));
+    expect(container.querySelector('.mp-admin-sidebar')?.className).not.toContain('is-open');
+    expect(container.querySelector('.mp-admin-drawer-overlay')).toBeNull();
+  });
+
+  it('closes the drawer after navigating to a route link', () => {
+    const { container } = render(shell(<p>conteúdo</p>));
+    fireEvent.click(screen.getByRole('button', { name: /Abrir menu de navegação/i }));
+    expect(container.querySelector('.mp-admin-sidebar')?.className).toContain('is-open');
+    fireEvent.click(screen.getByRole('link', { name: 'Segurança' }));
+    expect(container.querySelector('.mp-admin-sidebar')?.className).not.toContain('is-open');
+  });
+
+  it('keeps the soon module inert (no navigation target)', () => {
+    render(shell(<p>conteúdo</p>));
+    const soon = screen.getByRole('link', { name: 'Relatórios' }) as HTMLAnchorElement;
+    expect(soon.getAttribute('href')).toBe('#');
+    expect(soon.getAttribute('aria-disabled')).toBe('true');
   });
 });

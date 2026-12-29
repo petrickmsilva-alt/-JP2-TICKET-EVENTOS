@@ -599,7 +599,7 @@
   border-style: dashed; border-color: var(--mp-line-strong); background: var(--mp-surface-2);
   align-content: start;
 }
-.mp-admin-denied h2 { font-size: 1.15rem; letter-spacing: -0.02em; margin: 0; }
+.mp-admin-denied h2, .mp-admin-denied h3 { font-size: 1.15rem; letter-spacing: -0.02em; margin: 0; }
 .mp-admin-denied .mp-eyebrow { color: var(--mp-accent); }
 .mp-admin-denied .muted { font-size: 0.85rem; }
 
@@ -911,7 +911,6 @@
 .mp-security-val { font-size: 0.86rem; font-weight: 700; color: #fff; line-height: 1.45; overflow-wrap: anywhere; }
 .mp-admin-session-card .mp-security-item + .mp-security-item { margin-left: 0; }
 .mp-admin-session-card .mp-security-grid { margin: 4px 0 0; }
-.mp-security-grid { display: grid; }
 
 /* ---- Table improvements inside admin surfaces ---- */
 .mp-admin-section .table-wrap table { width: 100%; border-collapse: collapse; }
