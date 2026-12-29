@@ -17,6 +17,7 @@ import { CrmPanel } from './crm/crm-panel';
 import { AdminShell, type AdminModule } from './admin-shell';
 import { AdminSection } from './admin-section';
 import { AdminLogin, PasswordChangePanel } from './admin-login';
+import { INSTITUTIONAL_HEADER_IDENTITY } from '../lib/identity';
 
 interface OrganizerView {
   id: string; legalName: string; tradeName: string | null; status: string; version: number; isFictitious: boolean;
@@ -173,9 +174,9 @@ export function Jp2App() {
 
   return (
     <AdminShell
-      title={session.user.fullName}
-      subtitle={session.user.email}
-      user={{ fullName: session.user.fullName, email: session.user.email, profileTypes: session.user.profileTypes }}
+      title={INSTITUTIONAL_HEADER_IDENTITY.title}
+      subtitle={INSTITUTIONAL_HEADER_IDENTITY.email}
+      user={{ fullName: INSTITUTIONAL_HEADER_IDENTITY.title, email: INSTITUTIONAL_HEADER_IDENTITY.email, profileTypes: session.user.profileTypes }}
       onLogout={logout}
       onLogoutBusy={busy}
       modules={modules}
@@ -188,12 +189,12 @@ export function Jp2App() {
           <div>
             <p className="mp-eyebrow">Governança</p>
             <h2 id="session-title">Segurança e sessão</h2>
-            <p>{session.user.email}</p>
           </div>
           <div className="actions">
             <button type="button" disabled={busy} onClick={refreshSession} className="mp-admin-logout">Rotacionar sessão</button>
           </div>
         </div>
+        <p className="mp-security-session-user">Sessão iniciada por <strong>{session.user.fullName}</strong> ({session.user.email})</p>
         <div className="mp-security-grid">
           <div className="mp-security-item">
             <span className="mp-security-key">Perfis</span>
@@ -236,7 +237,7 @@ export function Jp2App() {
       {panelReady && session && (
         <>
           <div id="overview">
-            <AdminDashboard session={session} organizers={organizers} />
+            <AdminDashboard session={session} />
           </div>
 
           {has('organizers.read') ? (

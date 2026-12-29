@@ -742,7 +742,6 @@
   margin-left: auto; color: inherit; font-size: 0.58rem; font-weight: 800; letter-spacing: 0.09em;
   text-transform: uppercase; opacity: 0.6; white-space: nowrap;
 }
-.mp-admin-nav-link small { display: none; }
 .mp-admin-sidebar nav { display: grid; gap: 2px; }
 
 .mp-admin-section { position: relative; }
@@ -781,6 +780,26 @@
 .mp-pill--neutral { background: var(--mp-surface-3); color: var(--mp-muted); border-color: var(--mp-line); }
 
 /* ---- Attention rows ---- */
+/* ---------- Admin dashboard — unavailable sources ---------- */
+.mp-unavailable {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  border: 1px dashed var(--mp-warning); background: color-mix(in srgb, var(--mp-warning) 7%, var(--mp-surface));
+  border-radius: var(--mp-radius-sm); padding: 12px 16px;
+}
+.mp-unavailable-body { min-width: 0; display: grid; gap: 2px; }
+.mp-unavailable-title { margin: 0; font-weight: 750; font-size: 0.9rem; color: var(--mp-ink); letter-spacing: -0.01em; }
+.mp-unavailable-detail { margin: 0; font-size: 0.8rem; color: var(--mp-muted); overflow-wrap: anywhere; }
+
+.mp-organizer-group { display: grid; gap: 6px; }
+.mp-organizer-group + .mp-organizer-group { margin-top: 12px; }
+.mp-organizer-group-label {
+  margin: 0; font-size: 0.66rem; font-weight: 800; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--mp-faint);
+}
+
+.mp-security-session-user { margin: 12px 0 0; font-size: 0.78rem; color: rgb(255 255 255 / 0.6); line-height: 1.6; }
+.mp-security-session-user strong { color: #fff; font-weight: 700; }
+
 .mp-attention { display: grid; gap: 16px; }
 .mp-attention-block { display: grid; gap: 10px; background: var(--mp-surface-2); border: 1px solid var(--mp-line); border-radius: var(--mp-radius-sm); padding: 14px 16px; }
 .mp-attention-block h3 { margin: 0; font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mp-faint); font-weight: 850; }
