@@ -116,6 +116,14 @@ Não registrar em chat, commits, `.env`, repositório ou blueprint: senhas, toke
 
 ## 7. Ordem efetiva do bootstrap (`scripts/render/bootstrap.mjs`)
 
+> **Nota (bancos existentes — Mission 3):** o **start da aplicação normal** não
+> executa mais o bootstrap — o Start Command da API (`render.yaml`) é
+> `node scripts/render/preflight.mjs && node scripts/render/start-api.mjs`.
+> O bootstrap permanece como caminho dedicado para **bancos vazios/dedicados**
+> (Mission 2). O banco Neon existente é migrado e provisionado pelo **fluxo
+> operacional manual** (`.github/workflows/homologacao-controlled-flow.yml`,
+> Etapa A/B — ver [RENDER_HOMOLOGACAO_MIGRATION.md](RENDER_HOMOLOGACAO_MIGRATION.md)).
+
 1. Validar flags de homologação: `HOMOLOGACAO_MODE=true`, `HOMOLOGACAO_SEED=true`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS=false`.
 2. Exigir `DATABASE_SSL=verify-full`.
 3. Carregar configuração de conexão (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `AUTH_ENCRYPTION_KEY`, `NEON_EXPECTED_HOST`).
@@ -223,7 +231,9 @@ Se uma interrupção ocorrer entre migrations e a gravação do marcador, ou se 
 
 ## 13. Estado final do documento
 
-Este documento reflete a topologia Neon aprovada. Itens ainda **não** comprovados (e portanto não afirmados):
+Este documento reflete a topologia Neon aprovada. Atualizado para o fluxo
+normal de startup sem bootstrap e para o fluxo operacional manual (Etapa A/B)
+do Mission 3 — ver RENDER_HOMOLOGACAO_MIGRATION.md. Itens ainda **não** comprovados (e portanto não afirmados):
 
 - Sincronização/aplicação do blueprint `render.yaml` no Render e a existência das variáveis `DATABASE_SSL=verify-full` e `NEON_EXPECTED_HOST` na interface.
 - Segredos reais (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `HOMOLOGACAO_MASTER_PASSWORD`) na interface do Render.

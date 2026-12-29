@@ -1,0 +1,127 @@
+# Homologação Mission 3 — fluxo operacional controlado (manual, protegido)
+#
+# Etapa A — migração controlada: `node scripts/render/homologacao-migrate.mjs`
+# Etapa B — provisionamento MASTER_ADMIN: `node scripts/render/homologacao-provision.mjs`
+#
+# Regras deste workflow (Mission 3):
+#  - workflow_dispatch ONLY — nunca automático em push/PR/schedule.
+#  - Ambas as etapas rodam em um GitHub Environment protegido
+#    (`homologacao-mission3`): execução exige aprovação no ambiente antes
+#    de qualquer escrita. Não há escrita sem essa aprovação.
+#  - Etapa B depende de Etapa A com `needs` + `if: success()`: falha na
+#    migração impede o provisionamento; falha no provisionamento impede a
+#    conclusão do fluxo (Etapa B é a etapa terminal, sem `continue-on-error`).
+#  - Passos de instalação/build NÃO recebem nenhum segredo (nenhuma DB,
+#    identidade ou credencial): apenas deploy/build usam segredos, e
+#    segredos só existem no ambiente protegido.
+#  - Nada aqui é executado nesta missão: este arquivo documenta e habilita
+#    o fluxo; o operador roda manualmente após aprovação e autoriza apenas
+#    uma etapa por execução.
+#
+# Configuração pendente no GitHub (fora deste repositório):
+#   1. Criar o Environment `homologacao-mission3` com reviewers exigidos
+#      (ex.: o Diretor e o operador da homologação).
+#   2. Registrar nesses segredos/variáveis do Environment:
+#        DATABASE_URL, RUNTIME_DATABASE_PASSWORD, AUTH_ENCRYPTION_KEY,
+#        HOMOLOGACAO_MASTER_EMAIL, HOMOLOGACAO_MASTER_NAME,
+#        HOMOLOGACAO_MASTER_PASSWORD (segredos),
+#        NEON_EXPECTED_HOST (não secreto).
+#   3. Somente depois disso o workflow pode ser disparado.
+name: Homologação Mission 3 — operação controlada (migração + provisionamento)
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Motivo da autorização manual (registrado para auditoria)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homologacao-mission3
+  cancel-in-progress: false
+
+env:
+  # Dummy não-secreto usado apenas para prisma generate + tsc durante build.
+  # Nunca aponta para o banco real; os steps que conectam sobrescrevem isto
+  # com os segredos do ambiente protegido.
+  DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/build-dummy
+  PRISMA_OFFLINE_STRICT: '1'
+
+jobs:
+  etapa-a-migracao:
+    name: Etapa A — Migração controlada
+    runs-on: ubuntu-latest
+    environment: homologacao-mission3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node 22.14.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Install Corepack 0.34.6 (pinned)
+        run: npm install --global corepack@0.34.6
+      - name: Enable Corepack
+        run: corepack enable
+      - name: pnpm install (frozen lockfile)
+        run: corepack pnpm install --frozen-lockfile --config.production=false
+      - name: "Compile required workspaces (@jp2/database: prisma generate + tsc)"
+        run: corepack pnpm --filter @jp2/database... run build
+      - name: Controlled migration (Etapa A)
+        env:
+          # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
+          NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
+          DATABASE_SSL: verify-full
+          HOMOLOGACAO_MODE: 'true'
+          ENABLE_REAL_APPROVALS: 'false'
+          SEED_DEV_USERS: 'false'
+          NODE_ENV: production
+        run: |
+          echo "Autorização manual — motivo: ${{ inputs.reason }}"
+          node scripts/render/homologacao-migrate.mjs
+
+  etapa-b-provisionamento:
+    name: Etapa B — Provisionamento MASTER_ADMIN
+    runs-on: ubuntu-latest
+    needs: etapa-a-migracao
+    if: success()
+    environment: homologacao-mission3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node 22.14.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Install Corepack 0.34.6 (pinned)
+        run: npm install --global corepack@0.34.6
+      - name: Enable Corepack
+        run: corepack enable
+      - name: pnpm install (frozen lockfile)
+        run: corepack pnpm install --frozen-lockfile --config.production=false
+      - name: "Compile required workspaces (@jp2/database: prisma generate + tsc)"
+        run: corepack pnpm --filter @jp2/database... run build
+      - name: MASTER_ADMIN provisioning (Etapa B)
+        env:
+          # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
+          NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
+          AUTH_ENCRYPTION_KEY: ${{ secrets.AUTH_ENCRYPTION_KEY }}
+          DATABASE_SSL: verify-full
+          HOMOLOGACAO_MODE: 'true'
+          ENABLE_REAL_APPROVALS: 'false'
+          SEED_DEV_USERS: 'false'
+          NODE_ENV: production
+          HOMOLOGACAO_MASTER_EMAIL: ${{ secrets.HOMOLOGACAO_MASTER_EMAIL }}
+          HOMOLOGACAO_MASTER_NAME: ${{ secrets.HOMOLOGACAO_MASTER_NAME }}
+          HOMOLOGACAO_MASTER_PASSWORD: ${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}
+        run: |
+          echo "Autorização manual — motivo: ${{ inputs.reason }}"
+          node scripts/render/homologacao-provision.mjs

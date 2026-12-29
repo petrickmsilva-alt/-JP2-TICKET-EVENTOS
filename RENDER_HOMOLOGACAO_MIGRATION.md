@@ -5,9 +5,10 @@ existente e provisionamento do MASTER_ADMIN sobre esse banco. Este documento
 complementa [RENDER_HOMOLOGACAO.md](RENDER_HOMOLOGACAO.md), que cobre a
 topologia Neon aprovada e o bootstrap de banco novo.
 
-> **Estado da execução**: nenhuma migration, seed, bootstrap ou redeploy foi
-> executado remoto. Este documento é a preparação local + a documentação dos
-> comandos futuros. A execução remota exige a autorização explícita do Diretor.
+> **Estado da execução**: nenhuma migration, seed, bootstrap, provisionamento ou
+> redeploy foi executado remoto — nem pelo workflow (Etapa A/B), nem por outra
+> via. Este documento é a preparação local + a documentação dos comandos futuros.
+> A execução remota exige a autorização explícita do Diretor.
 
 ## 1. Por que o banco existente é recusado pelo bootstrap
 
@@ -184,53 +185,67 @@ Portanto **não é correto** propor migration/provisioning via `preDeployCommand
 nem assumir uma shell de serviço. Essa proposta era indevida na revisão da
 Missão 3 e foi removida.
 
-### 6.2 Alternativas compatíveis com a infraestrutura existente
+### 6.2 Fluxo operacional implementado — GitHub Actions (`workflow_dispatch`)
 
-A alternativa recomendada é **GitHub Actions, disparado manualmente**
-(`workflow_dispatch`), executando os dois comandos fora do pipeline de deploy:
+O fluxo operacional manual existe como arquivo versionado:
+[`.github/workflows/homologacao-controlled-flow.yml`](.github/workflows/homologacao-controlled-flow.yml).
+Ele **não executa nenhuma etapa por conta própria**: está disponível apenas
+em `workflow_dispatch` manual, protegido por um GitHub Environment
+protegido (`homologacao-mission3`) cuja execução exige a aprovação do
+ambiente antes de qualquer escrita.
 
 ```yaml
-# Proposta — NÃO criar/aplicar sem a autorização do Diretor.
-name: Homologação Mission 3 — one-shot
+# .github/workflows/homologacao-controlled-flow.yml (este arquivo)
+name: Homologação Mission 3 — operação controlada (migração + provisionamento)
 on:
   workflow_dispatch:
     inputs:
       reason:
-        description: 'Motivo da autorização manual'
+        description: 'Motivo da autorização manual (registrado para auditoria)'
         required: true
         type: string
-jobs:
-  controlled-migration-and-provisioning:
-    runs-on: ubuntu-latest
-    environment: homologacao-mission3   # ambiente protegido com secrets de produção
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "22.14.0" }
-      # corepack + pnpm iguais ao build atual do blueprint
-      - run: |
-          npm install --global corepack@0.34.6 && corepack enable
-          corepack pnpm install --frozen-lockfile --config.production=false
-      - run: node scripts/render/homologacao-migrate.mjs
-      - run: node scripts/render/homologacao-provision.mjs
 ```
 
-Regras desta alternativa:
+O arquivo implementa duas etapas, com segredos apenas no ambiente protegido:
 
-- **Nunca automática em todo deploy** — apenas em `workflow_dispatch` manual,
-  com justificativa registrada em cada execução;
-- **Secrets** — os mesmos do blueprint (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`,
-  `NEON_EXPECTED_HOST`, `AUTH_ENCRYPTION_KEY`, `DATABASE_SSL=verify-full`,
-  `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS=false`,
-  `HOMOLOGACAO_MASTER_EMAIL`, `HOMOLOGACAO_MASTER_NAME`, `HOMOLOGACAO_MASTER_PASSWORD`)
-  ficam em um ambiente protegido do GitHub, nunca em arquivos do repositório;
-- **Idempotência** — ambos os comandos são runs one-shot idempotentes: re-rodar é
-  no-op (`already_current` / `unchanged`) e não recria, reapresenta ou revoga
-  nada;
-- **Execução única e autorizada** — nenhum comando roda no build, no start ou em
-  resposta a tags/push.
+- **Etapa A — Migração controlada** (`etapa-a-migracao`):
+  checkout → setup Node 22.14.0 → Corepack 0.34.6 → enable → install (frozen
+  lockfile) → compile (`@jp2/database`: prisma generate + tsc) →
+  `node scripts/render/homologacao-migrate.mjs`. Recebe somente:
+  `DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `NEON_EXPECTED_HOST`,
+  `DATABASE_SSL=verify-full`, `HOMOLOGACAO_MODE=true`,
+  `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS=false`,
+  `NODE_ENV=production`.
+- **Etapa B — Provisionamento MASTER_ADMIN** (`etapa-b-provisionamento`):
+  mesma cadeia de build, depois
+  `node scripts/render/homologacao-provision.mjs`. Recebe os mesmos valores
+  da Etapa A, mais `AUTH_ENCRYPTION_KEY`, `HOMOLOGACAO_MASTER_EMAIL`,
+  `HOMOLOGACAO_MASTER_NAME`, `HOMOLOGACAO_MASTER_PASSWORD`.
 
-Alternativas alternativas (não recomendadas nesta infraestrutura):
+Regras deste fluxo:
+
+- **Nunca automático** — apenas em `workflow_dispatch` manual, com o motivo
+  registrado em cada execução; sem trigger em push/PR/schedule;
+- **Ambiente protegido obrigatório** — as duas etapas rodam em
+  `homologacao-mission3` (aprovação exigida antes da execução); no ambiente
+  ficam os segredos (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`,
+  `AUTH_ENCRYPTION_KEY`, `HOMOLOGACAO_MASTER_EMAIL`, `HOMOLOGACAO_MASTER_NAME`,
+  `HOMOLOGACAO_MASTER_PASSWORD`) e o hostname (`NEON_EXPECTED_HOST`); **nenhum
+  segredo é embutido no arquivo**, nos arquivos de build ou nos steps de
+  instalação;
+- **Etapa B só após sucesso da Etapa A** — `needs: etapa-a-migracao` +
+  `if: success()`. Falha na migração impede o provisionamento; Etapa B é a
+  etapa terminal e não possui `continue-on-error` nem passos seguintes —
+  falha no provisionamento impede a conclusão do fluxo;
+- **Idempotência** — ambos os comandos são runs one-shot idempotentes
+  (`already_current` / `unchanged`); re-rodar não reapresenta nem revoga nada;
+- **Concorrência controlada** — `concurrency` com grupo único e
+  `cancel-in-progress: false`: duas execuções nunca se sobrepõem.
+
+O `workflow_dispatch` é **apenas** acionado pelo operador autenticado após a
+aprovação do ambiente. O workflow **não é executado nesta missão**.
+
+Alternativas (não recomendadas nesta infraestrutura):
 
 - **Plano pago do Render** com `preDeployCommand` ou shell no serviço web —
   disponível apenas se o Diretor autorizar o upgrade; não deve ser calculado
@@ -245,8 +260,7 @@ criado — **nada é executado nesta missão**.
 
 ### 6.3 O build do blueprint é preservado
 
-A proposta **não remove, não reescreve nem encurta o build atual**. O build
-mantém:
+O build **não foi removido, reescrito nem encurtado**. O build continua:
 
 ```yaml
 buildCommand: >-
@@ -258,14 +272,15 @@ buildCommand: >-
 Preservados: Corepack (versão pinada), pnpm com frozen lockfile, instalação completa do workspace (incluindo dependências de desenvolvimento necessárias
 ao build) e o build completo da API.
 
-As únicas alterações documentadas para o deploy do banco **existente** são:
+A única alteração para o deploy do banco **existente** (já aplicada no
+`render.yaml`) é:
 
 - `startCommand` do serviço API (Fase 4): `node scripts/render/preflight.mjs && node scripts/render/start-api.mjs` —
-  sem o bootstrap Mission 2 (que recusa banco existente em C). O bootstrap
-  permanece para bancos novos/espacos dedicados;
-- `preDeployCommand` **removido da proposta** (não existe no plano Free); toda a
-  Fase 2+3 (migrations + provisioning) acontece **fora** do blueprint como
-  one-shot executado manualmente (6.2).
+  **sem** o bootstrap Mission 2 (que recusa banco existente em C). O bootstrap
+  permanece para bancos novos/espaços dedicados;
+- `preDeployCommand` **não existe** no plano Free; toda a Fase 2+3
+  (migrations + provisioning) acontece **fora** do blueprint, como one-shot
+  manual via workflow_dispatch (6.2).
 
 O `autoDeployTrigger` permanece `"off"` — nada deploya sem autorização do Diretor.
 
@@ -289,9 +304,11 @@ O `autoDeployTrigger` permanece `"off"` — nada deploya sem autorização do Di
 Itens não comprovados (e portanto não afirmados):
 
 - Execução real dos comandos Mission 3 contra o endpoint Neon real (exige
-  autorização do Diretor);
+  autorização do Diretor) — nem a operação via workflow, nem a manual;
 - Efeito das duas migrações contra o banco existente (validado localmente
   contra banco embedded);
 - Provisioning do MASTER_ADMIN na homologação real (exige autorização do
   Diretor);
-- Configuração Render completa (exige a sync do blueprint).
+- Configuração Render completa (exige a sync do blueprint);
+- Aprovação real do Ambiente `homologacao-mission3` no GitHub (criação do
+  ambiente, revisão exigida, segredos carregados) — pré-requisito do workflow.
