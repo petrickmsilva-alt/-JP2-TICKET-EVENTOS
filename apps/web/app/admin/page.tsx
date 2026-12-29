@@ -1,12 +1,10 @@
 import type { Metadata } from 'next';
-import { Jp2App } from '../../components/jp2-app';
+import { DashboardPage } from '../../components/admin/pages/dashboard';
 
 export const metadata: Metadata = {
-  title: 'Plataforma Master PlayX',
-  robots: { index: false, follow: false },
-  alternates: { canonical: '/admin' },
+  title: 'Visão geral — Master PlayX',
 };
 
 export default function AdminPage() {
-  return <Jp2App />;
+  return <DashboardPage />;
 }
