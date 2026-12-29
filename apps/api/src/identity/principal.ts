@@ -20,6 +20,7 @@ export interface Principal {
   fullName: string;
   status: string;
   mfaEnabled: boolean;
+  mustChangePassword: boolean;
   sessionId: string;
   sessionExpiresAt: Date;
   mfaVerifiedAt: Date | null;
@@ -49,6 +50,7 @@ export function toSessionResponse(principal: Principal): SessionResponse {
     roles: principal.roles,
     mfaRequired: !mfaVerified && (principal.mfaEnabled || privilegedProfile),
     mfaEnrollmentRequired: privilegedProfile && !principal.mfaEnabled,
+    passwordChangeRequired: principal.mustChangePassword,
     expiresAt: principal.sessionExpiresAt.toISOString(),
   };
 }

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash, verify } from 'argon2';
-import { registerBuyerSchema, type LoginInput, type RegisterBuyerInput, type SessionResponse } from '@jp2/contracts';
-import { homologacaoEmail, FieldCrypto, Prisma } from '@jp2/database';
+import { registerBuyerSchema, changePasswordSchema, type ChangePasswordInput, type LoginInput, type RegisterBuyerInput, type SessionResponse } from '@jp2/contracts';
+import { homologacaoMasterEmail, FieldCrypto, Prisma } from '@jp2/database';
 import { profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
 import { AuditService } from '../audit/audit.service';
 import { ApiException } from '../common/api-exception';
@@ -26,6 +26,7 @@ interface SessionRecord {
     fullName: string;
     status: string;
     mfaEnabled: boolean;
+    mustChangePassword: boolean;
     userRoles: Array<{
       organizerId: string | null;
       role: {
@@ -147,7 +148,7 @@ export class AuthService {
   async login(input: LoginInput, metadata: RequestMetadata): Promise<AuthResult> {
     await this.rateLimit.consume(`login:ip:${metadata.ip}`, 30, 15 * 60);
     await this.rateLimit.consume(`login:account:${input.email}`, 5, 15 * 60);
-    if (process.env.HOMOLOGACAO_MODE === 'true' && input.email !== homologacaoEmail) {
+    if (process.env.HOMOLOGACAO_MODE === 'true' && input.email !== homologacaoMasterEmail()) {
       this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
     }
     const created = await this.database.withAnonymous(async (tx) => {
@@ -302,6 +303,39 @@ export class AuthService {
     }
   }
 
+  async changePassword(principal: Principal, input: ChangePasswordInput, metadata: { correlationId: string }): Promise<void> {
+    await this.rateLimit.consume(`password:${principal.id}`, 5, 10 * 60);
+    const parsed = changePasswordSchema.parse(input);
+    if (parsed.newPassword === parsed.currentPassword) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'NEW_PASSWORD_SAME_AS_CURRENT', 'Choose a new password different from the current one');
+    }
+    const digest = await hash(parsed.newPassword, {
+      type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+    });
+    await this.database.withPrincipal(principal, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: principal.id } });
+      if (!user || !user.passwordHash) {
+        throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVALID_CURRENT_PASSWORD', 'Current password is invalid');
+      }
+      const matches = await verify(user.passwordHash, parsed.currentPassword).catch(() => false);
+      if (!matches) {
+        throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVALID_CURRENT_PASSWORD', 'Current password is invalid');
+      }
+      // Privileged write: the runtime role cannot update users.password_hash
+      // directly; the SECURITY DEFINER function re-derives the identity from the
+      // RLS context and revokes every session under the former credential.
+      await tx.$queryRaw`SELECT "jp2_commerce"."jp2_change_password"(${principal.id}, ${digest}) AS id`;
+      await this.audit.record(tx, principal, {
+        action: 'identity.password.changed',
+        entityType: 'user',
+        entityId: principal.id,
+        before: { mustChangePassword: principal.mustChangePassword },
+        after: { mustChangePassword: false },
+        correlationId: metadata.correlationId,
+      });
+    });
+  }
+
   private async consumeTotpStep(
     tx: Prisma.TransactionClient,
     enrollmentId: string,
@@ -373,6 +407,7 @@ export class AuthService {
       fullName: record.user.fullName,
       status: record.user.status,
       mfaEnabled: record.user.mfaEnabled,
+      mustChangePassword: record.user.mustChangePassword,
       sessionId: record.id,
       sessionExpiresAt: record.expiresAt,
       mfaVerifiedAt: record.mfaVerifiedAt,

@@ -20,7 +20,7 @@ describe('schema-inventory parsing', () => {
 
   it('derives every official migration folder, sorted by name', async () => {
     const inventory = await loadSchemaInventory();
-    expect(inventory.migrationNames).toHaveLength(15);
+    expect(inventory.migrationNames).toHaveLength(17);
     expect(inventory.migrationNames).toContain('20261218000000_initial');
     expect(inventory.migrationNames).toContain('20261227000000_crm_intelligence');
     expect([...inventory.migrationNames].sort()).toEqual(inventory.migrationNames);
@@ -30,7 +30,7 @@ describe('schema-inventory parsing', () => {
     const inventory = await loadSchemaInventory();
     expect(inventory.views).toEqual(['public_organizer_directory']);
     expect([...inventory.routines.keys()].sort()).toEqual([
-      'jp2_commerce.jp2_register_buyer', 'jp2_commerce.jp2_reserve_order',
+      'jp2_commerce.jp2_register_buyer', 'jp2_commerce.jp2_reserve_order', 'jp2_commerce.jp2_change_password',
       'jp2_current_organizer_ids', 'jp2_current_user_id', 'jp2_guard_event_transition',
       'jp2_guard_organizer_transition', 'jp2_is_internal', 'jp2_prevent_modification',
       'jp2_set_updated_at', 'jp2_validate_user_role',
@@ -44,6 +44,8 @@ describe('schema-inventory parsing', () => {
       'p_event_id uuid, p_items jsonb, p_minutes integer, p_platform_organizer_id uuid, '
       + 'p_real_sales_configured boolean, p_coupon_code text',
     );
+    expect(inventory.routines.get('jp2_commerce.jp2_change_password')).toBe('p_user_id uuid, p_password_hash text');
+    expect([...inventory.routines.keys()].sort()).toContain('jp2_commerce.jp2_change_password');
   });
 
   it('loadSchemaInventoryFrom reads the canonical database package directory', async () => {

@@ -17,7 +17,7 @@ function principal(overrides: Partial<Principal> = {}): Principal {
     email: 'operator@example.test',
     fullName: 'Operator',
     status: 'ACTIVE',
-    mfaEnabled: true,
+    mfaEnabled: true, mustChangePassword: false,
     sessionId: 'session-1',
     sessionExpiresAt: new Date(Date.now() + 3_600_000),
     mfaVerifiedAt: new Date(),

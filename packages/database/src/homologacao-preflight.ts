@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto';
 import { Client } from 'pg';
 import { initialPermissionCodes, permissionCatalog } from '@jp2/permissions';
 import {
-  homologacaoEmail, homologacaoEventSlug, homologacaoEventTitle, homologacaoExpectedUsers, homologacaoOrganizerName,
+  legacyHomologacaoMasterEmail, legacyHomologacaoMasterName, homologacaoEventSlug, homologacaoEventTitle,
+  homologacaoExpectedUsers, homologacaoMasterEmail, homologacaoOrganizerName,
 } from './homologacao-config';
 import { withDatabaseSsl } from './connection';
 import { roleDefinitions, seedCategories } from './seed-catalog';
@@ -22,7 +23,16 @@ const expectedResidualTables = new Set([
 function businessTablesFor(inventory: SchemaInventory): string[] {
   return inventory.tables.filter((table) => !expectedResidualTables.has(table));
 }
-const expectedUsers = new Map<string, string>(homologacaoExpectedUsers.map((user) => [user.email, user.fullName]));
+function expectedUsers(): Map<string, string> {
+  const map = new Map<string, string>(homologacaoExpectedUsers().map((user) => [user.email, user.fullName]));
+  const masterEmail = homologacaoMasterEmail();
+  if (masterEmail !== legacyHomologacaoMasterEmail) {
+    // The JP2 placeholder may still exist in a previously-deployed database:
+    // tolerated so it can be retired during the same bootstrap, never provisioned.
+    map.set(legacyHomologacaoMasterEmail, legacyHomologacaoMasterName);
+  }
+  return map;
+}
 const expectedRoles = new Set(roleDefinitions.map((role) => role.code));
 const expectedPermissions = new Set(permissionCatalog.map((permission) => permission.code));
 const expectedCategories = new Set(seedCategories.map(([code]) => code));
@@ -386,10 +396,11 @@ async function readMarker(client: Client): Promise<MarkerRow[]> {
 
 /** Validates residual data without requiring a partially seeded known catalog to be complete. */
 async function assertHomologacaoData(client: Client, inventory: SchemaInventory): Promise<void> {
+  const expected = expectedUsers();
   const users = await client.query<{ email: string; name: string }>(
     'SELECT email_normalized AS email, full_name AS name FROM public.users',
   );
-  if (users.rows.some((user) => expectedUsers.get(user.email) !== user.name)) {
+  if (users.rows.some((user) => expected.get(user.email) !== user.name)) {
     throw dedicatedHomologacaoDatabaseError('found unexpected user identities or profile collisions');
   }
 
@@ -415,13 +426,14 @@ async function assertHomologacaoData(client: Client, inventory: SchemaInventory)
      JOIN public.users u ON u.id = ur.user_id
      JOIN public.roles role ON role.id = ur.role_id`,
   );
-  const activeMasterGrants = userRoles.rows.filter((row) => !row.revoked_at && row.email === homologacaoEmail);
+  const masterEmail = homologacaoMasterEmail();
+  const activeMasterGrants = userRoles.rows.filter((row) => !row.revoked_at && row.email === masterEmail);
   if (activeMasterGrants.length > 1 || activeMasterGrants.some((row) => (
     row.role_code !== 'master_global' || row.organizer_id !== null
   ))) {
     throw dedicatedHomologacaoDatabaseError('found unexpected active master role grants');
   }
-  if (userRoles.rows.some((row) => !row.revoked_at && row.email !== homologacaoEmail && row.organizer_id !== null)) {
+  if (userRoles.rows.some((row) => !row.revoked_at && row.email !== masterEmail && row.organizer_id !== null)) {
     throw dedicatedHomologacaoDatabaseError('found unexpected active synthetic-user role grants');
   }
 

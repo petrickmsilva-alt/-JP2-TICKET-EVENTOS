@@ -1,15 +1,27 @@
+import { randomUUID } from 'node:crypto';
 import { argon2id, hash, verify } from 'argon2';
 import { createDatabaseClient } from './client';
-import type { Prisma, PrismaClient } from './generated/prisma/client';
+import { Prisma, type PrismaClient } from './generated/prisma/client';
 import {
-  homologacaoEmail, homologacaoEventSlug, homologacaoEventTitle, homologacaoExpectedUsers, homologacaoMasterName,
+  legacyHomologacaoMasterEmail, legacyHomologacaoMasterName, homologacaoEventSlug, homologacaoEventTitle,
+  homologacaoExpectedUsers, homologacaoMasterEmail, homologacaoMasterName,
   homologacaoOrganizerName, homologacaoSyntheticUsers,
 } from './homologacao-config';
 import { FieldCrypto } from './field-crypto';
 
-const expectedUsers = new Map<string, string>(
-  homologacaoExpectedUsers.map((user) => [user.email, user.fullName]),
-);
+const legacyMasterEmail = legacyHomologacaoMasterEmail;
+
+function expectedUsers(): Map<string, string> {
+  const map = new Map<string, string>(homologacaoExpectedUsers().map((user) => [user.email, user.fullName]));
+  const masterEmail = homologacaoMasterEmail();
+  if (masterEmail !== legacyMasterEmail) {
+    // The pre-externalization JP2 placeholder master may still exist in a
+    // previously-deployed homologação database: it is tolerated by the
+    // residual checks only so it can be retired before it is ever provisioned.
+    map.set(legacyMasterEmail, legacyHomologacaoMasterName);
+  }
+  return map;
+}
 
 const syntheticDate = new Date('2026-12-01T12:00:00.000Z');
 const eventStartsAt = new Date('2027-06-19T20:00:00.000Z');
@@ -20,8 +32,9 @@ async function passwordHash(value: string): Promise<string> {
 }
 
 async function assertHomologacaoUserCollisions(admin: PrismaClient): Promise<void> {
+  const expected = expectedUsers();
   const users = await admin.user.findMany({ select: { emailNormalized: true, fullName: true } });
-  const unexpected = users.filter((user) => !expectedUsers.has(user.emailNormalized));
+  const unexpected = users.filter((user) => !expected.has(user.emailNormalized));
   if (unexpected.length > 0) {
     throw new Error(
       `Homologação seed requires a dedicated database; found ${unexpected.length} unexpected user(s). `
@@ -29,7 +42,7 @@ async function assertHomologacaoUserCollisions(admin: PrismaClient): Promise<voi
     );
   }
   for (const user of users) {
-    if (user.fullName !== expectedUsers.get(user.emailNormalized)) {
+    if (user.fullName !== expected.get(user.emailNormalized)) {
       throw new Error(`Homologação seed identity collision for ${user.emailNormalized}; no identity was changed`);
     }
   }
@@ -53,6 +66,53 @@ async function assertHomologacaoTenantCollisions(runtime: PrismaClient): Promise
     await tx.$queryRaw`SELECT set_config('app.is_internal', 'true', true)`;
     await tx.$queryRaw`SELECT set_config('app.organizer_ids', '', true)`;
     await assertHomologacaoTenantCollisionsTx(tx);
+  });
+}
+
+async function recordIdentityAudit(
+  admin: PrismaClient,
+  actorId: string,
+  input: { action: string; entityId?: string | null; before?: Prisma.InputJsonValue; after?: Prisma.InputJsonValue },
+): Promise<void> {
+  await admin.auditLog.create({
+    data: {
+      actorUserId: actorId,
+      organizerId: null,
+      action: input.action,
+      entityType: 'user',
+      entityId: input.entityId ?? actorId,
+      before: input.before ?? Prisma.DbNull,
+      after: input.after ?? Prisma.DbNull,
+      correlationId: randomUUID(),
+    },
+  });
+}
+
+/**
+ * The pre-externalization JP2 placeholder master must never coexist with the
+ * official director identity. It is retired — never deleted, never reactivated:
+ * its sessions/MFA/roles are revoked, it can never authenticate again, while the
+ * row, its history and every audit fact stay intact.
+ */
+async function retireLegacyPlaceholder(admin: PrismaClient, masterEmail: string): Promise<void> {
+  if (masterEmail === legacyMasterEmail) return;
+  const legacy = await admin.user.findUnique({ where: { emailNormalized: legacyMasterEmail } });
+  if (!legacy) return;
+  const now = new Date();
+  await revokeAuthentication(admin, legacy.id);
+  await admin.userRole.updateMany({
+    where: { userId: legacy.id, revokedAt: null },
+    data: { revokedAt: now, revokedBy: legacy.id },
+  });
+  await admin.user.update({
+    where: { id: legacy.id },
+    data: { status: 'PENDING_VERIFICATION', passwordHash: null, mfaEnabled: false, lastLoginAt: null },
+  });
+  await recordIdentityAudit(admin, legacy.id, {
+    action: 'identity.admin.legacy_placeholder_retired',
+    entityId: legacy.id,
+    before: { status: legacy.status },
+    after: { status: 'PENDING_VERIFICATION', retired: true, reason: 'placeholder retired; director is env-configured' },
   });
 }
 
@@ -188,7 +248,7 @@ async function seedTenantData(runtime: PrismaClient, input: {
 }
 
 /** Explicit homologação seed for a new, dedicated database. It never enables real work. */
-export async function seedHomologacaoDatabase(): Promise<{ email: string; slug: string; organizerId: string; eventId: string }> {
+export async function seedHomologacaoDatabase(): Promise<{ slug: string; organizerId: string; eventId: string }> {
   if (process.env.HOMOLOGACAO_MODE !== 'true' || process.env.HOMOLOGACAO_SEED !== 'true') {
     throw new Error('Homologação seed requires HOMOLOGACAO_MODE=true and HOMOLOGACAO_SEED=true');
   }
@@ -206,31 +266,45 @@ export async function seedHomologacaoDatabase(): Promise<{ email: string; slug: 
   }
   if (password === 'JP2-Master-Dev-2026!') throw new Error('Do not reuse the local development password in a homologação');
 
+  const masterEmail = homologacaoMasterEmail();
+  const masterName = homologacaoMasterName();
+
   const admin = createDatabaseClient(adminUrl);
   const runtime = createDatabaseClient(runtimeUrl);
   try {
+    // Retire the JP2 placeholder before doing anything else that touches auth.
+    await retireLegacyPlaceholder(admin, masterEmail);
     // Refuse shared databases and identifier collisions before changing auth.
     await assertHomologacaoUserCollisions(admin);
     await assertHomologacaoTenantCollisions(runtime);
-    const existing = await admin.user.findUnique({ where: { emailNormalized: homologacaoEmail } });
+    const existing = await admin.user.findUnique({ where: { emailNormalized: masterEmail } });
     const passwordMatches = existing?.passwordHash
       ? await verify(existing.passwordHash, password).catch(() => false)
       : false;
     const passwordChanged = Boolean(existing && !passwordMatches);
     const reactivated = Boolean(existing && existing.status !== 'ACTIVE');
+    const authenticationChanged = passwordChanged || reactivated;
     const digest = passwordMatches && existing?.passwordHash ? existing.passwordHash : await passwordHash(password);
     const master = await admin.user.upsert({
-      where: { emailNormalized: homologacaoEmail },
+      where: { emailNormalized: masterEmail },
       create: {
-        emailNormalized: homologacaoEmail, email: homologacaoEmail, fullName: homologacaoMasterName,
-        passwordHash: digest, status: 'ACTIVE', mfaEnabled: false,
+        emailNormalized: masterEmail, email: masterEmail, fullName: masterName,
+        passwordHash: digest, status: 'ACTIVE', mfaEnabled: false, mustChangePassword: true,
       },
       update: {
-        email: homologacaoEmail, fullName: homologacaoMasterName, passwordHash: digest, status: 'ACTIVE',
-        ...(passwordChanged ? { mfaEnabled: false } : {}),
+        email: masterEmail, fullName: masterName, passwordHash: digest, status: 'ACTIVE',
+        ...(authenticationChanged ? { mfaEnabled: false, mustChangePassword: true } : {}),
       },
     });
-    if (existing && (passwordChanged || reactivated)) await revokeAuthentication(admin, master.id);
+    if (authenticationChanged) await revokeAuthentication(admin, master.id);
+    if (!existing || passwordChanged) {
+      await recordIdentityAudit(admin, master.id, {
+        action: 'identity.admin.provisioned',
+        entityId: master.id,
+        before: existing ? { status: existing.status } : { status: 'PENDING_VERIFICATION' },
+        after: { status: 'ACTIVE', mustChangePassword: true, role: 'master_global', source: 'homologacao-seed' },
+      });
+    }
 
     const role = await admin.role.findUniqueOrThrow({ where: { code: 'master_global' } });
     const grant = await admin.userRole.findFirst({
@@ -249,7 +323,7 @@ export async function seedHomologacaoDatabase(): Promise<{ email: string; slug: 
       operatorId: operator.id, approverId: approver.id, publisherId: publisher.id,
       taxIdEncrypted: crypto.encrypt(taxId), taxIdHash: crypto.hash(taxId),
     });
-    return { email: homologacaoEmail, slug: homologacaoEventSlug, ...result };
+    return { slug: homologacaoEventSlug, ...result };
   } finally {
     await Promise.all([admin.$disconnect(), runtime.$disconnect()]);
   }
@@ -257,7 +331,7 @@ export async function seedHomologacaoDatabase(): Promise<{ email: string; slug: 
 
 if (require.main === module) {
   seedHomologacaoDatabase().then((result) => {
-    console.log(`Homologação seed applied: ${result.email}, ${result.slug}`);
+    console.log(`Homologação seed applied: ${result.slug}`);
   }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'Homologação seed failed');
     process.exitCode = 1;

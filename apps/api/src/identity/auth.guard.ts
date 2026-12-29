@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { homologacaoEmail } from '@jp2/database';
+import { homologacaoMasterEmail } from '@jp2/database';
 import { ApiException } from '../common/api-exception';
 import type { ContextRequest } from '../common/request-context';
 import { AuthService } from './auth.service';
@@ -12,6 +12,20 @@ export function isHomologacaoBusinessWrite(method: string, path: string): boolea
   const normalized = path.replace(/^\/api\/v1(?=\/|$)/u, '') || '/';
   const auditedDownload = /^\/(?:organizer|event)-documents\/[^/]+\/download\/?$/u.test(normalized);
   return !['GET', 'HEAD', 'OPTIONS'].includes(method) || auditedDownload;
+}
+
+const allowedRoutesWhilePasswordChangeRequired = new Set([
+  'GET /auth/session',
+  'POST /auth/password',
+  'POST /auth/logout',
+  'POST /auth/session/refresh',
+  'POST /auth/mfa/enroll',
+  'POST /auth/mfa/confirm',
+  'POST /auth/mfa/verify',
+]);
+
+function isAllowedWhilePasswordChangeRequired(method: string, normalizedPath: string): boolean {
+  return allowedRoutesWhilePasswordChangeRequired.has(`${method} ${normalizedPath}`);
 }
 
 export function classifyHomologacaoRoute(method: string, path: string): HomologacaoRouteClass {
@@ -47,8 +61,18 @@ export class AuthGuard implements CanActivate {
       throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_REQUIRED', 'Authentication is required');
     }
     request.principal = await this.auth.resolvePrincipal(token);
-    if (homologacaoMode && request.principal.email !== homologacaoEmail) {
+    if (homologacaoMode && request.principal.email !== homologacaoMasterEmail()) {
       throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is not valid for this homologação');
+    }
+    if (request.principal.mustChangePassword) {
+      const normalized = (request.path || '').replace(/^\/api\/v1(?=\/|$)/u, '') || '/';
+      if (!isAllowedWhilePasswordChangeRequired(request.method, normalized)) {
+        throw new ApiException(
+          HttpStatus.FORBIDDEN,
+          'PASSWORD_CHANGE_REQUIRED',
+          'An initial password change is required before continuing',
+        );
+      }
     }
     if (homologacaoRoute === 'protected' && !request.principal.mfaVerifiedAt) {
       throw new ApiException(HttpStatus.FORBIDDEN, 'MFA_REQUIRED', 'A verified MFA session is required for homologação data access');

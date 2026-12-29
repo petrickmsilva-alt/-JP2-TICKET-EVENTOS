@@ -18,6 +18,7 @@ model User {
   passwordHash      String?   @map("password_hash")
   status            String    @default("PENDING_VERIFICATION")
   mfaEnabled        Boolean   @default(false) @map("mfa_enabled")
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
   lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(6)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
