@@ -204,12 +204,13 @@ GRANT jp2_commerce_definer TO <admin>;
 - **Interrupção**: qualquer falha em `preflight.mjs` → interromper deploy.
 - **Etapas de migração/provisionamento (Mission 3)** — fora do start command, apenas após autorização explícita do Diretor:
   - Etapa A: `node scripts/render/homologacao-migrate.mjs` (somente o migrador; valida Neon/TLS/histórico/checksums/efeitos antes de escrever)
-  - Etapa B (após sucesso da Etapa A): `node scripts/render/homologacao-provision.mjs` (somente o provisionador — segredos apenas no ambiente protegido)
+  - Retirada do placeholder legado (quando necessário — bloqueio da Etapa B): `node scripts/render/homologacao-retire-legacy.mjs` (dry-run) → `--confirm` (após autorização do Diretor) — ver §4.1 do RENDER_HOMOLOGACAO_MIGRATION.md
+  - Etapa B (após sucesso da Etapa A **e**, quando aplicável, da retirada do placeholder): `node scripts/render/homologacao-provision.mjs` (somente o provisionador — segredos apenas no ambiente protegido)
 
 ### Etapa 6 — Smoke tests e verificação
 - **Pré-condições**: Etapa 5 concluída (start normal; migração/provisionamento concluídos pelo Diretor quando aplicável).
 - **Ação**: via navegador (Web `jp2-homologacao-web.onrender.com`) + API health (`/api/v1/health`):
-  - Login de `master@masterplay.local` + enrollment/MFA TOTP (Masterplay sintética, não produção)
+  - Login da identidade oficial (`HOMOLOGACAO_MASTER_EMAIL`) + enrollment/MFA TOTP (homologação sintética, não produção) — após a retirada do placeholder legado, a identidade legada não autentica mais
   - Smoke remoto: lista de tópicos/paineis de leitura (ex.: `/api/v1/events`/`/health`)
   - Logout/rotação de sessão
 - **Evidência de sucesso**: 200 health; 200/401/403 conforme esperado; nenhuma tentativa de escrita real (toda mutação bloqueada por guardas de homologação)

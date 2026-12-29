@@ -228,6 +228,7 @@ Se uma interrupção ocorrer entre migrations e a gravação do marcador, ou se 
 | `ORIGIN_DENIED`/`401 SESSION_REQUIRED` | Esperado na homologação; não é falha do banco. |
 | `403 MFA_REQUIRED` | Concluir enrollment ou verificação de TOTP. |
 | `503 REAL_WORKFLOW_LOCKED` | Lock esperado para negócio/download. |
+| `Legacy homologação placeholder is still live` (Etapa B) | Placeholder legacy ACTIVE: ver §4.1 de RENDER_HOMOLOGACAO_MIGRATION.md — dry-run + `--confirm`, depois re-executar Etapa B. |
 
 ## 13. Estado final do documento
 

@@ -147,6 +147,106 @@ No fluxo normal, `sessionsRevoked`/`mfaRevoked` são sempre `0` — o fluxo norm
 não revoga nada. `credentialRotated` é `true` somente no caminho de rotação explícito.
 
 
+## 4.1 Retirada operacional do placeholder legado (Mission 3 — bloqueio da Etapa B)
+
+**Contexto**: workflow run `52515028562` — **Etapa A (migração) SUCCESS**, **Etapa B (provisionamento) FAILURE** com o erro exato:
+
+```text
+Legacy homologação placeholder is still live (status: ACTIVE, active sessions: 0, active role grants: 1, active MFA enrollments: 0).
+```
+
+**Causa e origem**: o placeholder `master@masterplay.local` foi criado pelo seed Mission 2 quando `HOMOLOGACAO_MASTER_EMAIL` **não** estava definido no ambiente (`homologacaoMasterEmail()` retorna o placeholder legado como fallback, e o seed o cria como `master_global` ACTIVE). O fluxo Mission 3 (Etapa A: migração; Etapa B: provisionamento) **nunca reexecuta o seed** — ele aplica apenas as duas migrações pendentes (Etapa A) e provisiona a identidade oficial env-configurada (Etapa B). Como o placeholder continua ACTIVE com um grant, a Etapa B aborta por design — o provisionamento nunca revoga ou retira uma identidade antiga por inércia.
+
+Reexecutar o seed Mission 2 **não** é o remédio correto: o seed é dedicado a bancos novos, escreve tenant data (organizador, evento, contrato sintéticos), e não é um repair de identidade.
+
+A retirada dedicada existe como comando operacional separado e manual:
+
+```bash
+# 1. Dry-run — preflight read-only, sem escrita (padrão seguro)
+node scripts/render/homologacao-retire-legacy.mjs
+
+# 2. Autorização explícita do Diretor — aplicação real
+node scripts/render/homologacao-retire-legacy.mjs --confirm
+```
+
+Env exigido (fail-closed, idêntico à Etapa B): `HOMOLOGACAO_MODE=true`,
+`ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS` ausente/`false`,
+`NODE_ENV=production` ou `RENDER=true`, `DATABASE_SSL=verify-full`,
+`NEON_EXPECTED_HOST`, `DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD` e
+`HOMOLOGACAO_MASTER_EMAIL` (deve ser uma identidade **distinta** do placeholder).
+Sem `HOMOLOGACAO_MASTER_PASSWORD` (nenhuma credencial é alterada).
+
+### Semântica da retirada
+
+- Identidade estrita — o alvo é **sempre** o placeholder legado
+  (`master@masterplay.local`, trim + lowercase). Alvo explícito que não
+  normalize para ele aborta com **zero** mudanças. A identidade oficial
+  env-configurada nunca é alvo, nunca é revogada, nunca é deletada.
+- Preflight read-only **+ modo dry-run padrão** (`--confirm` é obrigatório para aplicar): erro (abort, sem escrita) se:
+  - houver **sessão ativa** (`user_roles`/`sessions`/`mfa_enrollments` ativos);
+  - houver **MFA ativo** (`mfa_enrollments` com `revoked_at` nulo);
+  - existir **any** grant ativo com role/scope inesperado (não `master_global`,
+    não `GLOBAL`, ou com `organizer_id` não nulo).
+- Toda regra é **revalidada dentro da transação única** — rollback total em
+  qualquer erro; nada é parcialmente aplicado.
+- Revoga **apenas** os grants que provam pertencer ao placeholder (o ativo
+  `master_global` GLOBAL/organizer-less), marcando `revoked_at`/`revoked_by`
+  com o id do placeholder — sem deletar o grant nem a linha.
+- `status` → `PENDING_VERIFICATION`. **Nenhum outro campo é alterado** —
+  email, nome, `password_hash`, `mfa_enabled`, `last_login_at`, `created_at`
+  e a sessão de nenhum outro usuário permanecem byte-idênticos.
+- Auditoria: `identity.admin.legacy_placeholder_retired` com `before`/`after`,
+  `entity_type=user`, `entity_id`/`actor_user_id` = id do placeholder. **Nada é deletado** — o histórico
+  pré-existente é preservado e a nova auditoria é acrescentada.
+- Idempotente: re-run sobre placeholder já retirado é no-op (`unchanged`, zero
+  escrita, zero auditoria nova).
+- Absente: placeholder inexistente → `absent`, zero escrita (nunca falha).
+
+### Contrato de saídas (JSON)
+
+```json
+{
+  "target": "legacy placeholder (master@masterplay.local)",
+  "status": "retired | unchanged | absent",
+  "userId": "<uuid> | null",
+  "dryRun": true,
+  "grantsRevoked": 0,
+  "revokedGrants": [{ "id": "<uuid>", "roleCode": "master_global", "scope": "GLOBAL", "organizerId": null }],
+  "auditWritten": false,
+  "changedFields": ["role_grants_revoked", "status"],
+  "note": "<string>"
+}
+```
+
+### Sequência operacional (manual, após autorização do Diretor)
+
+1. Etapa A (migração) — já concluída (`52515028562`); não re-executada.
+2. Dry-run do comando acima (`node scripts/render/homologacao-retire-legacy.mjs`) —
+   conferir o relatório: status, grants que seriam revogados, nota do dry-run.
+3. Re-rodar com `--confirm` após aprovação explícita do Diretor — a retirada
+   é aplicada em uma transação única.
+4. Re-rodar a Etapa B (`scripts/render/homologacao-provision.mjs` — via workflow
+   ou manualmente conforme autorizado) — o provisionamento prossegue porque o
+   placeholder já está retirado.
+
+**Nunca** executar esta retirada sem o dry-run ser satisfeito; **nunca** usar o
+workflow para isso (a retirada não é etapa do workflow — fica fora do
+`homologacao-controlled-flow.yml` por design, exigindo intervenção manual
+do Diretor). Nenhum `SELECT`, `UPDATE`, `DELETE` ou `INSERT` fora destes comandos
+— sem SQL manual no banco.
+
+### Propriedades de segurança
+
+- Nenhuma alteração em RLS, RBAC, permissões, MFA, sessões ou logs de auditoria
+  de outros usuários.
+- Nenhum evento, organizador, venue, contrato, order, payment, ticket ou dado
+  de tenant é criado, alterado ou deletado.
+- Nenhuma credencial `contato@masterplayx.com.br` é alterada, revogada ou
+  redefinida — o placeholder nunca era uma segunda via para a identidade oficial.
+- O comando não executa migrations, não faz seed, não verifica ou remove a
+  marcador HMAC, não dispara deploy.
+
+
 ## 5. Arquitetura de execução — quatro estágios (E5)
 
 ```text

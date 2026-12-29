@@ -20,7 +20,7 @@
  * unauthorized remote step and are out of scope for this offline harness.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { databaseModule, redact, root } from './render/shared.mjs';
@@ -427,6 +427,33 @@ async function runSuite() {
     if (envB.NODE_ENV !== 'production') throw new Error('Etapa B must require NODE_ENV=production');
     if (envB.DATABASE_SSL !== 'verify-full') throw new Error('Etapa B must require DATABASE_SSL=verify-full');
     if (envB.HOMOLOGACAO_MASTER_PASSWORD !== '${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}') throw new Error('master password must come from the protected environment, never inline');
+  });
+
+  // --- Structural: the legacy placeholder retirement CLI (Mission 3 recovery).
+  check('retire-legacy CLI exists, defaults to dry-run, and is not auto-wired', () => {
+    const cliPath = path.join(root, 'scripts/render/homologacao-retire-legacy.mjs');
+    if (!existsSync(cliPath)) throw new Error('scripts/render/homologacao-retire-legacy.mjs is missing');
+    const source = readFileSync(cliPath, 'utf8');
+
+    // Dry-run by default, explicit --confirm to apply.
+    if (!source.includes('--confirm')) throw new Error('retire-legacy CLI must require --confirm to apply the retirement');
+    if (!source.includes('dryRun')) throw new Error('retire-legacy CLI must default to dry-run');
+    if (!source.includes('retireLegacyPlaceholder')) throw new Error('retire-legacy CLI must delegate to the dedicated retirement library');
+
+    // Never rewires the normal provisioning or the normal startup.
+    if (/homologacao-provision\.mjs|bootstrap\.mjs|homologacao-migrate\.mjs/.test(source)) {
+      throw new Error('retire-legacy CLI must not invoke another operational command');
+    }
+    for (const forbidden of ['bootstrap.mjs', 'homologacao-migrate.mjs', 'homologacao-provision.mjs', 'homologacao-retire-legacy.mjs']) {
+      const blueprint = readFileSync(path.join(root, 'render.yaml'), 'utf8');
+      if (blueprint.includes(forbidden)) throw new Error(`render.yaml must not wire ${forbidden} into startup`);
+    }
+    const workflow = readFileSync(path.join(root, '.github', 'workflows', 'homologacao-controlled-flow.yml'), 'utf8');
+    if (workflow.includes('homologacao-retire-legacy.mjs')) throw new Error('the retirement CLI must not be wired into the controlled workflow (manual Director step)');
+
+    // The CLI never bypasses validation: it requires the official director
+    // identity to be distinct from the legacy placeholder.
+    if (!/must not point at the legacy placeholder/.test(source)) throw new Error('retire-legacy CLI must refuse an official identity that points at the placeholder');
   });
 
   console.log('');
