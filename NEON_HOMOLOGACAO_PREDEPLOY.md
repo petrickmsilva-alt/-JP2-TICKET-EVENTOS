@@ -202,10 +202,11 @@ GRANT jp2_commerce_definer TO <admin>;
   - preflight.mjs report: `ready: true`, TLS client-side de ambos (admin+runtime) verificado
   - start-api.mjs: processo da API sobe (NODE_ENV=production; sem bootstrap, sem migração, sem seed)
 - **Interrupção**: qualquer falha em `preflight.mjs` → interromper deploy.
-- **Etapas de migração/provisionamento (Mission 3)** — fora do start command, apenas após autorização explícita do Diretor:
-  - Etapa A: `node scripts/render/homologacao-migrate.mjs` (somente o migrador; valida Neon/TLS/histórico/checksums/efeitos antes de escrever)
-  - Retirada do placeholder legado (quando necessário — bloqueio da Etapa B): `node scripts/render/homologacao-retire-legacy.mjs` (dry-run) → `--confirm` (após autorização do Diretor) — ver §4.1 do RENDER_HOMOLOGACAO_MIGRATION.md
-  - Etapa B (após sucesso da Etapa A **e**, quando aplicável, da retirada do placeholder): `node scripts/render/homologacao-provision.mjs` (somente o provisionador — segredos apenas no ambiente protegido)
+- **Etapa 5b — Recuperação definitiva do MASTER_ADMIN (Mission 3)** — fora do start command, apenas após autorização explícita do Diretor:
+  - Etapa A (migração): já concluída (`52515028562`); não re-executada. O workflow consolidado valida a presença das duas migrations (read-only).
+  - Operação consolidada: `node scripts/render/homologacao-master-admin.mjs` (simulação read-only) → `--confirm` (após aprovação explícita do Diretor; aplica retiro do placeholder + provisionamento/reparo da identidade oficial em **uma única transação**, rollback total em qualquer falha) — ver §4.1 do RENDER_HOMOLOGACAO_MIGRATION.md
+  - Workflow: [`.github/workflows/homologacao-master-admin.yml`](.github/workflows/homologacao-master-admin.yml) (`mode=dry-run` → `mode=confirm`, ambiente `homologacao-mission3`, exclusivos, sem chaining)
+  - Resultado: identidade oficial (`HOMOLOGACAO_MASTER_EMAIL`) ACTIVE, master_global, MASTER_ADMIN, `must_change_password=true` (primeiro acesso — troca obrigatória), MFA/TOTP a enrollar no fluxo normal da aplicação
 
 ### Etapa 6 — Smoke tests e verificação
 - **Pré-condições**: Etapa 5 concluída (start normal; migração/provisionamento concluídos pelo Diretor quando aplicável).

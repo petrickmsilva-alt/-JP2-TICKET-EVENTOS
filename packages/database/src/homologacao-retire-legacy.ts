@@ -140,6 +140,97 @@ function assertGrantsArePlaceholderMasterGrants(grants: Array<{ role: { code: st
   }
 }
 
+export interface AppliedLegacyRetirement {
+  status: 'absent' | 'unchanged' | 'retired';
+  /** Resolves to the placeholder's id (null when absent). */
+  userId: string | null;
+  grantsRevoked: number;
+  changedFields: string[];
+  revokedGrants: RetireLegacyGrantReport[];
+  auditWritten: boolean;
+}
+
+/**
+ * The transaction-scoped retirement body shared by the standalone CLI and the
+ * combined Mission 3 master-admin operation. Everything it does is inside the
+ * caller's transaction: pre-flight checks are re-done fresh, and any abort
+ * rolls the transaction back (no partial retirement).
+ */
+export async function applyLegacyRetirementInTransaction(
+  tx: Prisma.TransactionClient,
+  email: string,
+): Promise<AppliedLegacyRetirement> {
+  const now = new Date();
+  const fresh = await tx.user.findUnique({ where: { emailNormalized: email } });
+  if (!fresh) {
+    return { status: 'absent', userId: null, grantsRevoked: 0, changedFields: [], revokedGrants: [], auditWritten: false };
+  }
+  const freshSessions = await tx.session.count({ where: { userId: fresh.id, revokedAt: null } });
+  const freshMfa = await tx.mfaEnrollment.count({ where: { userId: fresh.id, revokedAt: null } });
+  if (freshSessions > 0) {
+    throw new Error(
+      `Legacy placeholder has ${freshSessions} active session(s); no identity was changed.`,
+    );
+  }
+  if (freshMfa > 0) {
+    throw new Error(
+      `Legacy placeholder has ${freshMfa} active MFA enrollment(s); no identity was changed.`,
+    );
+  }
+  const freshGrants = await loadPlaceholderGrants(tx, fresh.id);
+  assertGrantsArePlaceholderMasterGrants(freshGrants);
+  const freshStatusChanged = fresh.status !== 'PENDING_VERIFICATION';
+  if (!freshStatusChanged && freshGrants.length === 0) {
+    return { status: 'unchanged', userId: fresh.id, grantsRevoked: 0, changedFields: [], revokedGrants: [], auditWritten: false };
+  }
+
+  const revocations = await tx.userRole.updateMany({
+    where: { userId: fresh.id, revokedAt: null },
+    data: { revokedAt: now, revokedBy: fresh.id },
+  });
+  const appliedFields: string[] = [];
+  if (revocations.count > 0) appliedFields.push('role_grants_revoked');
+  if (freshStatusChanged) {
+    await tx.user.update({
+      where: { id: fresh.id },
+      data: { status: 'PENDING_VERIFICATION' },
+    });
+    appliedFields.push('status');
+  }
+
+  await tx.auditLog.create({
+    data: {
+      actorUserId: fresh.id,
+      organizerId: null,
+      action: 'identity.admin.legacy_placeholder_retired',
+      entityType: 'user',
+      entityId: fresh.id,
+      before: {
+        status: fresh.status,
+        activeSessions: 0,
+        activeMfa: 0,
+        activeGrants: freshGrants.map((grant) => ({ roleCode: grant.role.code, scope: grant.role.scope, organizerId: grant.organizerId })),
+      },
+      after: {
+        status: 'PENDING_VERIFICATION',
+        retired: true,
+        grantsRevoked: revocations.count,
+        reason: 'placeholder retired; director is env-configured',
+      },
+      correlationId: randomUUID(),
+    },
+  });
+
+  return {
+    status: 'retired',
+    userId: fresh.id,
+    grantsRevoked: revocations.count,
+    changedFields: appliedFields,
+    revokedGrants: reportGrants(freshGrants),
+    auditWritten: true,
+  };
+}
+
 function reportGrants(grants: Array<{ id: string; organizerId: string | null; role: { code: string; scope: string } }>) {
   return grants.map((grant) => ({
     id: grant.id,
@@ -225,72 +316,7 @@ export async function retireLegacyPlaceholder(options: RetireLegacyOptions): Pro
     }
 
     // Single transaction with rollback: every write is applied atomically.
-    const now = new Date();
-    const result = await admin.$transaction(async (tx) => {
-      // Fresh, in-transaction re-checks — the preflight above is only for the
-      // dry-run report; this is the actual gate.
-      const fresh = await tx.user.findUnique({ where: { emailNormalized: email } });
-      if (!fresh) {
-        return { status: 'absent' as const, grantsRevoked: 0, changedFields: [] };
-      }
-      const freshSessions = await tx.session.count({ where: { userId: fresh.id, revokedAt: null } });
-      const freshMfa = await tx.mfaEnrollment.count({ where: { userId: fresh.id, revokedAt: null } });
-      if (freshSessions > 0) {
-        throw new Error(
-          `Legacy placeholder has ${freshSessions} active session(s); no identity was changed.`,
-        );
-      }
-      if (freshMfa > 0) {
-        throw new Error(
-          `Legacy placeholder has ${freshMfa} active MFA enrollment(s); no identity was changed.`,
-        );
-      }
-      const freshGrants = await loadPlaceholderGrants(tx, fresh.id);
-      assertGrantsArePlaceholderMasterGrants(freshGrants);
-      const freshStatusChanged = fresh.status !== 'PENDING_VERIFICATION';
-      if (!freshStatusChanged && freshGrants.length === 0) {
-        return { status: 'unchanged' as const, grantsRevoked: 0, changedFields: [] };
-      }
-
-      const revocations = await tx.userRole.updateMany({
-        where: { userId: fresh.id, revokedAt: null },
-        data: { revokedAt: now, revokedBy: fresh.id },
-      });
-      const appliedFields: string[] = [];
-      if (revocations.count > 0) appliedFields.push('role_grants_revoked');
-      if (freshStatusChanged) {
-        await tx.user.update({
-          where: { id: fresh.id },
-          data: { status: 'PENDING_VERIFICATION' },
-        });
-        appliedFields.push('status');
-      }
-
-      await tx.auditLog.create({
-        data: {
-          actorUserId: fresh.id,
-          organizerId: null,
-          action: 'identity.admin.legacy_placeholder_retired',
-          entityType: 'user',
-          entityId: fresh.id,
-          before: {
-            status: fresh.status,
-            activeSessions: 0,
-            activeMfa: 0,
-            activeGrants: freshGrants.map((grant) => ({ roleCode: grant.role.code, scope: grant.role.scope, organizerId: grant.organizerId })),
-          },
-          after: {
-            status: 'PENDING_VERIFICATION',
-            retired: true,
-            grantsRevoked: revocations.count,
-            reason: 'placeholder retired; director is env-configured',
-          },
-          correlationId: randomUUID(),
-        },
-      });
-
-      return { status: 'retired' as const, grantsRevoked: revocations.count, changedFields: appliedFields, revokedGrants: reportGrants(freshGrants) };
-    });
+    const result = await admin.$transaction(async (tx) => applyLegacyRetirementInTransaction(tx, email));
 
     if (result.status === 'absent') {
       return { status: 'absent', userId: null, dryRun: false, grantsRevoked: 0, revokedGrants: [], auditWritten: false, changedFields: [], note: 'Legacy placeholder identity does not exist — nothing to retire.' };
@@ -305,7 +331,7 @@ export async function retireLegacyPlaceholder(options: RetireLegacyOptions): Pro
       dryRun: false,
       grantsRevoked: result.grantsRevoked,
       revokedGrants: result.revokedGrants,
-      auditWritten: true,
+      auditWritten: result.auditWritten,
       changedFields: result.changedFields,
       note: 'Legacy placeholder retired: grants revoked, status PENDING_VERIFICATION, audit recorded.',
     };
