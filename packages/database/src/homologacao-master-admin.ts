@@ -160,7 +160,7 @@ function buildLegacyDryRun(preflight: LegacyPreflight): RetireLegacyResult {
   }
   const changedFields: string[] = [];
   if (preflight.grantsToRevoke > 0) changedFields.push('role_grants_revoked');
-  if (preflight.statusChanged) changedFields.push('status');
+  if (preflight.statusChanged) changedFields.push('status', 'updated_at'); // the DB trigger re-stamps it on any status change
   return {
     status: 'retired', userId: preflight.legacy.id, dryRun: true,
     grantsRevoked: preflight.grantsToRevoke,

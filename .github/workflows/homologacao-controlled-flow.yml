@@ -74,6 +74,7 @@ jobs:
       - name: Controlled migration (Etapa A)
         env:
           # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          AUDIT_REASON: ${{ inputs.reason }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
           NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
@@ -83,7 +84,7 @@ jobs:
           SEED_DEV_USERS: 'false'
           NODE_ENV: production
         run: |
-          echo "Autorização manual — motivo: ${{ inputs.reason }}"
+          printf 'Autorização manual — motivo: %s\n' "$AUDIT_REASON"
           node scripts/render/homologacao-migrate.mjs
 
   etapa-b-provisionamento:
@@ -110,6 +111,7 @@ jobs:
       - name: MASTER_ADMIN provisioning (Etapa B)
         env:
           # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          AUDIT_REASON: ${{ inputs.reason }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
           NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
@@ -123,5 +125,5 @@ jobs:
           HOMOLOGACAO_MASTER_NAME: ${{ secrets.HOMOLOGACAO_MASTER_NAME }}
           HOMOLOGACAO_MASTER_PASSWORD: ${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}
         run: |
-          echo "Autorização manual — motivo: ${{ inputs.reason }}"
+          printf 'Autorização manual — motivo: %s\n' "$AUDIT_REASON"
           node scripts/render/homologacao-provision.mjs

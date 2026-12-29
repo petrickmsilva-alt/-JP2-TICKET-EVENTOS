@@ -33,8 +33,8 @@ async function homologacaoMasterAdmin() {
   if (process.env.ENABLE_REAL_APPROVALS !== 'false') {
     throw new Error('ENABLE_REAL_APPROVALS=false is required for the Neon-backed homologação');
   }
-  if (process.env.SEED_DEV_USERS === 'true') {
-    throw new Error('SEED_DEV_USERS=false is required for the Neon-backed homologação');
+  if (process.env.SEED_DEV_USERS !== undefined && process.env.SEED_DEV_USERS !== 'false') {
+    throw new Error('SEED_DEV_USERS=false (or unset) is required for the Neon-backed homologação');
   }
   if (process.env.NODE_ENV !== 'production' && process.env.RENDER !== 'true') {
     throw new Error('NODE_ENV=production (or RENDER=true) is required for this command');
@@ -47,14 +47,18 @@ async function homologacaoMasterAdmin() {
   }
 
   // 3. Director identity: env only, never a placeholder fallback.
-  const masterEmail = requiredEnv('HOMOLOGACAO_MASTER_EMAIL');
-  const masterName = requiredEnv('HOMOLOGACAO_MASTER_NAME');
-  const masterPassword = requiredEnv('HOMOLOGACAO_MASTER_PASSWORD');
+  // Validate format/strictness BEFORE any connection, network check or
+  // retirement — an invalid identity must never reach the Neon target
+  // validation or the retirement transaction.
+  const { validateMasterEmail, assertMasterName, assertMasterPassword } = databaseModule('homologacao-provision');
+  const { legacyHomologacaoMasterEmail } = databaseModule('homologacao-config');
+  const masterEmail = validateMasterEmail(requiredEnv('HOMOLOGACAO_MASTER_EMAIL'));
+  const masterName = assertMasterName(requiredEnv('HOMOLOGACAO_MASTER_NAME'));
+  const masterPassword = assertMasterPassword(requiredEnv('HOMOLOGACAO_MASTER_PASSWORD'));
 
   // The official identity must be distinct from the legacy placeholder —
   // fail closed before any connection or validation.
-  const { legacyHomologacaoMasterEmail } = databaseModule('homologacao-config');
-  if (masterEmail.trim().toLowerCase() === legacyHomologacaoMasterEmail) {
+  if (masterEmail === legacyHomologacaoMasterEmail) {
     throw new Error(
       'HOMOLOGACAO_MASTER_EMAIL must not point at the legacy placeholder — a distinct official identity is required for this command',
     );

@@ -463,11 +463,14 @@ export async function applyMasterProvisioningInTransaction(
 }
 
 /**
- * The normal, one-shot, idempotent provisioning flow. It NEVER changes the
- * credential of an existing identity: the first credential is applied exactly
- * once, at creation time. A re-run is a pure repair of identity fields,
- * status and role grants — the definitive password the Director chose, MFA
- * state and sessions are all preserved.
+ * The normal, one-shot, idempotent provisioning flow. A re-run repairs
+ * identity fields, status and role grants — and, while the mandatory change
+ * is incomplete (mustChangePassword = true) or no usable credential exists
+ * (passwordHash = null), reapplies the initial env-configured password (with a
+ * hash mismatch). Once the mandatory change is COMPLETE — definitive hash
+ * present, mustChangePassword = false — the definitive credential is NEVER
+ * touched: it is neither re-applied, restored, reset nor redeployed.
+ * MFA state and sessions are never revoked by this flow either.
  */
 export async function provisionMissionAdmin(options: ProvisionOptions): Promise<ProvisionResult> {
   const { email, name, password } = defaultMasterOptions(options);

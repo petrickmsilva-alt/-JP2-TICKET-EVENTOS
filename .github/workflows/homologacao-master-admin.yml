@@ -106,6 +106,7 @@ jobs:
       - name: MASTER_ADMIN — combined dry-run (read-only)
         env:
           # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          AUDIT_REASON: ${{ inputs.reason }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
           NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
@@ -118,7 +119,7 @@ jobs:
           SEED_DEV_USERS: 'false'
           NODE_ENV: production
         run: |
-          echo "Autorização manual — motivo: ${{ inputs.reason }}"
+          printf 'Autorização manual — motivo: %s\n' "$AUDIT_REASON"
           node scripts/render/homologacao-master-admin.mjs
 
   operacao-confirm:
@@ -144,6 +145,8 @@ jobs:
       - name: MASTER_ADMIN — combined confirm (retiro + provisionamento)
         env:
           # Segredos do ambiente protegido — nunca embutidos neste arquivo.
+          AUDIT_REASON: ${{ inputs.reason }}
+          AUDIT_MODE: ${{ inputs.mode }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RUNTIME_DATABASE_PASSWORD: ${{ secrets.RUNTIME_DATABASE_PASSWORD }}
           NEON_EXPECTED_HOST: ${{ vars.NEON_EXPECTED_HOST }}
@@ -156,6 +159,6 @@ jobs:
           SEED_DEV_USERS: 'false'
           NODE_ENV: production
         run: |
-          echo "Autorização manual — motivo: ${{ inputs.reason }}"
-          echo 'Confirmação explícita — modo confirm (retiro + provisionamento aplicados somente agora): ${{ inputs.mode }}'
+          printf 'Autorização manual — motivo: %s\n' "$AUDIT_REASON"
+          printf 'Confirmação explícita — modo confirm (retiro + provisionamento aplicados somente agora): %s\n' "$AUDIT_MODE"
           node scripts/render/homologacao-master-admin.mjs --confirm

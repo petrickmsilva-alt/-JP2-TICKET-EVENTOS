@@ -38,9 +38,11 @@
  *  - Preservation: no row is deleted, no history is deleted and no
  *    unrelated row (events, organizers, orders, payments, other identities)
  *    is touched. The placeholder record itself is preserved — only its
- *    status and the revokedAt/revokedBy of its own grants change; its
- *    email, name, passwordHash, mfaEnabled, lastLoginAt, sessions and every
- *    other fact remain byte-identical.
+ *    status (and the updated_at the database's own set_updated_at trigger
+ *    necessarily advances on any update) and the revokedAt/revokedBy of its
+ *    own grants change; its email, name, passwordHash, mfaEnabled,
+ *    mustChangePassword, lastLoginAt, createdAt and every other fact remain
+ *    byte-identical.
  *
  * No secrets are logged or emitted: the results carry statuses, grant
  * details and the user id only.
@@ -191,11 +193,13 @@ export async function applyLegacyRetirementInTransaction(
   const appliedFields: string[] = [];
   if (revocations.count > 0) appliedFields.push('role_grants_revoked');
   if (freshStatusChanged) {
-    await tx.user.update({
-      where: { id: fresh.id },
-      data: { status: 'PENDING_VERIFICATION' },
-    });
-    appliedFields.push('status');
+    // Raw status-only update. The database's own set_updated_at trigger
+    // (BEFORE UPDATE ON users, installed at migration time) re-stamps
+    // updated_at = now() for ANY status change — that side effect is
+    // unavoidable and reported honestly in changedFields. Every other
+    // placeholder field remains byte-identical.
+    await tx.$executeRaw`UPDATE users SET status = 'PENDING_VERIFICATION' WHERE id = ${fresh.id}::uuid`;
+    appliedFields.push('status', 'updated_at');
   }
 
   await tx.auditLog.create({
@@ -287,7 +291,7 @@ export async function retireLegacyPlaceholder(options: RetireLegacyOptions): Pro
     const wouldRevoke = grants.length > 0;
     const changedFields: string[] = [];
     if (wouldRevoke) changedFields.push('role_grants_revoked');
-    if (statusChanged) changedFields.push('status');
+    if (statusChanged) changedFields.push('status', 'updated_at'); // the DB trigger re-stamps it on any status change
 
     if (!statusChanged && !wouldRevoke) {
       return {

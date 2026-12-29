@@ -20,7 +20,7 @@
  * unauthorized remote step and are out of scope for this offline harness.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { databaseModule, redact, root } from './render/shared.mjs';
@@ -259,6 +259,55 @@ async function runSuite() {
       assertRefusal(code, output, expectedMessage, label);
     });
   }
+  // --- Behavioral: the Mission 3 CLIs reject unexpected SEED_DEV_USERS values.
+  const strictSeedFlagCases = [
+    ['SEED_DEV_USERS=1', { SEED_DEV_USERS: '1' }],
+    ['SEED_DEV_USERS=TRUE', { SEED_DEV_USERS: 'TRUE' }],
+    ['SEED_DEV_USERS=yes', { SEED_DEV_USERS: 'yes' }],
+    ['SEED_DEV_USERS=on', { SEED_DEV_USERS: 'on' }],
+  ];
+  for (const [label, overrides] of strictSeedFlagCases) {
+    await checkAsync(`master-admin CLI refuses ${label} before any connection`, async () => {
+      const env = bootstrapEnv({
+        SEED_DEV_USERS: overrides.SEED_DEV_USERS,
+        HOMOLOGACAO_MASTER_EMAIL: 'contato@masterplayx.com.br',
+        HOMOLOGACAO_MASTER_NAME: 'Diretor Master PlayX',
+        HOMOLOGACAO_MASTER_PASSWORD: 'offline-fake-master-password-0000000000',
+      });
+      const { code, output } = await captureChild([path.join(root, 'scripts/render/homologacao-master-admin.mjs')], env);
+      assertRefusal(code, output, 'SEED_DEV_USERS', label);
+    });
+  }
+  for (const [label, overrides] of strictSeedFlagCases) {
+    await checkAsync(`retire-legacy CLI refuses ${label} before any connection`, async () => {
+      const env = bootstrapEnv({
+        SEED_DEV_USERS: overrides.SEED_DEV_USERS,
+        HOMOLOGACAO_MASTER_EMAIL: 'contato@masterplayx.com.br',
+      });
+      const { code, output } = await captureChild([path.join(root, 'scripts/render/homologacao-retire-legacy.mjs')], env);
+      assertRefusal(code, output, 'SEED_DEV_USERS', label);
+    });
+  }
+  for (const [label, overrides] of strictSeedFlagCases) {
+    await checkAsync(`provision CLI rejects ${label} before any connection`, async () => {
+      const env = bootstrapEnv({
+        SEED_DEV_USERS: overrides.SEED_DEV_USERS,
+        HOMOLOGACAO_MASTER_EMAIL: 'contato@masterplayx.com.br',
+        HOMOLOGACAO_MASTER_NAME: 'Diretor Master PlayX',
+        HOMOLOGACAO_MASTER_PASSWORD: 'offline-fake-master-password-0000000000',
+      });
+      const { code, output } = await captureChild([path.join(root, 'scripts/render/homologacao-provision.mjs')], env);
+      assertRefusal(code, output, 'SEED_DEV_USERS', label);
+    });
+  }
+  for (const [label, overrides] of strictSeedFlagCases) {
+    await checkAsync(`migrate CLI rejects ${label} before any connection`, async () => {
+      const env = bootstrapEnv({ SEED_DEV_USERS: overrides.SEED_DEV_USERS });
+      const { code, output } = await captureChild([path.join(root, 'scripts/render/homologacao-migrate.mjs')], env);
+      assertRefusal(code, output, 'SEED_DEV_USERS', label);
+    });
+  }
+
   await checkAsync('bootstrap refuses missing NEON_EXPECTED_HOST', async () => {
     const env = bootstrapEnv();
     delete env.NEON_EXPECTED_HOST;
@@ -346,6 +395,28 @@ async function runSuite() {
     }
   });
 
+  // --- Structural: no workflow shell script may interpolate any workflow
+  // context or input — shell blocks are referenced ONLY via env vars.
+  check('workflow shell blocks never interpolate ${{ }} expressions (inputs must flow via env vars)', () => {
+    const workflowsDir = path.join(root, '.github', 'workflows');
+    const files = readdirSync(workflowsDir).filter((file) => file.endsWith('.yml') || file.endsWith('.yaml'));
+    if (files.length === 0) throw new Error('no workflows found');
+    for (const file of files) {
+      const yaml = parseYaml(readFileSync(path.join(workflowsDir, file), 'utf8'));
+      for (const [jobName, job] of Object.entries(yaml.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (typeof step.run !== 'string') continue;
+          const match = step.run.match(/\$\{\{[^}]*\}\}/);
+          if (match) {
+            throw new Error(
+              `${file}: step "${step.name}" (job ${jobName}) interpolates "${match[0]}" into the shell script — pass values through env vars and use quoted expansions instead`,
+            );
+          }
+        }
+      }
+    }
+  });
+
   // --- Structural: the controlled operational workflow (migration + provisioning).
   check('controlled operational workflow: workflow_dispatch + protected environment + gated steps', () => {
     const workflowPath = path.join(root, '.github', 'workflows', 'homologacao-controlled-flow.yml');
@@ -393,7 +464,7 @@ async function runSuite() {
       for (const step of job.steps ?? []) {
         const env = step.env ?? {};
         const stepIsCli = typeof step.run === 'string' && /homologacao-(migrate|provision)\.mjs/.test(step.run);
-        if (!stepIsCli && (Object.keys(env).some((key) => /PASSWORD|SECRET|KEY/u.test(key)) || /\$\{\s*secrets\./.test(JSON.stringify(env)))) {
+        if (!stepIsCli && (Object.keys(env).some((key) => /PASSWORD|SECRET|KEY|EMAIL|NAME|TOKEN|PRIVATE/u.test(key)) || /\$\{\{\s*(secrets|vars)\./.test(JSON.stringify(env)))) {
           throw new Error(`${jobName}: build/install step "${step.name}" must not carry secrets`);
         }
         if (stepIsCli && Object.keys(env).filter((key) => /PASSWORD|SECRET|KEY/u.test(key)).length === 0) {
@@ -401,6 +472,14 @@ async function runSuite() {
           throw new Error(`${jobName}: CLI step "${step.name}" must not run without secrets`);
         }
       }
+    }
+
+    // The reason is echoed via env binding, never interpolated into the shell.
+    for (const [jobName, cliKey] of [[etapaAName, 'homologacao-migrate.mjs'], [etapaBName, 'homologacao-provision.mjs']]) {
+      const cli = (jobs[jobName].steps ?? []).find((step) => typeof step.run === 'string' && step.run.includes(cliKey));
+      const cliEnv = cli?.env ?? {};
+      if (cliEnv.AUDIT_REASON !== '${{ inputs.reason }}') throw new Error(`${jobName}: CLI step must bind the reason through env.AUDIT_REASON`);
+      if (!cli || !/AUDIT_REASON/.test(cli.run) || !/printf/.test(cli.run) || !/\"\$AUDIT_REASON\"/.test(cli.run)) throw new Error(`${jobName}: CLI step must echo the reason with a quoted AUDIT_REASON printf`);
     }
 
     // Etapa A: only the migration CLI, with the Neon/migration contract env — not the master identity or AUTH_ENCRYPTION_KEY.
@@ -521,7 +600,7 @@ async function runSuite() {
         const env = step.env ?? {};
         const stepIsCli = typeof step.run === 'string' && step.run.includes('homologacao-master-admin.mjs');
         // Build/install steps carry NO secrets — only the CLI step carries segredos.
-        if (!stepIsCli && (Object.keys(env).some((key) => /PASSWORD|SECRET|KEY|EMAIL|NAME|TOKEN|PRIVATE/u.test(key)) || /\$\{\s*secrets\.|\$\{\s*vars\./.test(JSON.stringify(env)))) {
+        if (!stepIsCli && (Object.keys(env).some((key) => /PASSWORD|SECRET|KEY|EMAIL|NAME|TOKEN|PRIVATE/u.test(key)) || /\$\{\{\s*(secrets|vars)\./.test(JSON.stringify(env)))) {
           throw new Error(`${jobName}: build/install step "${step.name}" must not carry secrets (got keys: ${Object.keys(env).join(', ')})`);
         }
         if (stepIsCli) {
@@ -538,8 +617,9 @@ async function runSuite() {
           if (env.SEED_DEV_USERS !== 'false') throw new Error(`${jobName}: CLI step must require SEED_DEV_USERS=false`);
           if (env.NODE_ENV !== 'production') throw new Error(`${jobName}: CLI step must require NODE_ENV=production`);
           if (env.HOMOLOGACAO_MASTER_PASSWORD !== '${{ secrets.HOMOLOGACAO_MASTER_PASSWORD }}') throw new Error(`${jobName}: master password must come from the protected environment, never inline`);
-          // The reason echo is the only message the CLI step prints beyond the report.
-          if (!step.run.includes('${{ inputs.reason }}')) throw new Error(`${jobName}: CLI step must echo the reason for audit`);
+          // The reason is echoed exactly once, via the AUDIT_REASON env var — never interpolated into the shell.
+          if (env.AUDIT_REASON !== '${{ inputs.reason }}') throw new Error(`${jobName}: CLI step must bind the reason through env.AUDIT_REASON`);
+          if (!/AUDIT_REASON/.test(step.run) || !/printf/.test(step.run) || !/\"\$AUDIT_REASON\"/.test(step.run)) throw new Error(`${jobName}: CLI step must echo the reason with a quoted AUDIT_REASON printf`);
           if (jobName === 'simulacao-dry-run') {
             if (step.run.includes('--confirm')) throw new Error('dry-run CLI must NOT pass --confirm');
           } else {

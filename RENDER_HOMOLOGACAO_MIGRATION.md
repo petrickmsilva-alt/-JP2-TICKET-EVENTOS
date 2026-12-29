@@ -55,7 +55,7 @@ node scripts/render/homologacao-migrate.mjs
 
 Ordem de execução (`homologacao-migration.ts`):
 
-1. **Flags fail-closed** — `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS≠true`, `NODE_ENV=production|RENDER`.
+1. **Flags fail-closed** — `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS` ausente ou `false` (qualquer outro valor — `1`, `TRUE`, `yes`, `on` — aborta), `NODE_ENV=production|RENDER`.
 2. **`DATABASE_SSL=verify-full`** — exigido sem exceção.
 3. **Identidade Neon** — `assertNeonTargetUrlIdentity` (offline) + `assertNeonHomologacaoTarget` (live): hostname direto aprovado, `neondb`, `neondb_owner`, runtime `jp2_runtime`, identidade real via `SELECT current_database(), current_user`.
 4. **Análise do estado** (read-only) — `analyzeMigrationState`:
@@ -232,8 +232,11 @@ Env exigido (fail-closed): `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false
 - **Retirada** (idêntica ao PR #14): strict target = o placeholder legado
   (`master@masterplay.local`); sessões/MFA abortam sem escrita; grants ativos
   devem provar pertencer ao placeholder; `status` → `PENDING_VERIFICATION`;
-  record preservado byte-a-byte (email/nome/password_hash/mfa_enabled/
-  last_login_at/created_at); auditoria `identity.admin.legacy_placeholder_retired`
+  record preservado (email/nome/password_hash/mfa_enabled/last_login_at/created_at
+  e todo o resto byte-idênticos) — exceto `updated_at`, que o trigger de banco
+  `set_updated_at` (BEFORE UPDATE em `users`) necessariamente re-estampa com
+  `now()` em qualquer mudança de status (mesmo comportamento de toda transição
+  de status neste sistema); auditoria `identity.admin.legacy_placeholder_retired`
   com `before`/`after`; idempotente (re-run é no-op limpo).
 - **Provisionamento/reparo** (idêntico à Etapa B): identidade oficial (env),
   `master_global` GLOBAL organizer-less, `ACTIVE`, `mfa_enabled` preservado,
@@ -266,8 +269,13 @@ Env exigido (fail-closed): `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false
   `master_global` GLOBAL/organizer-less), marcando `revoked_at`/`revoked_by`
   com o id do placeholder — sem deletar o grant nem a linha.
 - `status` → `PENDING_VERIFICATION`. **Nenhum outro campo é alterado** —
-  email, nome, `password_hash`, `mfa_enabled`, `last_login_at`, `created_at`
-  e a sessão de nenhum outro usuário permanecem byte-idênticos.
+  email, nome, `password_hash`, `mfa_enabled`, `must_change_password`,
+  `last_login_at`, `created_at` e a sessão de nenhum outro usuário permanecem
+  byte-idênticos. **Exceção documentada**: `updated_at` é re-estampado com
+  `now()` pelo trigger de banco `set_updated_at` (BEFORE UPDATE em `users`)
+  sempre que o status muda — comportamento do banco, impossível de evitar
+  sem desabilitar triggers (proibido); o relatório `changedFields` inclui
+  `updated_at` nesse caso.
 - Auditoria: `identity.admin.legacy_placeholder_retired` com `before`/`after`,
   `entity_type=user`, `entity_id`/`actor_user_id` = id do placeholder. **Nada é deletado** — o histórico
   pré-existente é preservado e a nova auditoria é acrescentada.
@@ -276,6 +284,53 @@ Env exigido (fail-closed): `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false
 - Absente: placeholder inexistente → `absent`, zero escrita (nunca falha).
 
 ### Contrato de saídas (JSON)
+
+**CLI consolidada** (`homologacao-master-admin.mjs` — caminho padrão, simulação e
+`--confirm`): o relatório tem a identidade oficial em `target.email` e os dois
+lados da operação — retiro do placeholder e provisionamento/reparo da identidade
+oficial — em `target.legacyRetirement` e `target.masterIdentity`. O campo
+`auditWritten` é o agregado dos dois lados; `notes` são notas legíveis para o
+operador (nunca credenciais).
+
+```json
+{
+  "dryRun": true,
+  "target": {
+    "email": "contato@masterplayx.com.br",
+    "legacyRetirement": {
+      "status": "retired | unchanged | absent",
+      "userId": "<uuid> | null",
+      "dryRun": true,
+      "grantsRevoked": 1,
+      "revokedGrants": [{ "id": "<uuid>", "roleCode": "master_global", "scope": "GLOBAL", "organizerId": null }],
+      "auditWritten": false,
+      "changedFields": ["role_grants_revoked", "status", "updated_at"],
+      "note": "<string>"
+    },
+    "masterIdentity": {
+      "status": "created | updated | unchanged",
+      "userId": "<uuid> | null",
+      "changedFields": ["created", "password", "identity", "reactivated", "role_granted"],
+      "sessionsRevoked": 0,
+      "mfaRevoked": 0,
+      "auditWritten": false,
+      "credentialRotated": false,
+      "dryRun": true
+    }
+  },
+  "auditWritten": false,
+  "notes": ["<string>"]
+}
+```
+
+Em dry-run, `legacyRetirement.status` é `retired` (plano), `masterIdentity.status`
+é `created` (plano) ou `updated`, e `auditWritten` é sempre `false`. Em confirm,
+uma re-execução é reportada como `unchanged` nos dois lados, com
+`auditWritten: false`.
+
+**CLI standalone de retirada** (`homologacao-retire-legacy.mjs` — referência
+manual de manutenção): o relatório tem o shape simples abaixo (sem os dados da
+identidade oficial — a operação consolidada reutiliza esta biblioteca):
 
 ```json
 {
@@ -286,7 +341,7 @@ Env exigido (fail-closed): `HOMOLOGACAO_MODE=true`, `ENABLE_REAL_APPROVALS=false
   "grantsRevoked": 0,
   "revokedGrants": [{ "id": "<uuid>", "roleCode": "master_global", "scope": "GLOBAL", "organizerId": null }],
   "auditWritten": false,
-  "changedFields": ["role_grants_revoked", "status"],
+  "changedFields": ["role_grants_revoked", "status", "updated_at"],
   "note": "<string>"
 }
 ```
@@ -332,8 +387,17 @@ e **não** forma parte do normal de inicialização da API.
   de outros usuários.
 - Nenhum evento, organizador, venue, contrato, order, payment, ticket ou dado
   de tenant é criado, alterado ou deletado.
-- Nenhuma credencial `contato@masterplayx.com.br` é alterada, revogada ou
-  redefinida — o placeholder nunca era uma segunda via para a identidade oficial.
+- A credencial da identidade oficial é preservada conforme a regra exata do
+  provisionamento: a senha inicial do segredo protegido é (re)aplicada **apenas
+  enquanto a troca obrigatória de senha não foi concluída** — identidade ainda
+  inexistente, sem hash utilizável (`passwordHash = null`), ou
+  `mustChangePassword = true` — e apenas quando a senha configurada não casa com
+  o hash existente. **Uma vez concluída a troca obrigatória** (hash definitivo
+  definido, `mustChangePassword = false`), a credencial definitiva do Diretor
+  nunca é tocada — nunca re-aplicada, restaurada ou redefinida. O e-mail/nome/
+  status/grant da identidade oficial são reparados normalmente (identidade,
+  reactivation, role_grant). O placeholder nunca era uma segunda via para a
+  identidade oficial; a operação nunca toca nenhuma outra identidade.
 - O comando não executa migrations, não faz seed, não verifica ou remove a
   marcador HMAC, não dispara deploy.
 

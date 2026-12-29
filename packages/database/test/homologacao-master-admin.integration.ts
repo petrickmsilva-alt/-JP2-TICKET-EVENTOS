@@ -211,6 +211,7 @@ describe('mission 3 — combined legacy retirement + MASTER_ADMIN provisioning',
     const legacyId = await resetLegacy();
     // The official identity does NOT exist before the operation.
     expect(await snapshotUser(MISSION_EMAIL)).toBeUndefined();
+    const legacyRowBefore = await snapshotUser(LEGACY_EMAIL);
     const countsBefore = await countTables();
 
     const result = await runMasterAdminOperation({
@@ -237,6 +238,9 @@ describe('mission 3 — combined legacy retirement + MASTER_ADMIN provisioning',
     expect(legacyRow?.full_name).toBe(LEGACY_NAME);
     expect(legacyRow?.status).toBe('PENDING_VERIFICATION');
     expect(legacyRow?.password_hash).toBeTruthy();
+    // updated_at necessarily re-stamps (database trigger) — everything else preserved.
+    expect(legacyRow?.created_at).toEqual(legacyRowBefore?.created_at);
+    expect(legacyRow?.updated_at).toBeDefined();
     expect(await auditCountFor(legacyId, 'identity.admin.legacy_placeholder_retired')).toBe(1);
 
     // Official master: ACTIVE, master_global, first-access change, Argon2id hash.
@@ -261,10 +265,24 @@ describe('mission 3 — combined legacy retirement + MASTER_ADMIN provisioning',
   });
 
   it('is idempotent — re-run applies nothing', async () => {
+    // Independent setup: the test creates AND retires/provisions itself, so it
+    // passes even when selected alone (before the happy-path test).
+    const email = nextMasterEmail();
+    await resetLegacy();
+    const first = await runMasterAdminOperation({
+      adminUrl: db.adminUrl,
+      email,
+      name: MASTER_NAME,
+      password: MASTER_PASSWORD,
+      dryRun: false,
+    });
+    expect(first.legacy.status).toBe('retired');
+    expect(first.master.status).toBe('created');
+
     const countsBefore = await countTables();
     const result = await runMasterAdminOperation({
       adminUrl: db.adminUrl,
-      email: MISSION_EMAIL,
+      email,
       name: MASTER_NAME,
       password: MASTER_PASSWORD,
       dryRun: false,
@@ -272,7 +290,7 @@ describe('mission 3 — combined legacy retirement + MASTER_ADMIN provisioning',
     expect(result.legacy.status).toBe('unchanged');
     expect(result.master.status).toBe('unchanged');
     expect(result.auditWritten).toBe(false);
-    expect(result.notes.join(' ')).toMatch(/Nothing to do|exactly/i);
+    expect(result.notes.join(' ')).toMatch(/Nothing to do|exactly|already provisioned/i);
 
     const countsAfter = await countTables();
     for (const table of Object.keys(countsAfter)) {

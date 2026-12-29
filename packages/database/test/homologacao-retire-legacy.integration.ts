@@ -252,7 +252,7 @@ describe('mission 3 — legacy placeholder retirement', () => {
     expect(result.grantsRevoked).toBe(1);
     expect(result.auditWritten).toBe(true);
     expect(result.dryRun).toBe(false);
-    expect(result.changedFields).toEqual(['role_grants_revoked', 'status']);
+    expect(result.changedFields).toEqual(['role_grants_revoked', 'status', 'updated_at']); // the DB trigger re-stamps updated_at on any status change
     const revoked = result.revokedGrants[0];
     if (!revoked) throw new Error('expected a revoked grant');
     expect(revoked.roleCode).toBe('master_global');
@@ -279,7 +279,9 @@ describe('mission 3 — legacy placeholder retirement', () => {
       'mfa_enabled', 'must_change_password', 'last_login_at', 'created_at']) {
       expect(rowAfter?.[key]).toEqual(rowBefore?.[key]);
     }
-    // updated_at changes only because the status legitimately moved.
+    // updated_at is necessarily re-stamped by the database's own
+    // set_updated_at BEFORE UPDATE trigger — the status change cannot and
+    // must not declare a preserved timestamp. Every other field is preserved.
     expect(rowAfter?.updated_at).toBeDefined();
 
     // The audit: appended (never deleted), before/after recorded.
@@ -317,6 +319,12 @@ describe('mission 3 — legacy placeholder retirement', () => {
   });
 
   it('is idempotent — re-run is a pure no-op', async () => {
+    // Independent setup: create + retire the placeholder itself, so this test
+    // passes even when selected in isolation.
+    await resetPlaceholder();
+    const first = await retireLegacyPlaceholder({ adminUrl: db.adminUrl });
+    expect(first.status).toBe('retired');
+
     const countsBefore = await countTables();
     const result = await retireLegacyPlaceholder({ adminUrl: db.adminUrl });
 
@@ -469,7 +477,7 @@ describe('mission 3 — legacy placeholder retirement', () => {
     const dryRunGrant = result.revokedGrants[0];
     if (!dryRunGrant) throw new Error('expected a dry-run grant report');
     expect(dryRunGrant.roleCode).toBe('master_global');
-    expect(result.changedFields).toEqual(['role_grants_revoked', 'status']);
+    expect(result.changedFields).toEqual(['role_grants_revoked', 'status', 'updated_at']); // the DB trigger re-stamps updated_at on any status change
 
     const countsAfter = await countTables();
     for (const table of ['audit_logs', 'user_roles', 'users']) {

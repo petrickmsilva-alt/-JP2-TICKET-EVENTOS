@@ -33,8 +33,8 @@ async function homologacaoRetireLegacy() {
   if (process.env.ENABLE_REAL_APPROVALS !== 'false') {
     throw new Error('ENABLE_REAL_APPROVALS=false is required for the Neon-backed homologação');
   }
-  if (process.env.SEED_DEV_USERS === 'true') {
-    throw new Error('SEED_DEV_USERS=false is required for the Neon-backed homologação');
+  if (process.env.SEED_DEV_USERS !== undefined && process.env.SEED_DEV_USERS !== 'false') {
+    throw new Error('SEED_DEV_USERS=false (or unset) is required for the Neon-backed homologação');
   }
   if (process.env.NODE_ENV !== 'production' && process.env.RENDER !== 'true') {
     throw new Error('NODE_ENV=production (or RENDER=true) is required for this command');
@@ -47,9 +47,12 @@ async function homologacaoRetireLegacy() {
   }
 
   // 3. The official director identity (env) must be distinct from the legacy
-  // placeholder. The retirement target is ALWAYS the placeholder constant.
+  // placeholder. Validate the format BEFORE any connection, network check or
+  // retirement — an invalid address must never reach the Neon target check.
+  // The retirement target is ALWAYS the placeholder constant.
+  const { validateMasterEmail } = databaseModule('homologacao-provision');
   const { legacyHomologacaoMasterEmail } = databaseModule('homologacao-config');
-  const masterEmail = requiredEnv('HOMOLOGACAO_MASTER_EMAIL').trim().toLowerCase();
+  const masterEmail = validateMasterEmail(requiredEnv('HOMOLOGACAO_MASTER_EMAIL'));
   if (masterEmail === legacyHomologacaoMasterEmail) {
     throw new Error(
       'HOMOLOGACAO_MASTER_EMAIL must not point at the legacy placeholder — a distinct official identity is required for this command',
