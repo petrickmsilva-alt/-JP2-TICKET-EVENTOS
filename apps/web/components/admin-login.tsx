@@ -10,6 +10,56 @@ function errorMessage(error: unknown): string {
 }
 
 /**
+ * Forced initial password change — shown when the director logs in with the
+ * provisioned temporary password. The session is revoked server-side on success;
+ * the client discards the session and re-authenticates with the new password.
+ */
+export function PasswordChangePanel({
+  onComplete,
+  setError,
+}: {
+  onComplete: () => void;
+  setError: (message: string | null) => void;
+}) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (newPassword !== confirmPassword) {
+      setError('As senhas não coincidem.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiFetch<{ passwordChanged: boolean }>('/auth/password', {
+        method: 'POST',
+        body: { currentPassword, newPassword },
+      });
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
+      onComplete();
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <section className="mfa-box" aria-labelledby="change-password-title">
+      <h3 id="change-password-title">Definir nova senha</h3>
+      <p className="muted">Esta conta foi provisionada com uma senha temporária. Defina uma senha pessoal antes de acessar o painel.</p>
+      <form onSubmit={submit} className="form-grid">
+        <label>Senha atual<input type="password" autoComplete="current-password" required minLength={12} value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label>
+        <label>Nova senha<input type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></label>
+        <label>Confirmar nova senha<input type="password" autoComplete="new-password" required minLength={12} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></label>
+        <button disabled={busy} type="submit">{busy ? 'Alterando…' : 'Definir nova senha'}</button>
+      </form>
+    </section>
+  );
+}
+
+/**
  * Admin login + MFA flow — same endpoints and rules as before, extracted so
  * the shell can render it in one or the other state. Never persists passwords.
  */

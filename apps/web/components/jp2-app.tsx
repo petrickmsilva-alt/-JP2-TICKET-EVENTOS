@@ -15,7 +15,7 @@ import { LiveActivationPanel } from './live-activation-panel';
 import { CrmPanel } from './crm/crm-panel';
 import { AdminShell, type AdminModule } from './admin-shell';
 import { AdminSection } from './admin-section';
-import { AdminLogin } from './admin-login';
+import { AdminLogin, PasswordChangePanel } from './admin-login';
 
 interface OrganizerView {
   id: string; legalName: string; tradeName: string | null; status: string; version: number; isFictitious: boolean;
@@ -69,7 +69,7 @@ export function Jp2App() {
 
   useEffect(() => {
     let active = true;
-    if (!session || (session.mfaRequired && !session.user.mfaVerified)) return () => { active = false; };
+    if (!session || session.passwordChangeRequired || (session.mfaRequired && !session.user.mfaVerified)) return () => { active = false; };
     const load = async () => {
       setError(null);
       try {
@@ -149,8 +149,9 @@ export function Jp2App() {
   ], [session]);
 
   const soonModules = useMemo(() => modules.filter((module) => module.status === 'soon'), [modules]);
+  const passwordPending = Boolean(session?.passwordChangeRequired);
   const mfaPending = Boolean(session?.mfaRequired && !session.user.mfaVerified);
-  const panelReady = Boolean(session && !mfaPending);
+  const panelReady = Boolean(session && !passwordPending && !mfaPending);
 
   if (loadingSession) {
     return <p className="mp-login-loading">Verificando sessão…</p>;
@@ -189,7 +190,15 @@ export function Jp2App() {
         </div>
         <PermissionBadges permissions={session.permissions} />
       </section>
-      {mfaPending && (
+      {passwordPending && (
+        <div className="mp-mfa-box">
+          <PasswordChangePanel
+            setError={setError}
+            onComplete={() => setSession(null)}
+          />
+        </div>
+      )}
+      {!passwordPending && mfaPending && (
         <div className="mp-mfa-box">
           <h3>Verificação MFA necessária</h3>
           <AdminLogin session={session} onSession={setSession} setError={setError} />

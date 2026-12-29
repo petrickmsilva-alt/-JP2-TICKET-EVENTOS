@@ -10,7 +10,9 @@ async function smoke() {
     throw new Error('WEB_URL must use HTTPS outside local smoke tests');
   }
   const baseUrl = webUrl.origin;
-  const email = 'master@masterplay.local';
+  // The director identity is configured exclusively via Render secret env; the
+  // repository never carries it.
+  const email = (process.env.HOMOLOGACAO_MASTER_EMAIL ?? 'master@masterplay.local').trim().toLowerCase();
   const password = requiredEnv('HOMOLOGACAO_MASTER_PASSWORD');
   const totpSecret = process.env.HOMOLOGACAO_TOTP_SECRET;
   const slug = process.env.HOMOLOGACAO_EVENT_SLUG ?? 'festival-masterplay-2027';
@@ -40,6 +42,13 @@ async function smoke() {
       throw new Error('Session cookie is missing HttpOnly, Secure or SameSite=Strict');
     }
     expectStatus(await client.request('GET', '/api/v1/auth/session'), 200);
+
+    if (login.passwordChangeRequired) {
+      expectStatus(await client.mutation('POST', '/api/v1/auth/logout', {}), 204);
+      loggedIn = false;
+      console.log('Health, access denial and password login passed. The director identity requires an initial password change in the web UI before the authenticated read smoke can run.');
+      return;
+    }
 
     if (login.mfaRequired) {
       expectStatus(await client.mutation('POST', '/api/v1/auth/logout', {}), 204);

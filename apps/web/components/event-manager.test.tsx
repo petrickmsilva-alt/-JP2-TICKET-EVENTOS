@@ -14,6 +14,7 @@ function session(permissions: string[]): SessionResponse {
     roles: [],
     mfaRequired: false,
     mfaEnrollmentRequired: false,
+    passwordChangeRequired: false,
     expiresAt: '2027-01-01T00:00:00.000Z',
   };
 }

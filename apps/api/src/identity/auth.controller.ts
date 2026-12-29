@@ -1,8 +1,8 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
-  loginSchema, mfaCodeSchema, refreshSchema, registerBuyerSchema,
-  type LoginInput, type MfaCodeInput, type RegisterBuyerInput,
+  loginSchema, mfaCodeSchema, refreshSchema, registerBuyerSchema, changePasswordSchema,
+  type LoginInput, type MfaCodeInput, type RegisterBuyerInput, type ChangePasswordInput,
 } from '@jp2/contracts';
 import { ZodPipe } from '../common/zod.pipe';
 import { requireContext, type ContextRequest } from '../common/request-context';
@@ -67,6 +67,21 @@ export class AuthController {
     const context = requireContext(request);
     await this.auth.logout(context.principal, context.correlationId);
     this.clearCookies(response);
+  }
+
+  @Post('password')
+  @HttpCode(HttpStatus.OK)
+  async changePassword(
+    @Body(new ZodPipe(changePasswordSchema)) input: ChangePasswordInput,
+    @Req() request: ContextRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const context = requireContext(request);
+    await this.auth.changePassword(context.principal, input, { correlationId: context.correlationId });
+    // All sessions under the former credential are now revoked server-side;
+    // the client must re-authenticate with the new password.
+    this.clearCookies(response);
+    return { passwordChanged: true };
   }
 
   @Post('mfa/enroll')

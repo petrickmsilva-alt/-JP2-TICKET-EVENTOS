@@ -111,3 +111,56 @@ describe('homologação access guard', () => {
     await expect(instance.canActivate(context('POST', '/api/v1/auth/session/refresh', 'token'))).resolves.toBe(true);
   });
 });
+
+describe('forced initial password change', () => {
+  const forcedPrincipal = (verified = false) => ({
+    email: 'master@masterplay.local', mfaVerifiedAt: verified ? new Date() : null, mustChangePassword: true,
+  }) as Principal;
+  const unlockedPrincipal = (verified = true) => ({
+    email: 'master@masterplay.local', mfaVerifiedAt: verified ? new Date() : null, mustChangePassword: false,
+  }) as Principal;
+
+  it('blocks every protected route until the initial password is changed', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const { instance } = guard(false, forcedPrincipal(false));
+    for (const [method, path] of [
+      ['GET', '/api/v1/events'],
+      ['GET', '/api/v1/organizers'],
+      ['POST', '/api/v1/events'],
+      ['GET', '/api/v1/audit'],
+      ['POST', '/api/v1/coupons'],
+      ['GET', '/api/v1/public/marketplace'], // auth-class, but still blocked by the forced gate
+    ] as const) {
+      await expect(instance.canActivate(context(method, path, 'token'))).rejects.toMatchObject({
+        status: 403, code: 'PASSWORD_CHANGE_REQUIRED',
+      });
+    }
+  });
+
+  it('allows only the forced-change allowlist while mustChangePassword is set', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    const { instance } = guard(false, forcedPrincipal(false));
+    await expect(instance.canActivate(context('GET', '/api/v1/auth/session', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/password', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/logout', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/session/refresh', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/enroll', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/confirm', 'token'))).resolves.toBe(true);
+    await expect(instance.canActivate(context('POST', '/api/v1/auth/mfa/verify', 'token'))).resolves.toBe(true);
+  });
+
+  it('blocks protected routes in homologação mode while mustChangePassword is set', async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    const { instance } = guard(false, forcedPrincipal(true));
+    await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
+      code: 'PASSWORD_CHANGE_REQUIRED',
+    });
+    await expect(instance.canActivate(context('GET', '/api/v1/auth/session', 'token'))).resolves.toBe(true);
+  });
+
+  it('does not impose the forced gate once the password has been changed', async () => {
+    process.env.HOMOLOGACAO_MODE = 'false';
+    const { instance } = guard(false, unlockedPrincipal(true));
+    await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).resolves.toBe(true);
+  });
+});

@@ -4,7 +4,7 @@ import type { Principal } from './principal';
 
 function principal(overrides: Partial<Principal> = {}): Principal {
   return {
-    id: 'user-a', email: 'a@jp2.local', fullName: 'A', status: 'ACTIVE', mfaEnabled: true,
+    id: 'user-a', email: 'a@jp2.local', fullName: 'A', status: 'ACTIVE', mfaEnabled: true, mustChangePassword: false,
     sessionId: 'session-a', sessionExpiresAt: new Date(), mfaVerifiedAt: new Date(), csrfTokenHash: 'hash', sessionTokenHash: 'token-hash',
     roles: [{ code: 'organizer_scope', profileType: 'ORGANIZER', scope: 'ORGANIZER', organizerId: 'org-a' }],
     profileTypes: ['ORGANIZER'], organizerIds: ['org-a'], isInternal: false,

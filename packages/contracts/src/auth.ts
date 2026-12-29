@@ -12,6 +12,11 @@ export const mfaCodeSchema = z.object({
 
 export const refreshSchema = z.object({}).strict();
 
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(12).max(128),
+  newPassword: z.string().min(12).max(128),
+}).strict();
+
 export const sessionResponseSchema = z.object({
   user: z.object({
     id: z.string().uuid(),
@@ -31,9 +36,11 @@ export const sessionResponseSchema = z.object({
   })),
   mfaRequired: z.boolean(),
   mfaEnrollmentRequired: z.boolean(),
+  passwordChangeRequired: z.boolean(),
   expiresAt: z.string().datetime({ offset: true }),
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;
 export type MfaCodeInput = z.infer<typeof mfaCodeSchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 export type SessionResponse = z.infer<typeof sessionResponseSchema>;

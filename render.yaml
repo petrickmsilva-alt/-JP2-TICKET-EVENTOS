@@ -48,6 +48,10 @@ services:
       - {key: HOMOLOGACAO_MODE, value: "true"}
       - {key: HOMOLOGACAO_SEED, value: "true"}
       - {key: HOMOLOGACAO_MASTER_PASSWORD, sync: false}
+      # The only identity the homologação allows: set these as Render secrets.
+      # The repository, docs and smoke scripts never carry the real address.
+      - {key: HOMOLOGACAO_MASTER_EMAIL, sync: false}
+      - {key: HOMOLOGACAO_MASTER_NAME, sync: false}
       - {key: SEED_DEV_USERS, value: "false"}
       - {key: ENABLE_REAL_APPROVALS, value: "false"}
       - {key: PAYMENT_RECONCILIATION_INTERVAL_MS, value: "0"}
