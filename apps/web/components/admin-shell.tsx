@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 export interface AdminModule {
   id: string;
   label: string;
-  /** Anchor target ("#overview") or a real route ("/organizador"). */
+  /** Real route ("/admin/organizers") — never an anchor. */
   href: string;
   icon: string;
   /** Sidebar group label — rendered as a small section label. */
@@ -23,12 +23,11 @@ interface AdminShellProps {
   title: string;
   subtitle?: string | undefined;
   children: ReactNode;
-  user: { fullName: string; email: string; profileTypes: string[] };
   onLogout: () => void;
   onLogoutBusy?: boolean | undefined;
   modules?: AdminModule[] | undefined;
-  activeId?: string | undefined;
-  onNavigate?: (id: string) => void | undefined;
+  /** Environment chip rendered next to the logout action (never in the nav identity). */
+  environmentChip?: ReactNode | undefined;
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -37,23 +36,24 @@ const STATUS_BADGE: Record<string, string> = {
 };
 
 /**
- * SaaS-style admin shell: black topbar + grouped module sidebar + main canvas.
- * Honesty is the feature: modules without backend/permission are visibly
- * marked — a "Em breve" module is never rendered as if it worked.
+ * Enterprise admin shell — persistent dark sidebar + independent pages.
+ * The sidebar groups modules by category (Operação / Governança / Roadmap),
+ * highlights the active page from the route and keeps the soon/denied state honest.
+ * Collapses on desktop (icon rail) and slides in from the left on mobile.
  */
 export function AdminShell({
   title,
   subtitle,
   children,
-  user,
   onLogout,
   onLogoutBusy,
   modules,
-  activeId,
-  onNavigate,
+  environmentChip,
 }: AdminShellProps) {
   const pathname = usePathname();
   const list = modules ?? [];
+  const [collapsed, setCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const groups: Array<{ label: string; items: AdminModule[] }> = [];
   for (const module of list) {
@@ -64,43 +64,44 @@ export function AdminShell({
   }
 
   const isActive = (module: AdminModule) => {
-    if (module.href.startsWith('#')) return activeId === module.id;
     if (module.href === '/admin') return pathname === '/admin';
-    return pathname.startsWith(module.href);
-  };
-
-  const navigate = (module: AdminModule) => {
-    if (module.status === 'soon' || module.status === 'permission-denied') return;
-    onNavigate?.(module.id);
-    if (module.href.startsWith('#')) {
-      const target = document.getElementById(module.id);
-      if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        window.history.replaceState(null, '', `#${module.id}`);
-      }
-    }
+    return pathname === module.href || pathname.startsWith(`${module.href}/`);
   };
 
   const realCount = list.filter((module) => module.status !== 'soon' && module.status !== 'permission-denied').length;
   const soonCount = list.filter((module) => module.status === 'soon').length;
 
+  const closeDrawer = () => setDrawerOpen(false);
+
   return (
-    <div className="mp-admin-shell">
+    <div className={`mp-admin-shell${collapsed ? ' is-collapsed' : ''}`}>
       <header className="mp-admin-topbar">
         <div className="mp-admin-topbar-inner">
-          <Link href="/" aria-label="Master PlayX — Página inicial" className="mp-admin-brand">
-            <img src="/media/brand/masterplayx-logo.webp" alt="" width={1200} height={630} />
-          </Link>
+          <button
+            type="button"
+            className="mp-admin-mobile-toggle"
+            aria-label="Abrir menu de navegação"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+          </button>
+          <button
+            type="button"
+            className="mp-admin-collapse-toggle"
+            aria-label={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? '»' : '«'}
+          </button>
           <div className="mp-admin-topbar-context">
             <p className="mp-admin-eyebrow">Painel administrativo</p>
             <h1 className="mp-admin-topbar-title">{title}</h1>
             {subtitle && <p className="mp-admin-topbar-sub">{subtitle}</p>}
           </div>
-          <div className="mp-admin-user">
-            <div className="mp-admin-user-meta">
-              <strong>{user.fullName}</strong>
-              <span>{user.email}</span>
-            </div>
+          <div className="mp-admin-topbar-right">
+            {environmentChip}
             <button type="button" className="mp-admin-logout" disabled={onLogoutBusy} onClick={onLogout}>
               {onLogoutBusy ? 'Saindo…' : 'Sair'}
             </button>
@@ -108,8 +109,18 @@ export function AdminShell({
         </div>
       </header>
 
+      {drawerOpen ? <div className="mp-admin-drawer-overlay" aria-hidden="true" onClick={closeDrawer} /> : null}
+
       <div className="mp-admin-body">
-        <aside className="mp-admin-sidebar" aria-label="Módulos do painel">
+        <aside className={`mp-admin-sidebar${drawerOpen ? ' is-open' : ''}`} aria-label="Módulos do painel">
+          <button type="button" className="mp-admin-mobile-close" aria-label="Fechar menu de navegação" onClick={closeDrawer}>×</button>
+          <Link href="/" aria-label="Master PlayX — Página inicial" className="mp-admin-brand">
+            <img src="/media/brand/masterplayx-logo.webp" alt="" width={72} height={40} />
+            <span className="mp-admin-brand-text">
+              <strong>Master PlayX</strong>
+              <small>Painel administrativo</small>
+            </span>
+          </Link>
           <nav aria-label="Módulos">
             {groups.map((group) => (
               <div key={group.label} className="mp-admin-nav-group">
@@ -128,28 +139,19 @@ export function AdminShell({
                     );
                     return (
                       <li key={module.id}>
-                        {module.href.startsWith('#') ? (
-                          <button
-                            type="button"
-                            className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
-                            aria-current={active ? 'true' : undefined}
-                            aria-disabled={disabled || undefined}
-                            disabled={disabled}
-                            onClick={() => navigate(module)}
-                          >
-                            {content}
-                          </button>
-                        ) : (
-                          <Link
-                            href={module.href}
-                            className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
-                            aria-current={active ? 'page' : undefined}
-                            aria-disabled={disabled || undefined}
-                            onClick={() => navigate(module)}
-                          >
-                            {content}
-                          </Link>
-                        )}
+                        <Link
+                          href={disabled ? '#' : module.href}
+                          aria-label={module.label}
+                          className={`mp-admin-nav-link${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}`}
+                          aria-current={active ? 'page' : undefined}
+                          aria-disabled={disabled || undefined}
+                          onClick={(event) => {
+                            if (disabled) event.preventDefault();
+                            closeDrawer();
+                          }}
+                        >
+                          {content}
+                        </Link>
                       </li>
                     );
                   })}
@@ -158,12 +160,9 @@ export function AdminShell({
             ))}
           </nav>
           <div className="mp-admin-sidebar-foot">
-            <p>Legenda</p>
-            <ul>
-              <li>“Em breve” — módulo sem backend nesta versão</li>
-              <li>“Sem permissão” — bloqueado pelo servidor</li>
-            </ul>
-            <p className="mp-admin-sidebar-foot-note">{realCount} módulo(s) operacional(is){soonCount ? ` · ${soonCount} ainda indisponível(is)` : ''} — contados exatamente como aparecem nesta página.</p>
+            <p className="mp-admin-sidebar-foot-note">
+              {realCount} módulo(s) operacional(is){soonCount ? ` · ${soonCount} ainda indisponível(is)` : ''}
+            </p>
           </div>
         </aside>
 
