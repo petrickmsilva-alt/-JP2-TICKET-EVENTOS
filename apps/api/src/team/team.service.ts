@@ -1,0 +1,458 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { argon2id, hash } from 'argon2';
+import type { CreateTeamInviteInput, ListTeamInvitesQuery, TeamAcceptInput } from '@jp2/contracts';
+import { AuditService } from '../audit/audit.service';
+import { ApiException } from '../common/api-exception';
+import { conflict, forbidden, notFound, unprocessable } from '../common/domain';
+import type { RequestContext } from '../common/request-context';
+import { DatabaseService } from '../database/database.service';
+import { AuthorizationService } from '../identity/authorization.service';
+import { hashToken, safeEqual } from '../identity/token';
+import { RateLimitService } from '../rate-limit/rate-limit.service';
+import { teamProfileByCode, teamRoleCodeFor } from './team-profiles';
+
+const INVITE_TTL_HOURS = Number(process.env.TEAM_INVITE_TTL_HOURS ?? 168); // 7 days
+const INVITE_TTL_SECONDS = INVITE_TTL_HOURS * 3600;
+
+function inviteToken(id: string): { token: string; hash: string } {
+  const secret = randomBytes(32).toString('base64url');
+  return { token: `${id}.${secret}`, hash: hashToken(secret) };
+}
+
+function secretOf(token: string): string {
+  const separator = token.indexOf('.');
+  if (separator <= 0) throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+  const secret = token.slice(separator + 1);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+  return secret;
+}
+
+function effectiveStatus(invite: { status: string; expiresAt: Date }): string {
+  if (invite.status === 'PENDING' && invite.expiresAt <= new Date()) return 'EXPIRED';
+  return invite.status;
+}
+
+/**
+ * Team management — invite, consult, status, revert/revoke, change-profile,
+ * suspend/restore/revoke-access and audit history. Implemented strictly around
+ * the real RBAC pipeline: profiles are explicit subsets of the permission
+ * catalog, grants live as UserRole rows (never a broad master grant), and
+ * every mutation is written to audit.
+ *
+ * The plaintext invite token is returned ONCE at creation time and is never
+ * persisted, logged or included in any response afterwards — only its SHA-256
+ * hash is stored. The sócio sets their own password and MFA at acceptance:
+ * no fixed passwords, no invented emails, no duplicated director credentials.
+ */
+@Injectable()
+export class TeamService {
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly authorization: AuthorizationService,
+    private readonly audit: AuditService,
+    private readonly rateLimit: RateLimitService,
+  ) {}
+
+  // ---------- Diretor-side reads ----------
+
+  async listInvites(context: RequestContext, filter: ListTeamInvitesQuery): Promise<{ items: Array<Record<string, unknown>> }> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.read');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const invites = await tx.teamInvite.findMany({
+        where: { ...(filter.status ? { status: filter.status } : {}) },
+        orderBy: { createdAt: 'desc' }, take: filter.limit,
+      });
+      return { items: invites.map((invite) => this.publicInvite(invite)) };
+    });
+  }
+
+  async getInvite(context: RequestContext, id: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.read');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const invite = await tx.teamInvite.findUnique({ where: { id } });
+      if (!invite) notFound();
+      return this.publicInvite(invite);
+    });
+  }
+
+  async getInviteHistory(context: RequestContext, id: string): Promise<{ items: Array<Record<string, unknown>> }> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.read');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const invite = await tx.teamInvite.findUnique({ where: { id } });
+      if (!invite) notFound();
+      const entries = await tx.$queryRaw<Array<{ id: string; action: string; entity_type: string; entity_id: string | null; actor_user_id: string; created_at: Date }>>`
+        SELECT "id"::text AS "id", "action", "entity_type", "entity_id"::text AS "entity_id", "actor_user_id"::text AS "actor_user_id", "created_at"
+        FROM "audit_logs"
+        WHERE "entity_type" = 'team_invite' AND "entity_id" = ${id}::uuid
+        ORDER BY "created_at" DESC
+        LIMIT 50`;
+      return { items: entries.map((entry) => ({
+        id: entry.id, action: entry.action, entityType: entry.entity_type,
+        entityId: entry.entity_id, actorUserId: entry.actor_user_id, createdAt: entry.created_at.toISOString(),
+      })) };
+    });
+  }
+
+  async listMembers(context: RequestContext, profile?: string): Promise<{ items: Array<Record<string, unknown>> }> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.read');
+    if (profile && !teamProfileByCode(profile)) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const roles = await tx.role.findMany({
+        where: { code: { startsWith: 'TEAM_' }, scope: 'GLOBAL' },
+        select: { id: true, code: true, name: true, profileType: true, scope: true },
+      });
+      const roleIds = roles.map((role) => role.id);
+      const userRoles = await tx.userRole.findMany({
+        where: { roleId: { in: roleIds }, revokedAt: null, user: { status: 'ACTIVE' } },
+        include: { role: true, user: true },
+      });
+      const roleById = new Map(roles.map((role) => [role.id, role]));
+      const visible = userRoles.filter((userRole) => {
+        if (!profile) return true;
+        const role = roleById.get(userRole.roleId);
+        return role?.code === teamRoleCodeFor(profile);
+      });
+      return { items: visible.map((userRole) => ({
+        id: userRole.user.id,
+        email: userRole.user.email,
+        fullName: userRole.user.fullName,
+        status: userRole.user.status,
+        profile: this.profileFromRoleCode(userRole.role.code),
+        roleCode: userRole.role.code,
+        grantedAt: userRole.grantedAt.toISOString(),
+        mfaEnabled: userRole.user.mfaEnabled,
+        lastLoginAt: userRole.user.lastLoginAt?.toISOString() ?? null,
+      })) };
+    });
+  }
+
+  async listSuspendedMembers(context: RequestContext): Promise<{ items: Array<Record<string, unknown>> }> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.read');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const roles = await tx.role.findMany({ where: { code: { startsWith: 'TEAM_' } }, select: { id: true, code: true } });
+      const suspended = await tx.user.findMany({
+        where: {
+          status: 'SUSPENDED',
+          userRoles: { some: { roleId: { in: roles.map((role) => role.id) }, revokedAt: null } },
+        },
+        orderBy: { email: 'asc' }, take: 100,
+      });
+      return { items: suspended.map((user) => ({
+        id: user.id, email: user.email, fullName: user.fullName, status: user.status,
+      })) };
+    });
+  }
+
+  // ---------- Diretor-side invites ----------
+
+  async createInvite(context: RequestContext, input: CreateTeamInviteInput): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    if (!principal.profileTypes.includes('MASTER_ADMIN')) {
+      // Only the Diretor (MASTER_ADMIN profile) can create invites — a sócio
+      // can never grant other sócios access.
+      forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can invite team members');
+    }
+    this.authorization.assert(principal, 'identity.users.manage');
+    const profileDef = teamProfileByCode(input.profile);
+    if (!profileDef) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
+
+    return this.database.withPrincipal(principal, async (tx) => {
+      const existing = await tx.teamInvite.findUnique({ where: { emailNormalized: input.email } });
+      if (existing && existing.status === 'PENDING') {
+        throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ALREADY_PENDING', 'An invite for this email is already pending');
+      }
+      const id = randomUUID();
+      const { token, hash } = inviteToken(id);
+      const invite = await tx.teamInvite.create({ data: {
+        id,
+        email: input.email,
+        emailNormalized: input.email,
+        profile: input.profile,
+        tokenHash: hash,
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + INVITE_TTL_SECONDS * 1000),
+        invitedById: principal.id,
+      } });
+      await this.audit.record(tx, principal, {
+        action: 'team.invite.created', entityType: 'team_invite', entityId: invite.id,
+        after: { email: invite.email, profile: invite.profile, expiresAt: invite.expiresAt.toISOString() },
+        correlationId: context.correlationId,
+      });
+      return {
+        invite: this.publicInvite(invite),
+        token,
+        ttlHours: INVITE_TTL_HOURS,
+        deliveryNote: 'The invite token is returned once and never stored. It must be delivered to the sócio out-of-band (handover or another trusted channel); it is not logged or e-mailed by this service.',
+      };
+    });
+  }
+
+  async revokeInvite(context: RequestContext, id: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.manage');
+    if (!principal.profileTypes.includes('MASTER_ADMIN')) {
+      forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can revoke team invites');
+    }
+    return this.database.withPrincipal(principal, async (tx) => {
+      const invite = await tx.teamInvite.findUnique({ where: { id } });
+      if (!invite) notFound();
+      if (invite.status !== 'PENDING') conflict('INVITE_NOT_PENDING', 'Only pending invites can be revoked');
+      const revoked = await tx.teamInvite.update({ where: { id }, data: {
+        status: 'REVOKED', revokedAt: new Date(), revokedById: principal.id,
+      } });
+      await this.audit.record(tx, principal, {
+        action: 'team.invite.revoked', entityType: 'team_invite', entityId: revoked.id,
+        after: { status: 'REVOKED' }, correlationId: context.correlationId,
+      });
+      return this.publicInvite(revoked);
+    });
+  }
+
+  // ---------- Accept (public, no session) ----------
+
+  async acceptInvite(metadata: { ip: string; correlationId: string }, input: TeamAcceptInput): Promise<Record<string, unknown>> {
+    await this.rateLimit.consume(`team:accept:ip:${metadata.ip}`, 10, 60 * 60);
+    const secret = secretOf(input.token);
+    const expectedHash = hashToken(secret);
+
+    // Never echo whether a token exists — the 401 is generic.
+    return this.database.withAnonymous(async (tx) => {
+      const invite = await tx.teamInvite.findFirst({ where: { tokenHash: expectedHash } });
+      if (!invite || !safeEqual(expectedHash, invite.tokenHash)) {
+        throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+      }
+
+      if (invite.status !== 'PENDING') {
+        throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ALREADY_USED', 'This invite has already been accepted or revoked');
+      }
+      const now = new Date();
+      if (invite.expiresAt <= now) {
+        await tx.teamInvite.update({ where: { id: invite.id }, data: { status: 'EXPIRED' } });
+        throw new ApiException(HttpStatus.GONE, 'INVITE_EXPIRED', 'This invite has expired');
+      }
+
+      const existingUser = await tx.user.findUnique({ where: { emailNormalized: invite.emailNormalized } });
+      if (existingUser) {
+        throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ACCOUNT_EXISTS', 'An account already exists for this email — no invite can be accepted');
+      }
+
+      const profileDef = teamProfileByCode(invite.profile);
+      if (!profileDef) throw new Error(`Unknown team profile ${invite.profile}`);
+      const passwordHash = await hash(input.password, {
+        type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+      });
+
+      const user = await tx.user.create({ data: {
+        email: invite.email,
+        emailNormalized: invite.emailNormalized,
+        fullName: input.fullName,
+        passwordHash,
+        status: 'ACTIVE',
+        mfaEnabled: false,
+        mustChangePassword: false,
+      } });
+      const roleCode = teamRoleCodeFor(invite.profile);
+      let role = await tx.role.findUnique({ where: { code: roleCode } });
+      if (!role) {
+        role = await tx.role.create({ data: {
+          code: roleCode,
+          name: profileDef.name,
+          profileType: 'INTERNAL_OPERATOR',
+          scope: 'GLOBAL',
+          isSystem: true,
+        } });
+        const permissions = await tx.permission.findMany({ where: { code: { in: [...profileDef.permissionCodes] } } });
+        if (permissions.length !== profileDef.permissionCodes.length) {
+          throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_INVALID', 'Team profile contains an unknown permission code');
+        }
+        for (const permission of permissions) {
+          await tx.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        }
+      }
+
+      await tx.userRole.create({ data: {
+        userId: user.id,
+        roleId: role.id,
+        grantedBy: invite.invitedById,
+        grantedAt: now,
+      } });
+
+      await tx.teamInvite.update({ where: { id: invite.id }, data: {
+        status: 'ACCEPTED', acceptedById: user.id, acceptedAt: now,
+      } });
+
+      // Manual audit insert — the actor is the accepted user (mirrors the register flow).
+      await tx.$executeRaw`
+        INSERT INTO "audit_logs" (
+          "id", "actor_user_id", "organizer_id", "action", "entity_type", "entity_id", "correlation_id"
+        ) VALUES (
+          gen_random_uuid(), ${user.id}::uuid, NULL, 'team.invite.accepted',
+          'user', ${user.id}::uuid, ${metadata.correlationId}::uuid
+        )`;
+
+      return {
+        id: user.id,
+        email: user.email,
+        profile: invite.profile,
+        mustChangePassword: false,
+        mfaRequired: true,
+      };
+    });
+  }
+
+  // ---------- Diretor-side member actions ----------
+
+  async suspendMember(context: RequestContext, userId: string, reason: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.manage');
+    if (!principal.profileTypes.includes('MASTER_ADMIN')) {
+      forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can suspend team members');
+    }
+    if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) notFound();
+      await this.assertTeamMemberInTransaction(tx, userId);
+      if (user.status === 'SUSPENDED') conflict('TEAM_ALREADY_SUSPENDED', 'This member is already suspended');
+      await tx.user.update({ where: { id: userId }, data: { status: 'SUSPENDED' } });
+      await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await this.audit.record(tx, principal, {
+        action: 'team.access.suspended', entityType: 'user', entityId: userId,
+        after: { status: 'SUSPENDED', reason }, correlationId: context.correlationId,
+      });
+      return { id: user.id, status: 'SUSPENDED' };
+    });
+  }
+
+  async revokeAccess(context: RequestContext, userId: string, reason: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.manage');
+    if (!principal.profileTypes.includes('MASTER_ADMIN')) {
+      forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can revoke team access');
+    }
+    if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) notFound();
+      await this.assertTeamMemberInTransaction(tx, userId);
+      const revoked = await tx.userRole.updateMany({
+        where: { userId, revokedAt: null, role: { code: { startsWith: 'TEAM_' } } },
+        data: { revokedAt: new Date(), revokedBy: principal.id },
+      });
+      if (revoked.count === 0) conflict('TEAM_ACCESS_ALREADY_REVOKED', 'This member already has no active team access');
+      await tx.user.update({ where: { id: userId }, data: { status: 'REVOKED' } });
+      await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await this.audit.record(tx, principal, {
+        action: 'team.access.revoked', entityType: 'user', entityId: userId,
+        after: { status: 'REVOKED', reason }, correlationId: context.correlationId,
+      });
+      return { id: user.id, status: 'REVOKED' };
+    });
+  }
+
+  async restoreMember(context: RequestContext, userId: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.manage');
+    if (!principal.profileTypes.includes('MASTER_ADMIN')) {
+      forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can restore team access');
+    }
+    if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) notFound();
+      await this.assertTeamMemberInTransaction(tx, userId);
+      if (user.status !== 'SUSPENDED') conflict('TEAM_NOT_SUSPENDED', 'Only suspended members can be restored');
+      await tx.user.update({ where: { id: userId }, data: { status: 'ACTIVE' } });
+      await this.audit.record(tx, principal, {
+        action: 'team.access.restored', entityType: 'user', entityId: userId,
+        after: { status: 'ACTIVE' }, correlationId: context.correlationId,
+      });
+      return { id: user.id, status: 'ACTIVE' };
+    });
+  }
+
+  async changeProfile(context: RequestContext, userId: string, profile: string): Promise<Record<string, unknown>> {
+    const { principal } = context;
+    this.authorization.assert(principal, 'identity.users.manage');
+    if (!principal.profileTypes.includes('MASTER_ADMIN')) {
+      forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can change a team member profile');
+    }
+    if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    const profileDef = teamProfileByCode(profile);
+    if (!profileDef) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
+    return this.database.withPrincipal(principal, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) notFound();
+      await this.assertTeamMemberInTransaction(tx, userId);
+      if (user.status !== 'ACTIVE') conflict('TEAM_ACCESS_NOT_ACTIVE', 'Changing a profile is only available to active members');
+      await tx.userRole.updateMany({
+        where: { userId, revokedAt: null, role: { code: { startsWith: 'TEAM_' } } },
+        data: { revokedAt: new Date(), revokedBy: principal.id },
+      });
+      const roleCode = teamRoleCodeFor(profile);
+      let role = await tx.role.findUnique({ where: { code: roleCode } });
+      if (!role) {
+        role = await tx.role.create({ data: {
+          code: roleCode, name: profileDef.name, profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL', isSystem: true,
+        } });
+        const permissions = await tx.permission.findMany({ where: { code: { in: [...profileDef.permissionCodes] } } });
+        if (permissions.length !== profileDef.permissionCodes.length) {
+          throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_INVALID', 'Team profile contains an unknown permission code');
+        }
+        for (const permission of permissions) {
+          await tx.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        }
+      }
+      await tx.userRole.create({ data: {
+        userId, roleId: role.id, grantedBy: principal.id, grantedAt: new Date(),
+      } });
+      await this.audit.record(tx, principal, {
+        action: 'team.access.profile.changed', entityType: 'user', entityId: userId,
+        after: { profile }, correlationId: context.correlationId,
+      });
+      return { id: user.id, profile, roleCode };
+    });
+  }
+
+  // ---------- helpers ----------
+
+  private publicInvite(invite: {
+    id: string; email: string; profile: string; status: string; expiresAt: Date;
+    createdAt: Date; acceptedAt: Date | null; revokedAt: Date | null; invitedById: string;
+  }): Record<string, unknown> {
+    return {
+      id: invite.id,
+      email: invite.email,
+      profile: invite.profile,
+      status: effectiveStatus(invite),
+      expiresAt: invite.expiresAt.toISOString(),
+      createdAt: invite.createdAt.toISOString(),
+      acceptedAt: invite.acceptedAt?.toISOString() ?? null,
+      revokedAt: invite.revokedAt?.toISOString() ?? null,
+      invitedById: invite.invitedById,
+    };
+  }
+
+  /** Only sócios granted through the team module can be suspended/revoked. */
+  /** Only sócios granted through the team module can be suspended/revoked. */
+  private async assertTeamMemberInTransaction(tx: import('@jp2/database').Prisma.TransactionClient, userId: string): Promise<void> {
+    const teamRole = await tx.userRole.findFirst({
+      where: { userId, revokedAt: null, role: { code: { startsWith: 'TEAM_' } } },
+      include: { role: true },
+    });
+    if (!teamRole) conflict('TEAM_NOT_A_MEMBER', 'This user is not a team member');
+  }
+
+  private profileFromRoleCode(roleCode: string): string | null {
+    const match = roleCode.match(/^TEAM_(.+)$/);
+    if (!match) return null;
+    const candidate = match[1] ?? null;
+    return candidate && teamProfileByCode(candidate) ? candidate : null;
+  }
+}

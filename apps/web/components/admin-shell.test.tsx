@@ -74,6 +74,15 @@ describe('AdminShell — módulos e honestidade', () => {
     expect(html).toContain('Fechar menu de navegação');
   });
 
+  it('renders a VER SITE action that opens the public site in a new tab', () => {
+    const html = renderToStaticMarkup(shell(<p>conteúdo</p>));
+    const link = html.match(/<a[^>]*class="mp-admin-site-link"[^>]*>/);
+    expect(link).not.toBeNull();
+    expect(link![0]).toContain('target="_blank"');
+    expect(link![0]).toContain('href="/"');
+    expect(html).toContain('VER SITE');
+  });
+
   it('renders the environment chip when provided', () => {
     const html = renderToStaticMarkup(shell(<p>conteúdo</p>, { environmentChip: <span>HOMOLOGAÇÃO</span> }));
     expect(html).toContain('HOMOLOGAÇÃO');

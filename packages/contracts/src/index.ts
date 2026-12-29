@@ -11,6 +11,7 @@ export * from './marketing';
 export * from './onboarding';
 export * from './kyc';
 export * from './crm';
+export * from './team';
 
 export interface ApiProblem {
   type: string;

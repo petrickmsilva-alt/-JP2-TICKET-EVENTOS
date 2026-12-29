@@ -64,6 +64,8 @@ model User {
   payoutAccountHistory  PayoutAccountHistory[] @relation("PayoutAccountHistoryActor")
   marketplaceFavorites MarketplaceFavorite[]
   newsletterPreferences NewsletterPreference[]
+  teamInvitesSent TeamInvite[] @relation("TeamInviteInviter")
+  teamInvitesAccepted TeamInvite[] @relation("TeamInviteAcceptedBy")
 
   @@map("users")
 }
@@ -1298,4 +1300,26 @@ model CrmInteraction {
   @@index([campaignId])
   @@index([organizerId, createdAt])
   @@map("crm_interactions")
+}
+
+model TeamInvite {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String
+  emailNormalized String    @unique @map("email_normalized")
+  profile         String
+  tokenHash       String    @map("token_hash")
+  status          String    @default("PENDING")
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  invitedById     String    @map("invited_by") @db.Uuid
+  acceptedById    String?   @map("accepted_by") @db.Uuid
+  acceptedAt      DateTime? @map("accepted_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedById     String?   @map("revoked_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  invitedBy       User      @relation("TeamInviteInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedBy      User?     @relation("TeamInviteAcceptedBy", fields: [acceptedById], references: [id], onDelete: Restrict)
+
+  @@index([status, emailNormalized])
+  @@map("team_invites")
 }

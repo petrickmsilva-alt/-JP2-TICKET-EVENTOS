@@ -50,7 +50,8 @@ export interface SchemaObject {
 
 export type KnownPendingEffect =
   | { kind: 'column'; table: string; column: string }
-  | { kind: 'function'; schema: string; name: string; identity: string };
+  | { kind: 'function'; schema: string; name: string; identity: string }
+  | { kind: 'table'; table: string };
 
 export interface KnownPendingMigration {
   effect: KnownPendingEffect;
@@ -72,6 +73,9 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
       name: 'jp2_change_password',
       identity: 'p_user_id uuid, p_password_hash text',
     },
+  },
+  '20261229100000_team_invites': {
+    effect: { kind: 'table', table: 'team_invites' },
   },
 };
 
@@ -271,11 +275,14 @@ function preStateInventory(
 ): SchemaInventory {
   if (pending.length === 0) return inventory;
   const routines = new Map(inventory.routines);
+  const dropped = new Set<string>();
   for (const name of pending) {
     const effect = knownPending[name]?.effect;
     if (effect?.kind === 'function') routines.delete(`${effect.schema}.${effect.name}`);
+    if (effect?.kind === 'table') dropped.add(effect.table);
   }
-  return { ...inventory, routines };
+  const tables = dropped.size > 0 ? inventory.tables.filter((table) => !dropped.has(table)) : inventory.tables;
+  return { ...inventory, tables, routines };
 }
 
 /**
@@ -401,6 +408,18 @@ export async function validatePendingImpact(
           + 'The history and the schema disagree; no migration will be applied.',
         );
       }
+    } else if (effect.kind === 'table') {
+      const result = await client.query(
+        `SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = $1`,
+        [effect.table],
+      );
+      if (result.rows.length > 0) {
+        throw new Error(
+          `Migration ${name}: the expected effect is already present (table "${effect.table}" exists). `
+          + 'The history and the schema disagree; no migration will be applied.',
+        );
+      }
     } else {
       const result = await client.query(
         `SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -459,6 +478,7 @@ export async function verifyAppliedMigrations(
     const effect = knownPending[name]?.effect;
     if (!effect) continue;
     if (effect.kind === 'column') await verifyColumnPresent(client, name, effect);
+    else if (effect.kind === 'table') await verifyTablePresent(client, name, effect);
     else await verifyFunctionPresent(client, name, effect);
   }
 
@@ -507,6 +527,7 @@ export async function verifyAlreadyCurrent(
   for (const [name, known] of Object.entries(knownPending)) {
     const effect = known.effect;
     if (effect.kind === 'column') await verifyColumnPresent(client, name, effect);
+    else if (effect.kind === 'table') await verifyTablePresent(client, name, effect);
     else await verifyFunctionPresent(client, name, effect);
   }
 }
@@ -523,6 +544,21 @@ async function verifyColumnPresent(
   );
   if (result.rows.length !== 1) {
     throw new Error(`Pending migration ${migrationName}: expected column ${effect.table}.${effect.column} is missing after migration`);
+  }
+}
+
+async function verifyTablePresent(
+  client: Client,
+  migrationName: string,
+  effect: { table: string },
+): Promise<void> {
+  const result = await client.query(
+    `SELECT 1 FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_name = $1`,
+    [effect.table],
+  );
+  if (result.rows.length !== 1) {
+    throw new Error(`Pending migration ${migrationName}: expected table ${effect.table} is missing after migration`);
   }
 }
 

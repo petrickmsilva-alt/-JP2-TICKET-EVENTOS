@@ -24,7 +24,7 @@ describe('buildAdminModules', () => {
     const groups = modules.map((m) => m.group);
     expect(groups).toEqual([
       'Operação', 'Operação', 'Operação', 'Operação', 'Operação', 'Operação', 'Operação',
-      'Governança', 'Governança',
+      'Governança', 'Governança', 'Governança',
       'Roadmap', 'Roadmap', 'Roadmap', 'Roadmap',
     ]);
     expect(modules.find((m) => m.id === 'overview')).toMatchObject({ href: '/admin' });
@@ -36,6 +36,7 @@ describe('buildAdminModules', () => {
     expect(modules.find((m) => m.id === 'crm')).toMatchObject({ href: '/admin/crm' });
     expect(modules.find((m) => m.id === 'audit')).toMatchObject({ href: '/admin/audit' });
     expect(modules.find((m) => m.id === 'security')).toMatchObject({ href: '/admin/security' });
+    expect(modules.find((m) => m.id === 'team')).toMatchObject({ href: '/admin/team' });
   });
 
   it('marks modules permission-denied exactly when the session lacks the read permission', () => {
@@ -47,6 +48,7 @@ describe('buildAdminModules', () => {
     expect(byId.marketing?.status).toBe('permission-denied');
     expect(byId.finance?.status).toBe('permission-denied');
     expect(byId.audit?.status).toBe('permission-denied');
+    expect(byId.team?.status).toBe('permission-denied');
   });
 
   it('keeps crm and security active regardless of the readable permissions', () => {
@@ -54,6 +56,13 @@ describe('buildAdminModules', () => {
     const byId = Object.fromEntries(modules.map((m) => [m.id, m]));
     expect(byId.crm?.status).toBeUndefined();
     expect(byId.security?.status).toBeUndefined();
+  });
+
+  it('gates the team module behind identity.users.manage (Diretor-only)', () => {
+    const withManage = buildAdminModules(session(['identity.users.manage']));
+    const withReadOnly = buildAdminModules(session(['identity.users.read']));
+    expect(withManage.find((m) => m.id === 'team')?.status).toBeUndefined();
+    expect(withReadOnly.find((m) => m.id === 'team')?.status).toBe('permission-denied');
   });
 
   it('marks roadmap modules as soon and never presents them as working', () => {

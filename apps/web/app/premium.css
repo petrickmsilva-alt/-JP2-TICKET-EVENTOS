@@ -1045,3 +1045,29 @@
   .mp-permissions-list li { flex-wrap: wrap; gap: 6px; }
   .mp-page-actions { width: 100%; }
 }
+
+/* ---------- Equipe (mission 7) ---------- */
+.mp-team-tabs { display: flex; gap: 8px; margin: 4px 0 18px; border-bottom: 1px solid var(--mp-line); }
+.mp-team-tabs button { background: transparent; color: var(--mp-muted); box-shadow: none; padding: 10px 4px; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px; font-weight: 750; }
+.mp-team-tabs button:hover:not(:disabled) { transform: none; background: transparent; color: var(--mp-ink-2); }
+.mp-team-tabs button.is-active { color: var(--mp-accent); border-bottom-color: var(--mp-accent); }
+.mp-team-token { border: 1px solid color-mix(in srgb, var(--mp-champagne) 45%, transparent); background: var(--mp-champagne-soft); border-radius: var(--mp-radius); padding: clamp(16px, 2.5vw, 22px); box-shadow: var(--mp-shadow-sm); }
+.mp-team-token h3 { margin: 6px 0 8px; letter-spacing: -0.01em; }
+.mp-team-token-value { display: block; padding: 12px 14px; border-radius: 10px; background: #101426; color: #F3C56B; font-size: 0.82rem; overflow-wrap: anywhere; margin: 10px 0; border: 1px solid #2c3550; }
+.mp-team-create .mp-form-grid { grid-template-columns: 1fr 1fr; align-items: end; }
+.mp-team-create .mp-form-grid > button { align-self: end; }
+.mp-team-profile-switch { margin-top: 4px; font: inherit; padding: 6px 8px; border: 1px solid var(--mp-line-strong); border-radius: 8px; background: #fff; color: var(--mp-muted); font-size: 0.74rem; cursor: pointer; }
+.mp-team-member-actions { display: flex; flex-direction: column; gap: 6px; min-width: 210px; }
+.mp-team-reason { font: inherit; font-size: 0.78rem; padding: 6px 8px; border: 1px solid var(--mp-line-strong); border-radius: 8px; background: #fff; }
+.mp-team-member-actions button { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.78rem; padding: 7px 10px; }
+@media (max-width: 860px) {
+  .mp-team-create .mp-form-grid { grid-template-columns: 1fr; }
+  .mp-team-member-actions { min-width: 0; width: 100%; }
+}
+.mp-admin-site-link { display: inline-flex; align-items: center; gap: 7px; padding: 10px 16px; border-radius: 10px; background: rgb(255 255 255 / 0.06); border: 1px solid rgb(255 255 255 / 0.2); color: #F3C56B; font-weight: 800; font-size: 0.74rem; letter-spacing: 0.12em; text-decoration: none; transition: background 0.15s ease, border-color 0.15s ease; white-space: nowrap; }
+.mp-admin-site-link:hover { background: rgb(255 255 255 / 0.12); border-color: #F3C56B; color: #F3C56B; text-decoration: none; }
+.mp-admin-site-link:focus-visible { outline: 3px solid rgba(243, 197, 107, 0.5); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .mp-admin-site-link span { display: none; }
+  .mp-admin-site-link { padding: 10px 12px; }
+}

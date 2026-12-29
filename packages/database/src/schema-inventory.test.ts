@@ -10,7 +10,7 @@ import {
 describe('schema-inventory parsing', () => {
   it('derives every @@map table from schema.prisma', async () => {
     const inventory = await loadSchemaInventory();
-    expect(inventory.tables).toHaveLength(58);
+    expect(inventory.tables).toHaveLength(59);
     expect(inventory.tables).toContain('checkins');
     expect(inventory.tables).toContain('crm_segments');
     expect(inventory.tables).toContain('kyc_cases');
@@ -20,7 +20,7 @@ describe('schema-inventory parsing', () => {
 
   it('derives every official migration folder, sorted by name', async () => {
     const inventory = await loadSchemaInventory();
-    expect(inventory.migrationNames).toHaveLength(17);
+    expect(inventory.migrationNames).toHaveLength(18);
     expect(inventory.migrationNames).toContain('20261218000000_initial');
     expect(inventory.migrationNames).toContain('20261227000000_crm_intelligence');
     expect([...inventory.migrationNames].sort()).toEqual(inventory.migrationNames);
