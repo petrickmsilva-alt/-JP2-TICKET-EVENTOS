@@ -50,6 +50,32 @@ async function bootstrap() {
   };
 
   const { Client } = databaseRequire('pg');
+
+  // Mission 3: distinguish the existing-database cases BEFORE the dedicated
+  // empty-database check. Empty databases remain the Mission 2 flow. A
+  // compatible existing JP2 database (official history, known pending
+  // migrations) belongs to the controlled migration command — the dedicated
+  // bootstrap never applies pending migrations. Anything else falls through
+  // to the Mission 2 dedicated check unchanged (C stays blocked).
+  const { analyzeMigrationState } = databaseModule('homologacao-migration');
+  const inspectClient = new Client({ connectionString: withDatabaseSsl(adminUrl) });
+  await inspectClient.connect();
+  try {
+    const verdict = await analyzeMigrationState(inspectClient);
+    if (verdict.kind === 'pending_compatible') {
+      throw new Error(
+        `Existing JP2 database with ${verdict.pending.length} pending migration(s) (${verdict.pending.join(', ')}). `
+        + 'The controlled migration command (scripts/render/homologacao-migrate.mjs) applies those migrations; '
+        + 'the dedicated bootstrap is for empty databases.',
+      );
+    }
+    // Already current falls through to the Mission 2 dedicated check below:
+    // a dedicated, marker-verified database may continue normally; anything
+    // else (real data) is rejected by the dedicated preflight as C — unchanged.
+  } finally {
+    await inspectClient.end().catch(() => {});
+  }
+
   const lockClient = new Client({ connectionString: withDatabaseSsl(adminUrl) });
   await lockClient.connect();
   let locked = false;

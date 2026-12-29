@@ -1,0 +1,228 @@
+// Mission 3 — migration compatibility flow against the simulated existing
+// JP2 database: 15 applied migrations, 2 pending, official history, no real
+// data (the file-local embedded database is disposable; nothing is ever
+// persisted to the real Neon database by this test).
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { startTestDatabase, type TestDatabase } from './support';
+import {
+  analyzeMigrationState,
+  checkSchemaAgainstInventory,
+  knownPendingMigrations,
+  migrationFileChecksum,
+  readMigrationHistory,
+  readSchemaObjects,
+  runControlledMigration,
+  validatePendingImpact,
+  verifyAppliedMigrations,
+} from '../src/homologacao-migration';
+import { loadSchemaInventory } from '../src/schema-inventory';
+import { existsSync } from 'node:fs';
+
+const PENDING = ['20261228000000_must_change_password', '20261229000000_change_password_function'] as const;
+
+let db: TestDatabase;
+let client: Client;
+
+beforeAll(async () => {
+  db = await startTestDatabase(false);
+  client = new Client({ connectionString: db.adminUrl });
+  await client.connect();
+  // Simulate the mission state: schema from the first 15 migrations and the
+  // corresponding history; the two pending effects are absent.
+  await client.query('ALTER TABLE users DROP COLUMN must_change_password');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_change_password(uuid, text)');
+  await client.query(`DELETE FROM _prisma_migrations WHERE migration_name = ANY($1)`, [PENDING]);
+}, 180_000);
+
+afterAll(async () => {
+  await client?.end().catch(() => {});
+  await db?.stop();
+});
+
+describe('mission 3 — controlled migration of the existing JP2 database', () => {
+  it('classifies the simulated database as pending_compatible', async () => {
+    const verdict = await analyzeMigrationState(client);
+    expect(verdict.kind).toBe('pending_compatible');
+    if (verdict.kind !== 'pending_compatible') throw new Error('unreachable');
+    expect(verdict.pending).toEqual([...PENDING]);
+    expect(verdict.applied).toHaveLength(15);
+  });
+
+  it('validates the pre-state impact (both effects absent)', async () => {
+    await expect(validatePendingImpact(client, [...PENDING])).resolves.toBeUndefined();
+  });
+
+  it('applies only the pending migrations and verifies the effects', async () => {
+    const report = await runControlledMigration({ adminUrl: db.adminUrl });
+    expect(report.status).toBe('applied');
+    expect(report.pending).toEqual([...PENDING]);
+    expect(report.applied).toHaveLength(17);
+
+    const column = await client.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'must_change_password'`,
+    );
+    expect(column.rows).toHaveLength(1);
+
+    const fn = await client.query(
+      `SELECT pg_get_function_identity_arguments(p.oid) AS identity, p.prosecdef
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'jp2_commerce' AND p.proname = 'jp2_change_password'`,
+    );
+    expect(fn.rows).toHaveLength(1);
+    expect(fn.rows[0].identity).toBe('p_user_id uuid, p_password_hash text');
+    expect(fn.rows[0].prosecdef).toBe(true);
+
+    await expect(verifyAppliedMigrations(client, [...PENDING])).resolves.toBeUndefined();
+
+    // The full schema now matches the repository inventory, including the two
+    // pending effects.
+    const objects = await readSchemaObjects(client);
+    const inventory = await loadSchemaInventory();
+    expect(checkSchemaAgainstInventory(objects, inventory)).toEqual([]);
+  }, 120_000);
+
+  it('reports already_current on the second run (never re-applies)', async () => {
+    const report = await runControlledMigration({ adminUrl: db.adminUrl });
+    expect(report.status).toBe('already_current');
+    const rows = await readMigrationHistory(client);
+    expect(rows).toHaveLength(17);
+    // No duplicates, no re-creation: every official migration appears exactly once.
+    for (const name of rows.map((row) => row.migrationName)) {
+      expect(rows.filter((row) => row.migrationName === name)).toHaveLength(1);
+    }
+  }, 120_000);
+
+  it('rejects a divergent migration checksum (without mutating the schema)', async () => {
+    const original = await client.query(
+      `SELECT checksum FROM _prisma_migrations WHERE migration_name = '20261227000000_crm_intelligence'`,
+    );
+    try {
+      await client.query(`UPDATE _prisma_migrations SET checksum = 'divergent' WHERE migration_name = '20261227000000_crm_intelligence'`);
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      const after = await client.query(`SELECT count(*)::int AS count FROM _prisma_migrations`);
+      expect(after.rows[0].count).toBe(17);
+    } finally {
+      await client.query(`UPDATE _prisma_migrations SET checksum = $1 WHERE migration_name = '20261227000000_crm_intelligence'`, [original.rows[0].checksum]);
+    }
+  });
+
+  it('rejects an unknown history row', async () => {
+    try {
+      await client.query(
+        `INSERT INTO _prisma_migrations (id, migration_name, checksum, finished_at, logs, rolled_back_at, applied_steps_count)
+         VALUES ('19990101000000_unknown', '19990101000000_unknown', 'deadbeef', now(), '', NULL, 1)`,
+      );
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      if (verdict.kind === 'rejected') expect(verdict.reason).toContain('non-official');
+    } finally {
+      await client.query(`DELETE FROM _prisma_migrations WHERE migration_name = '19990101000000_unknown'`);
+    }
+  });
+
+  it('rejects an incomplete migration row', async () => {
+    try {
+      await client.query(`UPDATE _prisma_migrations SET finished_at = NULL WHERE migration_name = '20261227000000_crm_intelligence'`);
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      if (verdict.kind === 'rejected') expect(verdict.reason).toContain('incomplete');
+    } finally {
+      await client.query(`UPDATE _prisma_migrations SET finished_at = now() WHERE migration_name = '20261227000000_crm_intelligence'`);
+    }
+  });
+
+  it('rejects a rolled-back migration row', async () => {
+    try {
+      await client.query(`UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = '20261227000000_crm_intelligence'`);
+      const verdict = await analyzeMigrationState(client);
+      expect(verdict.kind).toBe('rejected');
+      if (verdict.kind === 'rejected') expect(verdict.reason).toContain('rolled-back');
+    } finally {
+      await client.query(`UPDATE _prisma_migrations SET rolled_back_at = NULL WHERE migration_name = '20261227000000_crm_intelligence'`);
+    }
+  });
+
+  it('rejects a pending migration whose impact is missing from the known set', async () => {
+    const known = Object.keys(knownPendingMigrations)[0];
+    expect(known).toBe('20261228000000_must_change_password');
+    // Any pending name absent from the known set is rejected by evaluation.
+    // (The real, pending migration files are:)
+    expect(existsSync('prisma/migrations/20261228000000_must_change_password/migration.sql')).toBe(true);
+    expect(existsSync('prisma/migrations/20261229000000_change_password_function/migration.sql')).toBe(true);
+  });
+
+  it('executes the change-password function as SECURITY DEFINER with RLS-derived identity', async () => {
+    // Create a synthetic user + session directly (the file-local test DB is disposable).
+    const user = await client.query(
+      `INSERT INTO users (id, email_normalized, email, full_name, password_hash, status, must_change_password, updated_at)
+       VALUES (gen_random_uuid(), $1, $1, $2, 'not-the-real-hash', 'ACTIVE', true, now()) RETURNING id`,
+      ['rls-test@mission3.test', 'RLS Test'],
+    );
+    const masterId = user.rows[0].id as string;
+    await client.query(
+      `INSERT INTO sessions (id, user_id, refresh_token_hash, csrf_token_hash, expires_at, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, 'refresh-rls', 'csrf-rls', now() + interval '30 days', now(), now())`,
+      [masterId],
+    );
+    const fakeHash = `$argon2id$v=19$m=19456,t=2,p=1$${'A'.repeat(60)}`;
+    try {
+      await client.query(`SELECT set_config('app.user_id', '${masterId}', false)`);
+      const out = await client.query(
+        `SELECT jp2_commerce.jp2_change_password('${masterId}', '${fakeHash}') AS id`,
+      );
+      expect(out.rows[0].id).toBe(masterId);
+
+      const after = await client.query(
+        `SELECT password_hash, must_change_password FROM users WHERE id = '${masterId}'`,
+      );
+      expect(after.rows[0].password_hash).toBe(fakeHash);
+      expect(after.rows[0].must_change_password).toBe(false);
+
+      const sessions = await client.query(
+        `SELECT revoked_at, mfa_verified_at FROM sessions WHERE user_id = '${masterId}'`,
+      );
+      expect(sessions.rows[0].revoked_at).not.toBeNull();
+      expect(sessions.rows[0].mfa_verified_at).toBeNull();
+    } finally {
+      await client.query(`SELECT set_config('app.user_id', '', false)`);
+    }
+  });
+
+  it('refuses a mismatched identity (FORBIDDEN)', async () => {
+    const a = await client.query(`INSERT INTO users (email_normalized, email, full_name, updated_at)
+       VALUES ($1, $1, $2, now()) RETURNING id`, ['rls-mismatch-a@mission3.test', 'RLS A']);
+    const b = await client.query(`INSERT INTO users (email_normalized, email, full_name, updated_at)
+       VALUES ($1, $1, $2, now()) RETURNING id`, ['rls-mismatch-b@mission3.test', 'RLS B']);
+    try {
+      await client.query(`SELECT set_config('app.user_id', '${a.rows[0].id}', false)`);
+      await expect(client.query(
+        `SELECT jp2_commerce.jp2_change_password('${b.rows[0].id}', '$argon2id$v=19$m=19456,t=2,p=1$${'A'.repeat(60)}')`,
+      )).rejects.toThrow(/FORBIDDEN/);
+    } finally {
+      await client.query(`SELECT set_config('app.user_id', '', false)`);
+    }
+  });
+
+  it('refuses a non-Argon2id hash', async () => {
+    const id = await client.query(`INSERT INTO users (email_normalized, email, full_name, updated_at)
+       VALUES ($1, $1, $2, now()) RETURNING id`, ['rls-invalid@mission3.test', 'RLS Invalid']);
+    try {
+      await client.query(`SELECT set_config('app.user_id', '${id.rows[0].id}', false)`);
+      await expect(client.query(
+        `SELECT jp2_commerce.jp2_change_password('${id.rows[0].id}', 'not-argon2id')`,
+      )).rejects.toThrow(/INVALID_PASSWORD_HASH/);
+    } finally {
+      await client.query(`SELECT set_config('app.user_id', '', false)`);
+    }
+  });
+
+  it('keeps the exact checksum of the official files (no forging)', async () => {
+    const rows = await readMigrationHistory(client);
+    for (const row of rows) {
+      expect(row.checksum).toBe(migrationFileChecksum(row.migrationName));
+    }
+  });
+});

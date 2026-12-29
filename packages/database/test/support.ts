@@ -39,7 +39,7 @@ async function run(command: string, args: string[], env: NodeJS.ProcessEnv): Pro
   if (code !== 0) throw new Error(`Command failed (${code}): ${command} ${args.join(' ')}\n${stdout}\n${stderr}`);
 }
 
-export async function startTestDatabase(seed = true): Promise<TestDatabase> {
+export async function startTestDatabase(seed = true, migrate = true): Promise<TestDatabase> {
   const port = await availablePort();
   const databaseDir = path.join(root, '.data', `vitest-${process.pid}-${randomUUID()}`);
   const password = 'jp2_embedded_test';
@@ -78,7 +78,7 @@ export async function startTestDatabase(seed = true): Promise<TestDatabase> {
       PRISMA_OFFLINE_STRICT: '1',
     };
     await run('corepack', ['pnpm', '--filter', '@jp2/permissions', 'build'], env);
-    await run(process.execPath, [path.join(root, 'scripts/prisma-offline.mjs'), 'migrate', 'deploy'], env);
+    if (migrate) await run(process.execPath, [path.join(root, 'scripts/prisma-offline.mjs'), 'migrate', 'deploy'], env);
     if (seed) await run('corepack', ['pnpm', '--filter', '@jp2/database', 'seed'], env);
     return { adminUrl, runtimeUrl, stop };
   } catch (error) {
