@@ -454,6 +454,107 @@ async function runSuite() {
     // The CLI never bypasses validation: it requires the official director
     // identity to be distinct from the legacy placeholder.
     if (!/must not point at the legacy placeholder/.test(source)) throw new Error('retire-legacy CLI must refuse an official identity that points at the placeholder');
+
+    // Secrets are redacted from any error output — no secret can leak to logs.
+    if (!/redact/.test(source) || !/import/.test(source)) throw new Error('retire-legacy CLI must redact errors via the shared redaction helper');
+  });
+
+  // --- Structural: the dedicated retirement workflow (Mission 3 recovery).
+  check('retire-legacy workflow: manual-only trigger, protected env, exclusive modes, no auto-chain, no secrets in logs', () => {
+    const workflowPath = path.join(root, '.github', 'workflows', 'homologacao-retire-legacy.yml');
+    if (!existsSync(workflowPath)) throw new Error('retire-legacy workflow is missing');
+    const yaml = parseYaml(readFileSync(workflowPath, 'utf8'));
+
+    // 1. workflow_dispatch ONLY — never automático em push/PR/schedule.
+    const on = yaml.on ?? yaml.true;
+    const triggers = on && typeof on === 'object' && !Array.isArray(on) ? Object.keys(on) : [];
+    if (triggers.length !== 1 || triggers[0] !== 'workflow_dispatch') {
+      throw new Error(`retire-legacy workflow must be workflow_dispatch ONLY (got triggers: ${triggers.join(', ')})`);
+    }
+
+    // 2. Inputs: mode (choice obrigatório) + reason (string obrigatório).
+    const dispatch = on.workflow_dispatch ?? {};
+    const mode = dispatch.inputs?.mode;
+    const reason = dispatch.inputs?.reason;
+    if (!mode || mode.type !== 'choice' || mode.required !== true) throw new Error('mode input must be a required choice');
+    if (!Array.isArray(mode.options) || mode.options.length !== 2
+      || !mode.options.includes('dry-run') || !mode.options.includes('confirm')) {
+      throw new Error('mode options must be exactly dry-run and confirm');
+    }
+    if (!reason || reason.type !== 'string' || reason.required !== true) throw new Error('reason input must be a required string');
+
+    // 3. Exactly two exclusive jobs in the protected environment, no auto-chain.
+    const jobs = yaml.jobs ?? {};
+    const names = Object.keys(jobs);
+    if (names.length !== 2) throw new Error(`retire-legacy workflow must have exactly two jobs (got: ${names.join(', ')})`);
+    for (const [jobName, job] of Object.entries(jobs)) {
+      if (job.environment !== 'homologacao-mission3') throw new Error(`${jobName} must declare the protected homologacao-mission3 environment`);
+      if (job.needs !== undefined) throw new Error(`${jobName} must not have needs (the dry-run never auto-triggers the confirm)`);
+      if (job['continue-on-error'] === true || job.continueOnError === true) throw new Error(`${jobName} must not carry continue-on-error`);
+      if (job['continue-on-failure'] === true || job.continueOnFailure === true) throw new Error(`${jobName} must not carry continue-on-failure`);
+      for (const step of job.steps ?? []) {
+        if (step['continue-on-error'] === true || step.continueOnError === true) throw new Error(`${jobName}: a step must not carry continue-on-error`);
+        if (step['continue-on-failure'] === true || step.continueOnFailure === true) throw new Error(`${jobName}: a step must not carry continue-on-failure`);
+      }
+    }
+    const dryRun = jobs['retirada-dry-run'];
+    const confirm = jobs['retirada-confirm'];
+    if (!dryRun || !confirm) throw new Error('must have retirada-dry-run and retirada-confirm jobs');
+    if (dryRun.if !== "${{ inputs.mode == 'dry-run' }}") throw new Error('dry-run job must be gated on mode == dry-run');
+    if (confirm.if !== "${{ inputs.mode == 'confirm' }}") throw new Error('confirm job must be gated on mode == confirm');
+
+    // 4. Secrets: none in build/install steps; CLI steps carry only the reused values.
+    const requiredCliKeys = ['DATABASE_URL', 'RUNTIME_DATABASE_PASSWORD', 'NEON_EXPECTED_HOST', 'HOMOLOGACAO_MASTER_EMAIL', 'DATABASE_SSL', 'HOMOLOGACAO_MODE', 'ENABLE_REAL_APPROVALS', 'SEED_DEV_USERS', 'NODE_ENV'];
+    const forbiddenCliKeys = ['AUTH_ENCRYPTION_KEY', 'HOMOLOGACAO_MASTER_NAME', 'HOMOLOGACAO_MASTER_PASSWORD'];
+    for (const [jobName, job] of Object.entries(jobs)) {
+      for (const step of job.steps ?? []) {
+        const env = step.env ?? {};
+        const stepIsCli = typeof step.run === 'string' && step.run.includes('homologacao-retire-legacy.mjs');
+        // Build/install steps carry NO secrets — the dry-run and confirm steps are the only ones with segredos.
+        if (!stepIsCli && (Object.keys(env).some((key) => /PASSWORD|SECRET|KEY|EMAIL|NAME|TOKEN|PRIVATE/u.test(key)) || /\$\{\s*secrets\.|\$\{\s*vars\./.test(JSON.stringify(env)))) {
+          throw new Error(`${jobName}: build/install step "${step.name}" must not carry secrets (got keys: ${Object.keys(env).join(', ')})`);
+        }
+        if (stepIsCli) {
+          if (typeof step.run !== 'string') throw new Error(`${jobName}: CLI step must have a run command`);
+          // The ONLY allowed secret values are the four reusados do ambiente protegido.
+          for (const key of Object.keys(env)) {
+            if (forbiddenCliKeys.some((forbidden) => key.toUpperCase() === forbidden)) throw new Error(`${jobName}: CLI step must not require ${key}`);
+          }
+          for (const key of requiredCliKeys) {
+            if (!(key in env)) throw new Error(`${jobName}: CLI step must require ${key}`);
+          }
+          if (env.DATABASE_SSL !== 'verify-full') throw new Error(`${jobName}: CLI step must require DATABASE_SSL=verify-full`);
+          if (env.HOMOLOGACAO_MODE !== 'true') throw new Error(`${jobName}: CLI step must require HOMOLOGACAO_MODE=true`);
+          if (env.ENABLE_REAL_APPROVALS !== 'false') throw new Error(`${jobName}: CLI step must require ENABLE_REAL_APPROVALS=false`);
+          if (env.SEED_DEV_USERS !== 'false') throw new Error(`${jobName}: CLI step must require SEED_DEV_USERS=false`);
+          if (env.NODE_ENV !== 'production') throw new Error(`${jobName}: CLI step must require NODE_ENV=production`);
+          // The reason echo is the only message the CLI step prints beyond the report.
+          if (!step.run.includes('${{ inputs.reason }}')) throw new Error(`${jobName}: CLI step must echo the reason for audit`);
+          if (jobName === 'retirada-dry-run') {
+            if (step.run.includes('--confirm')) throw new Error('dry-run CLI must NOT pass --confirm');
+          } else {
+            if (!step.run.includes('--confirm')) throw new Error('confirm CLI must pass --confirm to apply the retirement');
+          }
+        }
+      }
+    }
+
+    // 5. No hardcoded secrets anywhere in the workflow.
+    for (const raw of yaml.jobs ? Object.values(yaml.jobs).flatMap((j) => j.steps ?? []) : []) {
+      for (const value of Object.values(raw.env ?? {})) {
+        if (typeof value === 'string' && value.length > 0 && !value.startsWith('${{') && /PASSWORD|SECRET|TOKEN|PRIVATE|KEY/u.test(value)) {
+          throw new Error(`hardcoded secret-like value in CLI step (${value.slice(0, 20)}...)`);
+        }
+      }
+    }
+
+    // 6. The main workflow remains unchanged: exactly its two jobs, no retirement references.
+    const principal = readFileSync(path.join(root, '.github', 'workflows', 'homologacao-controlled-flow.yml'), 'utf8');
+    if (principal.includes('retire-legacy') || principal.includes('retirada-')) {
+      throw new Error('the main workflow must not reference the retirement workflow or jobs');
+    }
+    const principalJobs = (parseYaml(principal).jobs ?? {});
+    if (Object.keys(principalJobs).length !== 2) throw new Error('the main workflow must keep exactly Etapa A and Etapa B jobs');
   });
 
   console.log('');

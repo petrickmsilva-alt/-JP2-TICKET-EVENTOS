@@ -159,7 +159,38 @@ Legacy homologação placeholder is still live (status: ACTIVE, active sessions:
 
 Reexecutar o seed Mission 2 **não** é o remédio correto: o seed é dedicado a bancos novos, escreve tenant data (organizador, evento, contrato sintéticos), e não é um repair de identidade.
 
-A retirada dedicada existe como comando operacional separado e manual:
+A retirada dedicada existe como workflow operacional independente e manual,
+e como CLI manual:
+
+**Workflow dedicado** — [`.github/workflows/homologacao-retire-legacy.yml`](.github/workflows/homologacao-retire-legacy.yml):
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice        # dry-run | confirm — EXCLUSIVO
+        required: true
+        options: ['dry-run', 'confirm']
+      reason:
+        type: string        # obrigatório para auditoria
+        required: true
+```
+
+- Dois jobs exclusivos (`retirada-dry-run` e `retirada-confirm`), ambos em
+  `environment: homologacao-mission3` (aprovação exigida antes de qualquer
+  escrita — nenhum job tem `needs` nem chaining automático);
+- `mode=dry-run` executa `node scripts/render/homologacao-retire-legacy.mjs`
+  (preflight read-only — relatório, zero escrita);
+- `mode=confirm` executa `node scripts/render/homologacao-retire-legacy.mjs --confirm`
+  (aplica a retirada após a aprovação do ambiente — decisão explícita do
+  Diretor, jamais automática após o dry-run);
+- Secrets/variáveis: exatamente os quatro do ambiente protegido
+  (`DATABASE_URL`, `RUNTIME_DATABASE_PASSWORD`, `HOMOLOGACAO_MASTER_EMAIL`,
+  `NEON_EXPECTED_HOST`) — sem nenhum valor novo; build/install não recebem segredos;
+- Nenhum input escolhe alvo — a CLI valida exclusivamente o placeholder legado.
+
+**CLI manual** (mesma semântica, sem workflow):
 
 ```bash
 # 1. Dry-run — preflight read-only, sem escrita (padrão seguro)
@@ -220,20 +251,32 @@ Sem `HOMOLOGACAO_MASTER_PASSWORD` (nenhuma credencial é alterada).
 
 ### Sequência operacional (manual, após autorização do Diretor)
 
-1. Etapa A (migração) — já concluída (`52515028562`); não re-executada.
-2. Dry-run do comando acima (`node scripts/render/homologacao-retire-legacy.mjs`) —
-   conferir o relatório: status, grants que seriam revogados, nota do dry-run.
-3. Re-rodar com `--confirm` após aprovação explícita do Diretor — a retirada
-   é aplicada em uma transação única.
-4. Re-rodar a Etapa B (`scripts/render/homologacao-provision.mjs` — via workflow
-   ou manualmente conforme autorizado) — o provisionamento prossegue porque o
-   placeholder já está retirado.
+Via workflow dedicado (recomendado — motivo registrado em cada execução):
 
-**Nunca** executar esta retirada sem o dry-run ser satisfeito; **nunca** usar o
-workflow para isso (a retirada não é etapa do workflow — fica fora do
-`homologacao-controlled-flow.yml` por design, exigindo intervenção manual
-do Diretor). Nenhum `SELECT`, `UPDATE`, `DELETE` ou `INSERT` fora destes comandos
-— sem SQL manual no banco.
+1. Etapa A (migração) — já concluída (`52515028562`); não re-executada.
+2. Dry-run (`mode=dry-run`, ambiente `homologacao-mission3`) — conferir o
+   relatório: status, grants que seriam revogados, nota do dry-run.
+3. Confirm (`mode=confirm`, **dispatch separado**, mesmo ambiente protegido,
+   motivo registrado) — a retirada é aplicada em uma transação única.
+   O dry-run **nunca** dispara o confirm automaticamente; são dispatches
+   distintos, ambos exigindo aprovação no ambiente.
+4. Re-rodar a Etapa B (`scripts/render/homologacao-provision.mjs` — via workflow
+   principal ou manualmente conforme autorizado) — o provisionamento prossegue
+   porque o placeholder já está retirado.
+
+Manual (mesma semântica):
+
+1. Etapa A — concluída, não re-executada.
+2. Dry-run (`node scripts/render/homologacao-retire-legacy.mjs`) — relatório, zero escrita.
+3. Confirm (`node scripts/render/homologacao-retire-legacy.mjs --confirm`) após
+   aprovação explícita do Diretor — transação única.
+4. Re-rodar a Etapa B (`scripts/render/homologacao-provision.mjs`) — provisionamento prossegue.
+
+**Nunca** executar o confirm sem que o dry-run tenha sido satisfeito; **nunca**
+auto-acionar o confirm após o dry-run (o workflow impede — os jobs são
+exclusivos por `if` e não têm `needs`); **nunca** fora do fluxo/CLI acima —
+sem `SELECT`, `UPDATE`, `DELETE` ou `INSERT` manual no banco. O workflow
+dedicado **não** modifica o workflow principal (`homologacao-controlled-flow.yml`).
 
 ### Propriedades de segurança
 
