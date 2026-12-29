@@ -324,8 +324,13 @@ operador (nunca credenciais).
 ```
 
 Em dry-run, `legacyRetirement.status` é `retired` (plano), `masterIdentity.status`
-é `created` (plano) ou `updated`, e `auditWritten` é sempre `false`. Em confirm,
-uma re-execução é reportada como `unchanged` nos dois lados, com
+é `created` (plano) ou `updated`, e `auditWritten` é sempre `false`.
+
+**No-op completo** (ambos os lados já exatamente corretos — idempotência): `legacyRetirement.status` é `unchanged` ou `absent` (o placeholder já está retirado ou inexistente), `masterIdentity.status` é `unchanged` (`userId` presente; nenhum dado da identidade mudou — `changedFields: []`), `dryRun: false`, e `auditWritten: false` em ambos os lados e agregado.
+
+**Absente**: `legacyRetirement.status` é `absent` com `userId: null` — o placeholder não existe; nesse caso a retirada é reportada como limpa (zero escrita) e `masterIdentity` é provisionada/reparada normalmente. `masterIdentity` nunca reporta `absent` — a identidade oficial é sempre criada ou reparada (ou confirmada inalterada) pela operação; se ela já existe e já está correta, `masterIdentity` é `unchanged`.
+
+Em confirm, uma re-execução é reportada como `unchanged` nos dois lados, com
 `auditWritten: false`.
 
 **CLI standalone de retirada** (`homologacao-retire-legacy.mjs` — referência
