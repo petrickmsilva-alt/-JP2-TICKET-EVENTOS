@@ -23,7 +23,7 @@ describe('AdminLogin — password visibility', () => {
     expect(password.type).toBe('password');
 
     // The toggle is type="button", focusable, and clickable without submitting
-    const toggle = screen.getByRole('button', { name: /mostrar senha/i });
+    const toggle = screen.getByRole('button', { name: /alternar visibilidade/i });
     toggle.focus();
     expect(document.activeElement).toBe(toggle);
     fireEvent.click(toggle);
@@ -46,9 +46,9 @@ describe('AdminLogin — password visibility', () => {
     fireEvent.change(password, { target: { value: 'JP2-Master-s3cr3t!' } });
 
     // Toggle hidden -> visible -> hidden; the typed value survives both directions
-    fireEvent.click(screen.getByRole('button', { name: /mostrar senha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade/i }));
     expect(password.value).toBe('JP2-Master-s3cr3t!');
-    fireEvent.click(screen.getByRole('button', { name: /ocultar senha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade/i }));
     expect(password.type).toBe('password');
     expect(password.value).toBe('JP2-Master-s3cr3t!');
 
@@ -73,7 +73,7 @@ describe('PasswordChangePanel — password visibility', () => {
     expect(next.type).toBe('password');
     expect(confirm.type).toBe('password');
 
-    fireEvent.click(screen.getByRole('button', { name: /mostrar senha atual/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade: senha atual/i }));
     expect(current.type).toBe('text');
     expect(next.type).toBe('password');
     expect(confirm.type).toBe('password');

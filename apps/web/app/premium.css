@@ -962,7 +962,8 @@
 .mp-password-field-group { display: grid; gap: 6px; color: var(--muted); font-size: .86rem; font-weight: 650; }
 .mp-password-field-label { display: block; }
 .mp-password-field { position: relative; display: block; }
-.mp-password-field input { width: 100%; border: 1px solid var(--mp-line-strong); border-radius: 10px; background: #fff; color: var(--mp-ink); padding: 11px 46px 11px 12px; font: inherit; }
+.mp-password-field input,
+.mp-login-card .mp-password-field input { width: 100%; border: 1px solid var(--mp-line-strong); border-radius: 10px; background: #fff; color: var(--mp-ink); padding: 11px 46px 11px 12px; font: inherit; }
 .mp-password-field input:focus { outline: 3px solid #78bba2; outline-offset: 2px; }
 .mp-password-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 9px; background: transparent; color: var(--mp-muted); cursor: pointer; padding: 0; }
 .mp-password-toggle:hover { background: var(--mp-surface-2); color: var(--mp-ink); }

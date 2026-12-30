@@ -30,8 +30,8 @@ user's report; both are documented below with their evidence.
 | Timestamp | **Blocked** — Render logs unavailable (no Render connector/CLI/API key in this sandbox). |
 | Service executing (API vs. Web) | **Blocked** — cannot confirm which service returned the failing response; Web is a same-origin proxy (`next.config.ts` rewrites `/api/v1/*` → `${API_PROXY_URL}/api/v1/*`). |
 | Executing commit SHA | **Blocked** — `render.yaml` sets `autoDeployTrigger: "off"` for **both** services; the deployed SHA is **not** guaranteed to equal `main` (`da9b201`). No Render access to confirm the live SHA. |
-| Full stack trace | **Blocked** — the problem filter logs only a single-line structured JSON `http.error` (correlationId, method, path, status, code, **errorName** — no stack); full stack exists only in the Render API logs (access denied). |
-| Underlying exception type | **Blocked** — see §7. The problem JSON carries `errorName` only, never the stack. |
+| Full stack trace | **Blocked** — the problem filter logs one structured JSON line (`http.error`: correlationId, method, path, status, code — no stack); the client-facing `ApiProblem` carries `code`/`detail`/`correlationId` (no stack, no errorName, no stage). The full stack and `errorName` exist only in the Render API logs (access denied). |
+| Underlying exception type | **Blocked** — see §7. The problem body carries no `errorName`; the `errorName` appears only in the server-side `http.error` structured log line (access denied). |
 
 No Render logs were consulted; no Render service was queried; no live credentials were used.
 
@@ -113,9 +113,11 @@ never `protected`, never gated by business-write lock). Privileged-principal MFA
 2. **PR #19** (scripts only: homologacao-migrate, neon-preflight-diagnostic, test-homologacao-render),
    **PR #20** (workflow + doc + test script: homologacao-controlled-flow.yml, RENDER_HOMOLOGACAO_MIGRATION.md),
    **PR #21** (docs only: NEON_MIGRATION_RECONCILIATION_MISSION_10_2/10.3) — **no login-path code changes**.
-3. `users`, `sessions`, `mfa_enrollments` have **no RLS** (only `organizers`, `event_revisions`,
-   `audit_logs`, `document_*`, `idempotency_keys`, `auth_rate_limit_buckets`, commerce/marketplace/crm
-   tables are RLS'd — see `20261218000000_initial` and `20261218000100_phase1_controls`).
+3. `users`, `sessions`, `mfa_enrollments` and `auth_rate_limit_buckets` have **no RLS** (RLS with
+   FORCE is enabled for `organizers`, `event_revisions`, `audit_logs`, `document_*`, `idempotency_keys`
+   and the commerce/marketplace/crm tables — see `20261218000000_initial` and
+   `20261218000100_phase1_controls`). `auth_rate_limit_buckets` is only granted (SELECT/INSERT/UPDATE)
+   to `jp2_runtime`; no RLS policy exists on it in any migration.
    `auth_rate_limit_buckets` is read by `consume()` with full INSERT/UPDATE/SELECT to `jp2_runtime`.
 4. `users` UPDATE grant is column-restricted
    (`GRANT UPDATE ("last_login_at", "mfa_enabled", "updated_at") ON "users"`) — covers `lastLoginAt`
@@ -124,7 +126,7 @@ never `protected`, never gated by business-write lock). Privileged-principal MFA
    (`audit_insert_actor`: actor = current user AND organizer_id IS NULL) passes for the login insert
    (`${user.id}` = `app.user_id`, organizer NULL). INSERT is allowed; append-only trigger only fires
    on UPDATE/DELETE.
-6. `audit_logs` is INSERT-only to `jp2_runtime` (`GRANT SELECT, INSERT ON "event_revisions", "audit_logs"`).
+6. `audit_logs` is **INSERT-only in practice** to `jp2_runtime`: the migration grants SELECT and INSERT (`GRANT SELECT, INSERT ON "event_revisions", "audit_logs" TO jp2_runtime`), but the only SELECT policy (`audit_select_internal`) requires `jp2_is_internal()`, which the authenticated runtime never asserts — so the runtime can effectively read nothing back, and the login INSERT is the only realistic write.
 7. `sessions` grants: SELECT/INSERT/UPDATE to `jp2_runtime`. No SELECT-before-INSERT ordering issue
    (the insert itself is INSERT-only).
 8. `_prisma_migrations` and `_prisma_migration_lock` migrations applied: schema is consistent with
@@ -180,7 +182,7 @@ the only recent login-adjacent change is the MFA-verified branch addition in `2c
 No safe fix can be proposed until the failing statement is confirmed. Required, in order:
 
 1. Render API logs / problem-filter `http.error` line for correlationId
-   `6568d718-d978-48fe-86a6-e8cd694e2889` → `errorName` + stage. (A `pg` SQLSTATE + position would
+   `6568d718-d978-48fe-86a6-e8cd694e2889` → `errorName` + stage. (The log line the problem filter emits contains `errorName`; a `pg` SQLSTATE + position would
    pin the table.)
 2. If it is a privilege/policy/RLS error → read-only Neon inspection (supervised by Diretor) of:
    - `GRANT`/`REVOKE` state of `jp2_runtime` on `auth_rate_limit_buckets`, `sessions`, `users`,

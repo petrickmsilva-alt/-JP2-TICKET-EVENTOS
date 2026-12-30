@@ -44,14 +44,14 @@ only. No login-path, session, MFA, RLS, Neon, Render or database changes were ma
 ### What is known (Mission 12, re-verified in this pass)
 
 - The login path (`auth.service.ts` lines 148–204, non-MFA branch) is **unchanged** by recent PRs; PR #17 only touched the MFA-verified branch.
-- The problem filter returns a correlated RFC 7807 problem with `errorName` only — no stack to the client.
+- The problem filter returns a correlated RFC 7807 problem (`code`/`detail`/`correlationId`) with no stack; the server-side structured log line additionally carries `errorName` (no stack, no stage).
 - The non-MFA login path contains no provable static defect; Mission 12's facts: user lookup + argon2 (safe, `.catch`), session insert, users update, `audit_logs` insert (RLS policy passes for the login insert in theory), `resolvePrincipal`.
 - Mission 3 controlled-flow Etapa A runs **FAILED** (latest `52769096933`, 6h before this pass; `52755021192`/`52740616096`/`52515028562` also failed) — pre-existing, not login-specific, and not a code defect.
 - `render.yaml` sets `autoDeployTrigger: "off"` for Web and API — the live deployed SHA **is not provable from the sandbox**.
 
 ### What is missing (required to fix the 500 honestly)
 
-1. **Render API logs for correlationId `6568d718-d978-48fe-86a6-e8cd694e2889`** → `errorName` + stage. Without it, no fix can be proven and every "fix" would be a hypothesis.
+1. **Render API logs for correlationId `6568d718-d978-48fe-86a6-e8cd694e2889`** → the server-side `http.error` structured log line, which carries `errorName` (plus correlationId, method, path, status, code — **not** a stage or stack). The client-facing problem body carries only `code`/`detail`/`correlationId`. Without the log line, no fix can be proven and every "fix" would be a hypothesis.
 2. **Read-only Neon inspection** (Diretor-supervised): `GRANT`/`REVOKE` state on `auth_rate_limit_buckets`, `sessions`, `users` (column-level), `audit_logs`; forced-RLS/policies on `audit_logs`; `_prisma_migrations` vs repo list; MASTER_ADMIN identity state (`status`, `password_hash`, `must_change_password`, `mfa_enabled`, `mfa_enrollment`).
 3. **Diretor authorization** for any operational correction (no password reset, no MFA changes, no session revocation, no migrations, no privilege changes).
 
@@ -59,7 +59,8 @@ only. No login-path, session, MFA, RLS, Neon, Render or database changes were ma
 
 - If it is a missing grant: restore the missing `GRANT` to `jp2_runtime` on the offending table (one-line migration or supervised read-only inspection + controlled script) — only after Diretor authorization.
 - If it is RLS/policy drift: align the policy (e.g. `audit_insert_actor`) — supervised, one-shot.
-- If it is an identity/flag problem (e.g. `must_change_password` stuck, `mfa_enabled`/enrollment conflict): the exact Mission 13 flow — login → forced password change → clear flag — is the supported path; no reset, no delete, no re-provisioning.
+- If it is an identity/flag problem (e.g. `must_change_password` stuck): the supported path is the normal Mission 13 flow — login → forced password change → clear flag — with no reset, no delete, no re-provisioning.
+- If the state is an `mfa_enabled`/enrollment mismatch (login rejected with 409 `MFA_ENROLLMENT_INVALID` before any session is created): do **not** assume the forced-password-change recovery applies — the login is rejected server-side; it requires a deliberate Diretor-supervised check of the enrollment and the flag, not a client-side retry.
 
 ---
 
@@ -95,7 +96,7 @@ docs/implementation/MISSION_12_LOGIN_500_INVESTIGATION.md (NEW — Mission 12 re
 
 ## 5. Exactly what the Diretor must provide to finish Mission 13
 
-1. Render API logs (or the problem-filter line) for `6568d718-d978-48fe-86a6-e8cd694e2889` — stage + `errorName`.
+1. Render API logs (or the problem-filter `http.error` line) for `6568d718-d978-48fe-86a6-e8cd694e2889` — `errorName` + method/path/status (the line carries no stage or stack).
 2. Read-only Neon access to the homologação database (supervised).
 3. Authorization for the minimal correction (if any), with the exact script/SQL shown before execution.
 

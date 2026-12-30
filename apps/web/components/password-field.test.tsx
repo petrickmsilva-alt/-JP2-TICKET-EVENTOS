@@ -25,7 +25,7 @@ describe('PasswordField', () => {
     expect((input as HTMLInputElement).type).toBe('password');
     expect((input as HTMLInputElement).required).toBe(true);
     expect((input as HTMLInputElement).minLength).toBe(12);
-    const toggle = screen.getByRole('button', { name: /mostrar senha/i });
+    const toggle = screen.getByRole('button', { name: /alternar visibilidade/i });
     expect(toggle).toBeTruthy();
     expect((toggle as HTMLButtonElement).type).toBe('button');
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
@@ -38,20 +38,20 @@ describe('PasswordField', () => {
     const input = screen.getByLabelText('Senha');
     expect((input as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
 
-    const toggle = screen.getByRole('button', { name: /mostrar senha/i });
+    const toggle = screen.getByRole('button', { name: /alternar visibilidade/i });
     fireEvent.click(toggle);
     expect((input as HTMLInputElement).type).toBe('text');
     expect((input as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
-    expect(screen.getByRole('button', { name: /ocultar senha/i }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /alternar visibilidade/i }).getAttribute('aria-pressed')).toBe('true');
 
-    fireEvent.click(screen.getByRole('button', { name: /ocultar senha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade/i }));
     expect((input as HTMLInputElement).type).toBe('password');
     expect((input as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
   });
 
   it('stays a keyboard-focusable native button (Tab order intact)', () => {
     render(<Harness />);
-    const toggle = screen.getByRole('button', { name: /mostrar senha/i });
+    const toggle = screen.getByRole('button', { name: /alternar visibilidade/i });
     toggle.focus();
     expect(document.activeElement).toBe(toggle);
     expect(toggle.tagName).toBe('BUTTON');
@@ -70,9 +70,9 @@ describe('PasswordField', () => {
     fireEvent.change(input, { target: { value: 'JP2-Master-s3cr3t!' } });
     expect((input as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
 
-    const toggle = screen.getByRole('button', { name: /mostrar senha/i });
+    const toggle = screen.getByRole('button', { name: /alternar visibilidade/i });
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: /ocultar senha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade/i }));
     expect((input as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
     expect((input as HTMLInputElement).type).toBe('password');
   });
@@ -115,10 +115,10 @@ describe('PasswordField integration with the login form', () => {
     fireEvent.change(password, { target: { value: 'JP2-Master-s3cr3t!' } });
 
     // Toggle twice: hidden -> visible -> hidden, value preserved at each step
-    fireEvent.click(screen.getByRole('button', { name: /mostrar senha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade/i }));
     expect((password as HTMLInputElement).type).toBe('text');
     expect((password as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
-    fireEvent.click(screen.getByRole('button', { name: /ocultar senha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /alternar visibilidade/i }));
     expect((password as HTMLInputElement).type).toBe('password');
     expect((password as HTMLInputElement).value).toBe('JP2-Master-s3cr3t!');
 

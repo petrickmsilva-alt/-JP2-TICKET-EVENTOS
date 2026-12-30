@@ -61,9 +61,9 @@ export function PasswordField({
           type="button"
           className="mp-password-toggle"
           aria-pressed={visible}
-          aria-label={visible ? `Ocultar ${ariaLabel.toLowerCase()}` : `Mostrar ${ariaLabel.toLowerCase()}`}
+          aria-label={`Alternar visibilidade: ${label}`}
           aria-controls={id}
-          title={visible ? 'Ocultar senha' : 'Mostrar senha'}
+          title={visible ? `Ocultar ${ariaLabel.toLowerCase()}` : `Mostrar ${ariaLabel.toLowerCase()}`}
           onClick={toggle}
         >
           {visible ? (
