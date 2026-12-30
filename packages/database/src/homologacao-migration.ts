@@ -48,12 +48,46 @@ export interface SchemaObject {
   identity?: string;
 }
 
+/**
+ * Declared checks for a SECURITY DEFINER function. Each is optional; the
+ * controlled flow verifies exactly what the migration declares about its own
+ * security posture — identity derived from the RLS context, Argon2id hash
+ * validation, session revocation and the definer owner — never a hardcoded
+ * slice of one function's shape.
+ */
+export interface FunctionChecks {
+  /** Definition must reference jp2_current_user_id (identity re-derived from the RLS context). */
+  requiresIdentityContext?: boolean;
+  /** Definition must call the session-validation helper — the actor is only ever re-derived from a validated session credential. */
+  requiresSessionIdentity?: boolean;
+  /** Definition must explicitly enforce an active MASTER_ADMIN grant. */
+  requiresMasterAdminCheck?: boolean;
+  /** Definition must validate an Argon2id hash. */
+  requiresArgon2id?: boolean;
+  /** Definition must mention revoked_at (session revocation). */
+  requiresRevokedAt?: boolean;
+  /** Definition must touch the team_invites table (the invite is the credential). */
+  requiresInviteConsumption?: boolean;
+  /** Definition must validate the supplied invite secret against the stored hash (never the stored hash itself). */
+  requiresInviteSecretValidation?: boolean;
+  /** Definition must validate the opaque session credential against the sessions table (refresh_token_hash comparison). */
+  requiresSessionValidation?: boolean;
+  /** Verification: EXECUTE must NOT be granted to jp2_runtime (module-private helper). */
+  requiresNoRuntimeGrant?: boolean;
+}
+
 export type KnownPendingEffect =
   | { kind: 'column'; table: string; column: string }
-  | { kind: 'function'; schema: string; name: string; identity: string };
+  | { kind: 'function'; schema: string; owner?: string; name: string; identity: string; checks?: FunctionChecks }
+  | { kind: 'function_replacement'; schema: string; owner?: string; name: string; identity: string; oldIdentity: string; checks?: FunctionChecks }
+  | { kind: 'functions'; schema: string; owner?: string; functions: Array<{ name: string; identity: string; checks: FunctionChecks }> }
+  | { kind: 'function_replacements'; schema: string; owner?: string; functions: Array<{ name: string; identity: string; oldIdentity: string; checks?: FunctionChecks }> }
+  | { kind: 'table'; table: string }
+  | { kind: 'constraint'; table: string; constraint: string; expectedIncludes: string[] }
+  | { kind: 'grants'; grants: Array<{ table: string; columns?: string[]; role: string; privileges: string[] }> };
 
 export interface KnownPendingMigration {
-  effect: KnownPendingEffect;
+  effects: KnownPendingEffect[];
 }
 
 /**
@@ -63,15 +97,120 @@ export interface KnownPendingMigration {
  */
 export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
   '20261228000000_must_change_password': {
-    effect: { kind: 'column', table: 'users', column: 'must_change_password' },
+    effects: [{ kind: 'column', table: 'users', column: 'must_change_password' }],
   },
   '20261229000000_change_password_function': {
-    effect: {
+    effects: [{
       kind: 'function',
       schema: 'jp2_commerce',
       name: 'jp2_change_password',
       identity: 'p_user_id uuid, p_password_hash text',
-    },
+      checks: { requiresIdentityContext: true, requiresArgon2id: true, requiresRevokedAt: true },
+    }],
+  },
+  '20261229100000_team_invites': {
+    effects: [{ kind: 'table', table: 'team_invites' }],
+  },
+  // Team invite runtime hardening (Mission 7): the two lifecycle statuses, and
+  // seven narrow SECURITY DEFINER functions that keep every identity-table
+  // mutation behind backend authorization. The runtime role never inserts
+  // users or user_roles directly and never inserts, updates or deletes
+  // team_invites directly; every mutation goes through one of these functions,
+  // owned by jp2_commerce_definer, with EXECUTE granted to jp2_runtime only and
+  // PUBLIC revoked.
+  '20261229110000_team_invites_runtime_grants': {
+    effects: [
+      {
+        kind: 'constraint',
+        table: 'users',
+        constraint: 'users_status_check',
+        expectedIncludes: ['SUSPENDED', 'REVOKED'],
+      },
+      {
+        kind: 'grants',
+        grants: [
+          // Runtime reads only — invite writes never go through the runtime
+          // role; creation/revocation/acceptance happen exclusively inside the
+          // SECURITY DEFINER functions below.
+          { table: 'team_invites', role: 'jp2_runtime', privileges: ['SELECT'] },
+          // The definer role holds the privileges the SECURITY DEFINER
+          // functions need to read and write team_invites — it never receives
+          // them on behalf of the runtime role.
+          { table: 'team_invites', role: 'jp2_commerce_definer', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+          { table: 'users', columns: ['status'], role: 'jp2_commerce_definer', privileges: ['UPDATE'] },
+          { table: 'user_roles', columns: ['revoked_at', 'revoked_by'], role: 'jp2_commerce_definer', privileges: ['UPDATE'] },
+        ],
+      },
+    ],
+  },
+  // Session-authenticated team functions: the actor is re-derived from a
+  // validated opaque session credential — never a GUC, never a freely
+  // supplied identity. The acceptance path takes the original invite secret
+  // (never the stored hash) and validates it against the persisted hash
+  // inside the function. Team-invite creation refuses emails that already
+  // have an account before any token/invite/status change.
+  '20261231000000_session_authenticated_team_functions': {
+    effects: [
+      {
+        kind: 'function',
+        schema: 'jp2_commerce',
+        owner: 'jp2_commerce_definer',
+        name: 'jp2_require_session',
+        identity: 'p_session_token text',
+        // Module-private: validates the opaque credential against the sessions
+        // table. No runtime EXECUTE, never PUBLIC.
+        checks: { requiresSessionValidation: true, requiresNoRuntimeGrant: true },
+      },
+      {
+        kind: 'function_replacements',
+        schema: 'jp2_commerce',
+        owner: 'jp2_commerce_definer',
+        functions: [
+          {
+            name: 'jp2_create_team_invite',
+            identity: 'p_session_token text, p_email text, p_profile text, p_token_hash text, p_expires_at timestamp with time zone',
+            oldIdentity: 'p_email text, p_profile text, p_token_hash text, p_expires_at timestamp with time zone',
+            checks: { requiresSessionIdentity: true, requiresMasterAdminCheck: true, requiresInviteConsumption: true },
+          },
+          {
+            name: 'jp2_revoke_team_invite',
+            identity: 'p_session_token text, p_invite_id uuid',
+            oldIdentity: 'p_invite_id uuid',
+            checks: { requiresSessionIdentity: true, requiresMasterAdminCheck: true, requiresInviteConsumption: true },
+          },
+          {
+            name: 'jp2_register_team_member',
+            identity: 'p_invite_id uuid, p_invite_secret text, p_full_name text, p_password_hash text',
+            oldIdentity: 'p_invite_id uuid, p_full_name text, p_password_hash text',
+            checks: { requiresInviteConsumption: true, requiresInviteSecretValidation: true, requiresArgon2id: true },
+          },
+          {
+            name: 'jp2_team_member_suspend',
+            identity: 'p_session_token text, p_user_id uuid',
+            oldIdentity: 'p_user_id uuid',
+            checks: { requiresSessionIdentity: true, requiresMasterAdminCheck: true },
+          },
+          {
+            name: 'jp2_team_member_restore',
+            identity: 'p_session_token text, p_user_id uuid',
+            oldIdentity: 'p_user_id uuid',
+            checks: { requiresSessionIdentity: true, requiresMasterAdminCheck: true },
+          },
+          {
+            name: 'jp2_team_member_revoke',
+            identity: 'p_session_token text, p_user_id uuid',
+            oldIdentity: 'p_user_id uuid',
+            checks: { requiresSessionIdentity: true, requiresMasterAdminCheck: true, requiresRevokedAt: true },
+          },
+          {
+            name: 'jp2_team_member_change_profile',
+            identity: 'p_session_token text, p_user_id uuid, p_profile text',
+            oldIdentity: 'p_user_id uuid, p_profile text',
+            checks: { requiresSessionIdentity: true, requiresMasterAdminCheck: true, requiresRevokedAt: true },
+          },
+        ],
+      },
+    ],
   },
 };
 
@@ -133,7 +272,16 @@ export async function readSchemaObjects(client: Client): Promise<SchemaObject[]>
             pg_get_function_identity_arguments(p.oid) AS identity,
             p.prokind AS kind
      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname IN ('public', 'jp2_commerce') AND p.prokind IN ('f', 'p')`,
+     WHERE n.nspname IN ('public', 'jp2_commerce') AND p.prokind IN ('f', 'p')
+       -- Extension-owned routines (pgcrypto, etc.) are installed by official
+       -- migrations but belong to the extension, not to the application schema:
+       -- they are filtered here so the inventory check only covers the
+       -- application's own routines.
+       AND NOT EXISTS (
+         SELECT 1 FROM pg_depend d
+         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+           AND d.refclassid = 'pg_extension'::regclass
+       )`,
   );
   const types = await client.query<{ name: string }>(
     `SELECT CASE WHEN n.nspname = 'public' THEN t.typname ELSE n.nspname || '.' || t.typname END AS name
@@ -271,11 +419,20 @@ function preStateInventory(
 ): SchemaInventory {
   if (pending.length === 0) return inventory;
   const routines = new Map(inventory.routines);
+  const dropped = new Set<string>();
   for (const name of pending) {
-    const effect = knownPending[name]?.effect;
-    if (effect?.kind === 'function') routines.delete(`${effect.schema}.${effect.name}`);
+    const known = knownPending[name];
+    if (!known) continue;
+    for (const effect of known.effects) {
+      if (effect.kind === 'function') routines.delete(`${effect.schema}.${effect.name}`);
+      if (effect.kind === 'functions') for (const fn of effect.functions) routines.delete(`${effect.schema}.${fn.name}`);
+      if (effect.kind === 'function_replacement') routines.delete(`${effect.schema}.${effect.name}`);
+      if (effect.kind === 'function_replacements') for (const fn of effect.functions) routines.delete(`${effect.schema}.${fn.name}`);
+      if (effect.kind === 'table') dropped.add(effect.table);
+    }
   }
-  return { ...inventory, routines };
+  const tables = dropped.size > 0 ? inventory.tables.filter((table) => !dropped.has(table)) : inventory.tables;
+  return { ...inventory, tables, routines };
 }
 
 /**
@@ -383,38 +540,230 @@ export async function validatePendingImpact(
   knownPending: Record<string, KnownPendingMigration> = knownPendingMigrations,
 ): Promise<void> {
   for (const name of pending) {
-    const effect = knownPending[name]?.effect;
-    if (!effect) {
+    const known = knownPending[name];
+    if (!known) {
       throw new Error(
         `Migration ${name}: unknown pending migration; impact is not validated — refusing to apply`,
       );
     }
-    if (effect.kind === 'column') {
-      const result = await client.query(
-        `SELECT 1 FROM information_schema.columns
-         WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
-        [effect.table, effect.column],
-      );
-      if (result.rows.length > 0) {
-        throw new Error(
-          `Migration ${name}: the expected effect is already present (column "${effect.column}" exists on table "${effect.table}"). `
-          + 'The history and the schema disagree; no migration will be applied.',
-        );
-      }
-    } else {
-      const result = await client.query(
-        `SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-         WHERE p.proname = $1 AND n.nspname = $2`,
-        [effect.name, effect.schema],
-      );
-      if (result.rows.length > 0) {
-        throw new Error(
-          `Migration ${name}: the expected effect is already present (function "${effect.name}" exists in schema "${effect.schema}"). `
-          + 'The history and the schema disagree; no migration will be applied.',
-        );
-      }
+    for (const effect of known.effects) {
+      await validateEffectAbsent(client, name, effect);
     }
   }
+}
+
+async function validateEffectAbsent(
+  client: Client,
+  migrationName: string,
+  effect: KnownPendingEffect,
+): Promise<void> {
+  if (effect.kind === 'column') {
+    const result = await client.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+      [effect.table, effect.column],
+    );
+    if (result.rows.length > 0) {
+      throw new Error(
+        `Migration ${migrationName}: the expected effect is already present (column "${effect.column}" exists on table "${effect.table}"). `
+        + 'The history and the schema disagree; no migration will be applied.',
+      );
+    }
+    return;
+  }
+  if (effect.kind === 'table') {
+    const result = await client.query(
+      `SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = $1`,
+      [effect.table],
+    );
+    if (result.rows.length > 0) {
+      throw new Error(
+        `Migration ${migrationName}: the expected effect is already present (table "${effect.table}" exists). `
+        + 'The history and the schema disagree; no migration will be applied.',
+      );
+    }
+    return;
+  }
+  if (effect.kind === 'function') {
+    await validateFunctionAbsent(client, migrationName, effect.schema, effect.name);
+    return;
+  }
+  if (effect.kind === 'functions') {
+    for (const fn of effect.functions) {
+      await validateFunctionAbsent(client, migrationName, effect.schema, fn.name);
+    }
+    return;
+  }
+  if (effect.kind === 'function_replacement') {
+    await validateFunctionReplacement(client, migrationName, effect.schema, effect.name, effect.oldIdentity, effect.identity);
+    return;
+  }
+  if (effect.kind === 'function_replacements') {
+    for (const fn of effect.functions) {
+      await validateFunctionReplacement(client, migrationName, effect.schema, fn.name, fn.oldIdentity, fn.identity);
+    }
+    return;
+  }
+  if (effect.kind === 'constraint') {
+    const clause = await readConstraintClause(client, effect.table, effect.constraint);
+    const leaked = effect.expectedIncludes.find((value) => clause.includes(value));
+    if (leaked !== undefined) {
+      throw new Error(
+        `Migration ${migrationName}: the expected effect is already present (constraint "${effect.constraint}" on table "${effect.table}" already permits "${leaked}"). `
+        + 'The history and the schema disagree; no migration will be applied.',
+      );
+    }
+    return;
+  }
+  // grants — the expected grant must be absent before the migration runs.
+  // A partial grant (any declared privilege already in place) is already a
+  // contradiction with the pre-state and must be rejected.
+  for (const grant of effect.grants) {
+    const granted = await anyGrantPresent(client, grant);
+    if (granted) {
+      const subject = grant.columns?.length ? `"${grant.columns.join('", "')}" on` : 'table';
+      throw new Error(
+        `Migration ${migrationName}: the expected effect is already present (${subject} "${grant.table}" granted to role "${grant.role}"). `
+        + 'The history and the schema disagree; no migration will be applied.',
+      );
+    }
+  }
+}
+
+/**
+ * Impact validation for a function replacement: the migration must not be
+ * re-applied — no function may already exist with the new identity. The
+ * pre-state is either the absent function (the migration creates it) or the
+ * old function (the migration replaces it). Any other identity, or the new
+ * identity itself, means the declared impact does not match the database.
+ */
+async function validateFunctionReplacement(
+  client: Client,
+  migrationName: string,
+  schema: string,
+  name: string,
+  oldIdentity: string,
+  newIdentity: string,
+): Promise<void> {
+  const result = await client.query(
+    `SELECT pg_get_function_identity_arguments(p.oid) AS identity
+     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = $1 AND p.proname = $2`,
+    [schema, name],
+  );
+  const row = result.rows[0];
+  if (!row) return;
+  if (row.identity === oldIdentity) return;
+  if (row.identity === newIdentity) {
+    throw new Error(
+      `Migration ${migrationName}: the expected effect is already present (function "${name}" exists with identity "${newIdentity}"). `
+      + 'The history and the schema disagree; no migration will be applied.',
+    );
+  }
+  throw new Error(
+    `Migration ${migrationName}: function "${name}" exists with unexpected identity "${row.identity}" — the migration only replaces the function with identity "${oldIdentity}". `
+    + 'The history and the schema disagree; no migration will be applied.',
+  );
+}
+
+async function validateFunctionAbsent(
+  client: Client,
+  migrationName: string,
+  schema: string,
+  name: string,
+): Promise<void> {
+  const result = await client.query(
+    `SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE p.proname = $1 AND n.nspname = $2`,
+    [name, schema],
+  );
+  if (result.rows.length > 0) {
+    throw new Error(
+      `Migration ${migrationName}: the expected effect is already present (function "${name}" exists in schema "${schema}"). `
+      + 'The history and the schema disagree; no migration will be applied.',
+    );
+  }
+}
+
+async function readConstraintClause(
+  client: Client,
+  table: string,
+  constraint: string,
+): Promise<string> {
+  const result = await client.query<{ check_clause: string | null }>(
+    `SELECT pg_get_constraintdef(c.oid) AS check_clause
+     FROM pg_constraint c
+     JOIN pg_class t ON t.oid = c.conrelid
+     JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = 'public' AND t.relname = $1 AND c.conname = $2`,
+    [table, constraint],
+  );
+  return result.rows[0]?.check_clause ?? '';
+}
+
+/**
+ * Preflight check: true when ANY declared privilege of the grant is already
+ * present. A partial grant is already a contradiction with the pre-state.
+ */
+async function anyGrantPresent(
+  client: Client,
+  grant: { table: string; columns?: string[]; role: string; privileges: string[] },
+): Promise<boolean> {
+  return readGrantPresent(client, grant, 'any');
+}
+
+async function readGrantPresent(
+  client: Client,
+  grant: { table: string; columns?: string[]; role: string; privileges: string[] },
+  mode: 'all' | 'any' = 'all',
+): Promise<boolean> {
+  // A grant cannot be present when the table it targets does not exist.
+  const tableCheck = await client.query(
+    `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`,
+    [grant.table],
+  );
+  if (tableCheck.rows.length !== 1) return false;
+
+  if (grant.columns?.length) {
+    // Column privileges. 'all' (post-apply): every declared column must carry
+    // every declared privilege. 'any' (preflight): one declared privilege on
+    // any declared column is already a contradiction with the pre-state.
+    for (const column of grant.columns) {
+      const colCheck = await client.query(
+        `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+        [grant.table, column],
+      );
+      if (colCheck.rows.length !== 1) {
+        if (mode === 'all') return false;
+        continue;
+      }
+      for (const privilege of grant.privileges) {
+        const result = await client.query<{ granted: boolean }>(
+          `SELECT has_column_privilege($1, $2, $3, $4) AS granted`,
+          [grant.role, `public.${grant.table}`, column, privilege],
+        );
+        if (result.rows[0]?.granted === true) {
+          if (mode === 'any') return true;
+        } else if (mode === 'all') {
+          return false;
+        }
+      }
+    }
+    return mode === 'all';
+  }
+  for (const privilege of grant.privileges) {
+    const result = await client.query<{ granted: boolean }>(
+      `SELECT has_table_privilege($1, $2, $3) AS granted`,
+      [grant.role, `public.${grant.table}`, privilege],
+    );
+    if (result.rows[0]?.granted === true) {
+      if (mode === 'any') return true;
+    } else if (mode === 'all') {
+      return false;
+    }
+  }
+  return mode === 'all';
 }
 
 /**
@@ -456,10 +805,11 @@ export async function verifyAppliedMigrations(
   }
 
   for (const name of pending) {
-    const effect = knownPending[name]?.effect;
-    if (!effect) continue;
-    if (effect.kind === 'column') await verifyColumnPresent(client, name, effect);
-    else await verifyFunctionPresent(client, name, effect);
+    const known = knownPending[name];
+    if (!known) continue;
+    for (const effect of known.effects) {
+      await verifyEffectPresent(client, name, effect);
+    }
   }
 
   const objects = await readSchemaObjects(client);
@@ -505,9 +855,46 @@ export async function verifyAlreadyCurrent(
   // identity, Argon2id validation, session revocation, REVOKE from PUBLIC and
   // EXECUTE granted to jp2_runtime only.
   for (const [name, known] of Object.entries(knownPending)) {
-    const effect = known.effect;
-    if (effect.kind === 'column') await verifyColumnPresent(client, name, effect);
-    else await verifyFunctionPresent(client, name, effect);
+    for (const effect of known.effects) {
+      await verifyEffectPresent(client, name, effect);
+    }
+  }
+}
+
+async function verifyEffectPresent(
+  client: Client,
+  migrationName: string,
+  effect: KnownPendingEffect,
+): Promise<void> {
+  if (effect.kind === 'column') return verifyColumnPresent(client, migrationName, effect);
+  if (effect.kind === 'table') return verifyTablePresent(client, migrationName, effect);
+  if (effect.kind === 'constraint') return verifyConstraintPresent(client, migrationName, effect);
+  if (effect.kind === 'grants') return verifyGrantsPresent(client, migrationName, effect);
+  if (effect.kind === 'function') return verifyFunctionPresent(client, migrationName, effect);
+  if (effect.kind === 'function_replacement') return verifyFunctionPresent(client, migrationName, effect);
+  if (effect.kind === 'functions') {
+    for (const fn of effect.functions) {
+      await verifyFunctionPresent(client, migrationName, {
+        schema: effect.schema,
+        ...(effect.owner !== undefined ? { owner: effect.owner } : {}),
+        name: fn.name,
+        identity: fn.identity,
+        ...(fn.checks !== undefined ? { checks: fn.checks } : {}),
+      });
+    }
+    return;
+  }
+  if (effect.kind === 'function_replacements') {
+    for (const fn of effect.functions) {
+      await verifyFunctionPresent(client, migrationName, {
+        schema: effect.schema,
+        ...(effect.owner !== undefined ? { owner: effect.owner } : {}),
+        name: fn.name,
+        identity: fn.identity,
+        ...(fn.checks !== undefined ? { checks: fn.checks } : {}),
+      });
+    }
+    return;
   }
 }
 
@@ -526,13 +913,61 @@ async function verifyColumnPresent(
   }
 }
 
+async function verifyTablePresent(
+  client: Client,
+  migrationName: string,
+  effect: { table: string },
+): Promise<void> {
+  const result = await client.query(
+    `SELECT 1 FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_name = $1`,
+    [effect.table],
+  );
+  if (result.rows.length !== 1) {
+    throw new Error(`Pending migration ${migrationName}: expected table ${effect.table} is missing after migration`);
+  }
+}
+
+async function verifyConstraintPresent(
+  client: Client,
+  migrationName: string,
+  effect: { table: string; constraint: string; expectedIncludes: string[] },
+): Promise<void> {
+  const clause = await readConstraintClause(client, effect.table, effect.constraint);
+  if (clause === '') {
+    throw new Error(`Pending migration ${migrationName}: expected constraint "${effect.constraint}" on table "${effect.table}" is missing after migration`);
+  }
+  for (const value of effect.expectedIncludes) {
+    if (!clause.includes(value)) {
+      throw new Error(`Pending migration ${migrationName}: constraint "${effect.constraint}" on table "${effect.table}" must permit "${value}"`);
+    }
+  }
+}
+
+async function verifyGrantsPresent(
+  client: Client,
+  migrationName: string,
+  effect: { grants: Array<{ table: string; columns?: string[]; role: string; privileges: string[] }> },
+): Promise<void> {
+  for (const grant of effect.grants) {
+    const present = await readGrantPresent(client, grant);
+    if (!present) {
+      const subject = grant.columns?.length ? `"${grant.columns.join('", "')}" on` : 'table';
+      throw new Error(
+        `Pending migration ${migrationName}: expected ${subject} "${grant.table}" granted to role "${grant.role}" with privileges ${grant.privileges.join(', ')} is missing after migration`,
+      );
+    }
+  }
+}
+
 async function verifyFunctionPresent(
   client: Client,
   migrationName: string,
-  effect: { schema: string; name: string; identity: string },
+  effect: { schema: string; owner?: string; name: string; identity: string; checks?: FunctionChecks },
 ): Promise<void> {
   const result = await client.query(
-    `SELECT pg_get_function_identity_arguments(p.oid) AS identity, p.prosecdef
+    `SELECT pg_get_function_identity_arguments(p.oid) AS identity, p.prosecdef,
+            pg_get_userbyid(p.proowner) AS owner
      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = $1 AND p.proname = $2`,
     [effect.schema, effect.name],
@@ -547,6 +982,9 @@ async function verifyFunctionPresent(
   if (row.prosecdef !== true) {
     throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must be SECURITY DEFINER`);
   }
+  if (effect.owner !== undefined && row.owner !== effect.owner) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must be owned by ${effect.owner} (actual: ${row.owner ?? 'unknown'})`);
+  }
 
   const definition = await client.query(
     `SELECT pg_get_functiondef(p.oid) AS definition
@@ -555,14 +993,30 @@ async function verifyFunctionPresent(
     [effect.schema, effect.name],
   );
   const text = definition.rows[0]?.definition ?? '';
-  if (!text.includes('jp2_current_user_id')) {
+  const checks = effect.checks ?? {};
+  if (checks.requiresIdentityContext === true && !text.includes('jp2_current_user_id')) {
     throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must re-derive identity from the RLS context (jp2_current_user_id)`);
   }
-  if (!text.includes('$argon2id$')) {
+  if (checks.requiresSessionIdentity === true && !text.includes('jp2_require_session')) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must re-derive identity from a validated session credential (jp2_require_session)`);
+  }
+  if (checks.requiresMasterAdminCheck === true && !text.includes('MASTER_ADMIN')) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must enforce an active MASTER_ADMIN grant`);
+  }
+  if (checks.requiresArgon2id === true && !text.includes('$argon2id$')) {
     throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must validate Argon2id hashes`);
   }
-  if (!/revoked_at/.test(text)) {
+  if (checks.requiresRevokedAt === true && !/revoked_at/.test(text)) {
     throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must revoke sessions`);
+  }
+  if (checks.requiresInviteConsumption === true && !/team_invites/.test(text)) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must consume the invite row (team_invites)`);
+  }
+  if (checks.requiresInviteSecretValidation === true && !(text.includes('p_invite_secret') && text.includes('token_hash'))) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must validate the supplied invite secret against the stored hash`);
+  }
+  if (checks.requiresSessionValidation === true && !(text.includes('sessions') && text.includes('refresh_token_hash'))) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must validate the opaque session credential against the sessions table`);
   }
 
   const grants = await client.query(
@@ -573,7 +1027,11 @@ async function verifyFunctionPresent(
     [effect.schema, effect.name],
   );
   const grant = grants.rows[0];
-  if (grant?.runtime_execute !== true) {
+  if (checks.requiresNoRuntimeGrant === true) {
+    if (grant?.runtime_execute === true) {
+      throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must not grant EXECUTE to jp2_runtime`);
+    }
+  } else if (grant?.runtime_execute !== true) {
     throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must grant EXECUTE to jp2_runtime`);
   }
   if (grant?.public_execute_revoked !== true) {

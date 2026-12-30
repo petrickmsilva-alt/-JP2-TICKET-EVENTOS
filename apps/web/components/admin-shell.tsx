@@ -102,6 +102,10 @@ export function AdminShell({
           </div>
           <div className="mp-admin-topbar-right">
             {environmentChip}
+            <a href="/" target="_blank" rel="noopener noreferrer" className="mp-admin-site-link" aria-label="Abrir a página pública do site em outra guia">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h6v6M20 4l-9 9" /><path d="M20 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5" /></svg>
+              <span>VER SITE</span>
+            </a>
             <button type="button" className="mp-admin-logout" disabled={onLogoutBusy} onClick={onLogout}>
               {onLogoutBusy ? 'Saindo…' : 'Sair'}
             </button>

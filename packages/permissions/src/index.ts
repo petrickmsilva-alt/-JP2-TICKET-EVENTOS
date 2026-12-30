@@ -2,6 +2,7 @@ import { generatedPermissions } from './generated';
 import type { GrantSymbol, PermissionDefinition, ProfileType } from './types';
 
 export * from './types';
+export * from './team';
 
 export const permissionCatalog: readonly PermissionDefinition[] = generatedPermissions;
 export const permissionCodes = permissionCatalog.map((permission) => permission.code) as [string, ...string[]];

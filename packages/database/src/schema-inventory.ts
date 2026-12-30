@@ -202,7 +202,7 @@ export function parseMigrationInventory(migrationEntries: Array<{ name: string; 
       views.push(name);
     }
 
-    for (const match of sql.matchAll(/DROP\s+FUNCTION\s+/gi)) {
+    for (const match of sql.matchAll(/DROP\s+FUNCTION\s+(?:IF\s+EXISTS\s+)?/gi)) {
       if (match.index === undefined) throw new Error(`Invalid DROP FUNCTION match in migration ${entry.name}`);
       const qualified = parseQualifiedName(sql, match.index + match[0].length);
       if (!qualified) throw new Error(`Cannot parse DROP FUNCTION target in migration ${entry.name}`);
