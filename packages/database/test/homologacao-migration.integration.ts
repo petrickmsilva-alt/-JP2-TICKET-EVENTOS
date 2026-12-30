@@ -1,9 +1,12 @@
 // Mission 3 — migration compatibility flow against the simulated existing
-// JP2 database: 17 applied migrations, 2 pending, official history, no real
+// JP2 database: 17 applied migrations, 4 pending, official history, no real
 // data (the file-local embedded database is disposable; nothing is ever
-// persisted to the real Neon database by this test). The two pending
-// migrations are the team invite runtime hardening pair:
-// 20261229100000_team_invites and 20261229110000_team_invites_runtime_grants.
+// persisted to the real Neon database by this test). The four pending
+// migrations are the team invite runtime hardening pair and the two
+// recovery/session-authentication migrations:
+// 20261229100000_team_invites, 20261229110000_team_invites_runtime_grants,
+// 20261231000000_session_authenticated_team_functions and
+// 20261231000100_password_recovery_tokens.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { Client } from 'pg';
@@ -26,6 +29,7 @@ const PENDING = [
   '20261229100000_team_invites',
   '20261229110000_team_invites_runtime_grants',
   '20261231000000_session_authenticated_team_functions',
+  '20261231000100_password_recovery_tokens',
 ] as const;
 
 let db: TestDatabase;
@@ -41,8 +45,12 @@ beforeAll(async () => {
   // lifecycle statuses (SUSPENDED/REVOKED) and the runtime/definer grants all
   // disappear before the controlled flow runs — including the session-
   // authentication replacement migration, whose helper and re-created team
-  // functions must be gone as well.
+  // functions must be gone as well. The password recovery migration's artifacts
+  // (table + function) are dropped for the same reason: the simulated state
+  // has only the official history up to 20261231000100, with all four pending.
   await client.query('DROP TABLE team_invites');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_recover_password(text, text)');
+  await client.query('DROP TABLE password_recovery_tokens');
   await client.query('ALTER TABLE users DROP CONSTRAINT users_status_check');
   await client.query("ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (\"status\" IN ('PENDING_VERIFICATION', 'ACTIVE', 'BLOCKED'))");
   await client.query('REVOKE UPDATE (status) ON users FROM jp2_commerce_definer');
@@ -96,7 +104,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('applied');
     expect(report.pending).toEqual([...PENDING]);
-    expect(report.applied).toHaveLength(20);
+    expect(report.applied).toHaveLength(21);
 
     // The team_invites table exists with the expected constraint.
     const table = await client.query(
@@ -255,7 +263,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('already_current');
     const rows = await readMigrationHistory(client);
-    expect(rows).toHaveLength(20);
+    expect(rows).toHaveLength(21);
     // No duplicates, no re-creation: every official migration appears exactly once.
     for (const name of rows.map((row) => row.migrationName)) {
       expect(rows.filter((row) => row.migrationName === name)).toHaveLength(1);
@@ -271,7 +279,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
       const verdict = await analyzeMigrationState(client);
       expect(verdict.kind).toBe('rejected');
       const after = await client.query(`SELECT count(*)::int AS count FROM _prisma_migrations`);
-      expect(after.rows[0].count).toBe(20);
+      expect(after.rows[0].count).toBe(21);
     } finally {
       await client.query(`UPDATE _prisma_migrations SET checksum = $1 WHERE migration_name = '20261227000000_crm_intelligence'`, [original.rows[0].checksum]);
     }

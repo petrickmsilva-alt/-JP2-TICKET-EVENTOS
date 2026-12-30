@@ -143,6 +143,37 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
       },
     ],
   },
+  // Password recovery (Mission — RECUPERAÇÃO DA SENHA MASTER): the single-use,
+  // short-lived credential table and the narrow SECURITY DEFINER function that
+  // swaps the password hash, revokes every session and consumes the credential
+  // inside one transaction. The function deliberately never derives identity
+  // from the RLS context — the authorization is the MFA-verified credential
+  // itself (the team-invite pattern): it validates the stored credential hash,
+  // the Argon2id hash shape, the user's ACTIVE status and the credential's
+  // PENDING status/expiry inside the function, re-deriving nothing from the
+  // request. No identity-context check is declared on purpose.
+  '20261231000100_password_recovery_tokens': {
+    effects: [
+      { kind: 'table', table: 'password_recovery_tokens' },
+      {
+        kind: 'function',
+        schema: 'jp2_commerce',
+        name: 'jp2_recover_password',
+        identity: 'p_token_hash text, p_password_hash text',
+        checks: { requiresArgon2id: true, requiresRevokedAt: true },
+      },
+      {
+        kind: 'grants',
+        grants: [
+          // Runtime reads and creates the credential rows (the backend never
+          // reads the credential it did not create), but the credential is
+          // never writable by openers of the token: the mutation happens only
+          // inside the SECURITY DEFINER function.
+          { table: 'password_recovery_tokens', role: 'jp2_runtime', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+        ],
+      },
+    ],
+  },
   // Session-authenticated team functions: the actor is re-derived from a
   // validated opaque session credential — never a GUC, never a freely
   // supplied identity. The acceptance path takes the original invite secret
