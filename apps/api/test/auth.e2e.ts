@@ -1,5 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import { totp } from '../dist/identity/totp';
 import { createDatabaseClient, type PrismaClient } from '@jp2/database';
 import { createTestApplication } from './app';
@@ -7,6 +7,7 @@ import { HttpClient } from './http-client';
 import { resetRateLimitBuckets } from './rate-limit-reset';
 
 let app: INestApplication;
+let baseUrl: string;
 let client: HttpClient;
 let admin: PrismaClient;
 
@@ -15,6 +16,7 @@ beforeAll(async () => {
   admin = createDatabaseClient(env.adminUrl);
   const testApp = await createTestApplication(env.runtimeUrl);
   app = testApp.app;
+  baseUrl = testApp.baseUrl;
   client = new HttpClient(testApp.baseUrl);
 });
 
@@ -189,5 +191,228 @@ describe('forced initial password change', () => {
       where: { id: { in: sessions.map((s) => s.id) } },
       data: { revokedAt: new Date() },
     });
+  });
+});
+
+
+describe('homologação MASTER authorization (DB-grant grounded)', () => {
+  // These scenarios exercise the full login → MFA flow against the seeded dev
+  // MASTER (master@jp2.local, master_global grant) with HOMOLOGACAO_MODE=true.
+  // The gate must be grounded in the live, active, GLOBAL MASTER_ADMIN grant
+  // in the database — never in HOMOLOGACAO_MASTER_EMAIL.
+  //
+  // Suites that run before this file (e.g. workflow) leave master@jp2.local with
+  // an ACTIVE MFA enrollment, so start each test — and restore the state after —
+  // with a clean slate so the MFA-stage assertions below are deterministic.
+
+  let hClient: HttpClient;
+
+  /**
+   * Leave the seeded MASTER persona clean: no MFA, no ACTIVE enrollment, and no
+   * live sessions — the same state the suite found it in and the state the
+   * other suites expect.
+   */
+  async function resetMasterMfa(): Promise<void> {
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const now = new Date();
+    await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: false } });
+    await admin.mfaEnrollment.updateMany({
+      where: { userId: master.id, status: 'ACTIVE', revokedAt: null },
+      data: { status: 'REVOKED', revokedAt: now },
+    });
+    await admin.session.updateMany({
+      where: { userId: master.id, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
+
+  beforeEach(async () => {
+    process.env.HOMOLOGACAO_MODE = 'true';
+    await resetMasterMfa();
+    hClient = new HttpClient(baseUrl);
+  });
+
+  afterEach(async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    await resetMasterMfa();
+  });
+
+  it('lets a valid MASTER pass password validation and reach the MFA stage', async () => {
+    const staged = await hClient.request('POST', '/auth/login', {
+      email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!',
+    });
+    expect(staged.status).toBe(200);
+    expect(staged.body.user.profileTypes).toContain('MASTER_ADMIN');
+    expect(staged.body.user.mfaEnabled).toBe(false);
+    // Reached the MFA stage: MFA required, not yet verified
+    expect(staged.body.mfaRequired).toBe(true);
+    expect(staged.body.user.mfaVerified).toBe(false);
+    expect(staged.body.passwordChangeRequired).toBe(false);
+    // The MFA gate allows the session bootstrap while verification is pending
+    const bootstrap = await hClient.request('GET', '/auth/session');
+    expect(bootstrap.status).toBe(200);
+    expect(bootstrap.body.mfaRequired).toBe(true);
+  });
+
+  it('rejects a common user with valid credentials (no global MASTER_ADMIN grant)', async () => {
+    const { argon2id, hash } = await import('argon2');
+    const passwordDigest = await hash('JP2-Common-Dev-2026!', {
+      type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+    });
+    const common = await admin.user.create({
+      data: {
+        emailNormalized: 'common@jp2.local', email: 'common@jp2.local', fullName: 'Common Dev',
+        passwordHash: passwordDigest, status: 'ACTIVE',
+      },
+    });
+    try {
+      const denied = await hClient.request('POST', '/auth/login', {
+        email: 'common@jp2.local', password: 'JP2-Common-Dev-2026!',
+      });
+      expect(denied.status).toBe(401);
+      expect(denied.body.code).toBe('INVALID_CREDENTIALS');
+      expect(hClient.cookie('jp2_session')).toBeUndefined();
+    } finally {
+      await admin.user.delete({ where: { id: common.id } }).catch(() => {});
+    }
+  });
+
+  it('rejects a MASTER whose global grant has been revoked', async () => {
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const grant = await admin.userRole.findFirstOrThrow({
+      where: { userId: master.id, revokedAt: null, role: { code: 'master_global' } },
+    });
+    await admin.userRole.update({ where: { id: grant.id }, data: { revokedAt: new Date(), revokedBy: master.id } });
+    try {
+      const denied = await hClient.request('POST', '/auth/login', {
+        email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!',
+      });
+      expect(denied.status).toBe(401);
+      expect(denied.body.code).toBe('INVALID_CREDENTIALS');
+      expect(hClient.cookie('jp2_session')).toBeUndefined();
+    } finally {
+      await admin.userRole.update({ where: { id: grant.id }, data: { revokedAt: null, revokedBy: null } });
+    }
+  });
+
+  it('rejects a session whose grant was revoked mid-flight (live DB re-check)', async () => {
+    const login = await hClient.request('POST', '/auth/login', {
+      email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!',
+    });
+    expect(login.status).toBe(200);
+    expect((await hClient.request('GET', '/auth/session')).status).toBe(200);
+
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const grant = await admin.userRole.findFirstOrThrow({
+      where: { userId: master.id, revokedAt: null, role: { code: 'master_global' } },
+    });
+    await admin.userRole.update({ where: { id: grant.id }, data: { revokedAt: new Date(), revokedBy: master.id } });
+    try {
+      const after = await hClient.request('GET', '/auth/session');
+      expect(after.status).toBe(401);
+      expect(after.body.code).toBe('SESSION_INVALID');
+    } finally {
+      await admin.userRole.update({ where: { id: grant.id }, data: { revokedAt: null, revokedBy: null } });
+    }
+  });
+
+  it('rejects an organizer-scoped user who is NOT a global MASTER_ADMIN', async () => {
+    const denied = await hClient.request('POST', '/auth/login', {
+      email: 'organizer-a@jp2.local', password: 'JP2-Organizer-Dev-2026!',
+    });
+    expect(denied.status).toBe(401);
+    expect(denied.body.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('rejects a wrong password even for the MASTER identity', async () => {
+    const denied = await hClient.request('POST', '/auth/login', {
+      email: 'master@jp2.local', password: 'JP2-Wrong-Password-2026!',
+    });
+    expect(denied.status).toBe(401);
+    expect(denied.body.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('rejects an inactive MASTER identity', async () => {
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    await admin.user.update({ where: { id: master.id }, data: { status: 'PENDING_VERIFICATION' } });
+    try {
+      const denied = await hClient.request('POST', '/auth/login', {
+        email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!',
+      });
+      expect(denied.status).toBe(401);
+      expect(denied.body.code).toBe('INVALID_CREDENTIALS');
+    } finally {
+      await admin.user.update({ where: { id: master.id }, data: { status: 'ACTIVE' } });
+    }
+  });
+
+  it('rejects a wrong MFA code in homologação mode and accepts the correct code', async () => {
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const { FieldCrypto } = await import('@jp2/database');
+    const crypto = new FieldCrypto(process.env.AUTH_ENCRYPTION_KEY ?? 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=');
+    const enrollment = await admin.mfaEnrollment.create({
+      data: {
+        userId: master.id, method: 'TOTP', status: 'ACTIVE',
+        secretEncrypted: crypto.encrypt(secret), verifiedAt: new Date(),
+      },
+    });
+    await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: true } });
+    try {
+      const correctCode = totp(secret);
+      const wrongCode = String((Number(correctCode) + 1) % 1_000_000).padStart(6, '0');
+
+      // A wrong code supplied at login is rejected
+      const wrongLogin = await hClient.request('POST', '/auth/login', {
+        email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!', mfaCode: wrongCode,
+      });
+      expect(wrongLogin.status).toBe(401);
+      expect(wrongLogin.body.code).toBe('MFA_INVALID');
+
+      // Login reaches the MFA stage, and the verify step rejects a wrong code
+      const staged = await hClient.request('POST', '/auth/login', {
+        email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!',
+      });
+      expect(staged.status).toBe(200);
+      expect(staged.body.mfaRequired).toBe(true);
+      const badVerify = await hClient.mutation('POST', '/auth/mfa/verify', { code: wrongCode });
+      expect(badVerify.status).toBe(401);
+      expect(badVerify.body.code).toBe('MFA_INVALID');
+
+      // The correct code establishes an MFA-verified session
+      const goodVerify = await hClient.mutation('POST', '/auth/mfa/verify', { code: correctCode });
+      expect(goodVerify.status).toBe(201);
+      expect(goodVerify.body.user.mfaVerified).toBe(true);
+    } finally {
+      // Leave the seeded developer persona exactly as it was found
+      await admin.mfaEnrollment.delete({ where: { id: enrollment.id } }).catch(() => {});
+      await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: false } });
+    }
+  });
+
+  it('keeps rate limiting active in homologação mode', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      // Any request with the same account consumes the account bucket
+      const attempt = await hClient.request('POST', '/auth/login', {
+        email: 'master@jp2.local', password: 'JP2-Wrong-Password-2026!',
+      });
+      expect(attempt.status).toBe(401);
+    }
+    const sixth = await hClient.request('POST', '/auth/login', {
+      email: 'master@jp2.local', password: 'JP2-Wrong-Password-2026!',
+    });
+    expect(sixth.status).toBe(429);
+    expect(sixth.body.code).toBe('RATE_LIMITED');
+  });
+
+  it('keeps normal (non-homologação) login behavior outside homologação mode', async () => {
+    delete process.env.HOMOLOGACAO_MODE;
+    hClient = new HttpClient(baseUrl);
+    const login = await hClient.request('POST', '/auth/login', {
+      email: 'operator@jp2.local', password: 'JP2-Operator-Dev-2026!',
+    });
+    expect(login.status).toBe(200);
+    expect(login.body.user.email).toBe('operator@jp2.local');
+    expect(login.body.mfaRequired).toBe(true);
   });
 });
