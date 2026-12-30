@@ -5,6 +5,7 @@
 // migrations are the team invite runtime hardening pair:
 // 20261229100000_team_invites and 20261229110000_team_invites_runtime_grants.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { Client } from 'pg';
 import { startTestDatabase, type TestDatabase } from './support';
 import {
@@ -21,7 +22,11 @@ import {
 import { loadSchemaInventory } from '../src/schema-inventory';
 import { readFileSync } from 'node:fs';
 
-const PENDING = ['20261229100000_team_invites', '20261229110000_team_invites_runtime_grants'] as const;
+const PENDING = [
+  '20261229100000_team_invites',
+  '20261229110000_team_invites_runtime_grants',
+  '20261231000000_session_authenticated_team_functions',
+] as const;
 
 let db: TestDatabase;
 let client: Client;
@@ -31,22 +36,29 @@ beforeAll(async () => {
   client = new Client({ connectionString: db.adminUrl });
   await client.connect();
   // Simulate the mission state: the schema from the first 17 migrations and
-  // the corresponding history; the two pending effects are absent.
-  // The team_invites table, the five SECURITY DEFINER functions, the two
+  // the corresponding history; the three pending effects are absent.
+  // The team_invites table, the SECURITY DEFINER functions, the two
   // lifecycle statuses (SUSPENDED/REVOKED) and the runtime/definer grants all
-  // disappear before the controlled flow runs.
+  // disappear before the controlled flow runs — including the session-
+  // authentication replacement migration, whose helper and re-created team
+  // functions must be gone as well.
   await client.query('DROP TABLE team_invites');
   await client.query('ALTER TABLE users DROP CONSTRAINT users_status_check');
   await client.query("ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (\"status\" IN ('PENDING_VERIFICATION', 'ACTIVE', 'BLOCKED'))");
   await client.query('REVOKE UPDATE (status) ON users FROM jp2_commerce_definer');
   await client.query('REVOKE UPDATE (revoked_at, revoked_by) ON user_roles FROM jp2_commerce_definer');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_register_team_member(uuid, text, text)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_suspend(uuid)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_restore(uuid)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_revoke(uuid)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_change_profile(uuid, text)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_create_team_invite(text, text, text, timestamp with time zone)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_revoke_team_invite(uuid)');
+  // Fresh DB already carries the full official migration chain; the new
+  // migration's artifacts are dropped to reconstruct the pre-state (the old
+  // RLS-identity functions were dropped by the new migration itself, so only
+  // the replacement functions and the helper are removed here).
+  await client.query('DROP FUNCTION jp2_commerce.jp2_require_session(text)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_register_team_member(uuid, text, text, text)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_suspend(text, uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_restore(text, uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_revoke(text, uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_change_profile(text, uuid, text)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_create_team_invite(text, text, text, text, timestamp with time zone)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_revoke_team_invite(text, uuid)');
   await client.query(`DELETE FROM _prisma_migrations WHERE migration_name = ANY($1)`, [PENDING]);
 }, 180_000);
 
@@ -84,7 +96,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('applied');
     expect(report.pending).toEqual([...PENDING]);
-    expect(report.applied).toHaveLength(19);
+    expect(report.applied).toHaveLength(20);
 
     // The team_invites table exists with the expected constraint.
     const table = await client.query(
@@ -166,8 +178,9 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
   }, 120_000);
 
   it('re-issues a stale pending invite atomically (expiry replaces, history kept)', async () => {
-    // The test database is not seeded, so the actor is created directly:
-    // a MASTER_ADMIN role plus its carrier.
+    // The test database is not seeded, so the actor is created directly: a
+    // MASTER_ADMIN role plus its carrier and an authenticated session — the
+    // opaque credential is passed to the function, never a GUC.
     const masterRole = await client.query(
       `INSERT INTO roles (code, name, profile_type, scope, is_system)
        VALUES ('master_global', 'Administrador master', 'MASTER_ADMIN', 'GLOBAL', true)
@@ -185,58 +198,64 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
        VALUES ($1, $2, NULL)`,
       [masterId, masterRole.rows[0].id],
     );
+
+    const sessionSecret = createHash('sha256').update('re-invite-session-secret', 'utf8').digest('base64url');
+    const sessionId = '00000000-0000-4000-8000-000000000201';
+    const sessionToken = `${sessionId}.${sessionSecret}`;
+    const refreshHash = createHash('sha256').update(sessionSecret, 'utf8').digest('base64url');
+    await client.query(
+      `INSERT INTO sessions (id, user_id, refresh_token_hash, csrf_token_hash, expires_at, created_at, updated_at)
+       VALUES ($1, $2, $3, 'csrf-re-invite', now() + interval '30 days', now(), now())`,
+      [sessionId, masterId, refreshHash],
+    );
+
     const hash = 'b'.repeat(96);
     const email = 're-invite-after-expiry@mission3.test';
-    await client.query(`SELECT set_config('app.user_id', '${masterId}', false)`);
-    try {
-      const first = await client.query(
-        `SELECT jp2_commerce.jp2_create_team_invite($1, 'CONSULTA', $2, now() + interval '1 hour') AS id`,
-        [email, hash],
-      );
-      const firstId = first.rows[0].id as string;
+    const first = await client.query(
+      `SELECT jp2_commerce.jp2_create_team_invite($1, $2, 'CONSULTA', $3, now() + interval '1 hour') AS id`,
+      [sessionToken, email, hash],
+    );
+    const firstId = first.rows[0].id as string;
 
-      // Force the invite stale — an expired PENDING invite must be replaced,
-      // not left blocking the new one.
-      await client.query(
-        `UPDATE team_invites SET expires_at = now() - interval '1 hour' WHERE id = $1`,
-        [firstId],
-      );
+    // Force the invite stale — an expired PENDING invite must be replaced,
+    // not left blocking the new one.
+    await client.query(
+      `UPDATE team_invites SET expires_at = now() - interval '1 hour' WHERE id = $1`,
+      [firstId],
+    );
 
-      const second = await client.query(
-        `SELECT jp2_commerce.jp2_create_team_invite($1, 'CONSULTA', $2, now() + interval '1 hour') AS id`,
-        [email, hash],
-      );
-      const secondId = second.rows[0].id as string;
-      expect(secondId).not.toBe(firstId);
+    const second = await client.query(
+      `SELECT jp2_commerce.jp2_create_team_invite($1, $2, 'CONSULTA', $3, now() + interval '1 hour') AS id`,
+      [sessionToken, email, hash],
+    );
+    const secondId = second.rows[0].id as string;
+    expect(secondId).not.toBe(firstId);
 
-      const staleRow = await client.query(`SELECT status FROM team_invites WHERE id = $1`, [firstId]);
-      expect(staleRow.rows[0].status).toBe('EXPIRED');
+    const staleRow = await client.query(`SELECT status FROM team_invites WHERE id = $1`, [firstId]);
+    expect(staleRow.rows[0].status).toBe('EXPIRED');
 
-      const newRow = await client.query(
-        `SELECT status, email, token_hash, invited_by FROM team_invites WHERE id = $1`,
-        [secondId],
-      );
-      expect(newRow.rows[0].status).toBe('PENDING');
-      expect(newRow.rows[0].email).toBe(email);
-      expect(newRow.rows[0].token_hash).toBe(hash);
-      expect(newRow.rows[0].invited_by).toBe(masterId);
+    const newRow = await client.query(
+      `SELECT status, email, token_hash, invited_by FROM team_invites WHERE id = $1`,
+      [secondId],
+    );
+    expect(newRow.rows[0].status).toBe('PENDING');
+    expect(newRow.rows[0].email).toBe(email);
+    expect(newRow.rows[0].token_hash).toBe(hash);
+    expect(newRow.rows[0].invited_by).toBe(masterId);
 
-      // The stale invite is kept as history — still present, never deleted.
-      const all = await client.query(
-        `SELECT COUNT(*)::int AS count FROM team_invites WHERE email_normalized = $1`,
-        [email],
-      );
-      expect(all.rows[0].count).toBeGreaterThanOrEqual(2);
-    } finally {
-      await client.query(`SELECT set_config('app.user_id', '', false)`);
-    }
+    // The stale invite is kept as history — still present, never deleted.
+    const all = await client.query(
+      `SELECT COUNT(*)::int AS count FROM team_invites WHERE email_normalized = $1`,
+      [email],
+    );
+    expect(all.rows[0].count).toBeGreaterThanOrEqual(2);
   }, 60_000);
 
   it('reports already_current on the second run (never re-applies)', async () => {
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('already_current');
     const rows = await readMigrationHistory(client);
-    expect(rows).toHaveLength(19);
+    expect(rows).toHaveLength(20);
     // No duplicates, no re-creation: every official migration appears exactly once.
     for (const name of rows.map((row) => row.migrationName)) {
       expect(rows.filter((row) => row.migrationName === name)).toHaveLength(1);
@@ -252,7 +271,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
       const verdict = await analyzeMigrationState(client);
       expect(verdict.kind).toBe('rejected');
       const after = await client.query(`SELECT count(*)::int AS count FROM _prisma_migrations`);
-      expect(after.rows[0].count).toBe(19);
+      expect(after.rows[0].count).toBe(20);
     } finally {
       await client.query(`UPDATE _prisma_migrations SET checksum = $1 WHERE migration_name = '20261227000000_crm_intelligence'`, [original.rows[0].checksum]);
     }
@@ -301,7 +320,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const inventory = await loadSchemaInventory();
     const fakeInventory = {
       ...inventory,
-      migrationNames: [...inventory.migrationNames, '20261230000000_unknown_impact' as never],
+      migrationNames: [...inventory.migrationNames, '20261232000000_unknown_impact' as never],
     };
 
     // Snapshot everything before the attempt.
@@ -315,11 +334,11 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
 
     // A second guard: the impact-validation function itself must reject the
     // unknown migration without applying anything or creating a history row.
-    await expect(validatePendingImpact(client, ['20261230000000_unknown_impact'])).rejects.toThrow(/unknown pending migration/);
+    await expect(validatePendingImpact(client, ['20261232000000_unknown_impact'])).rejects.toThrow(/unknown pending migration/);
 
     const historyAfter = await readMigrationHistory(client);
     expect(historyAfter.length).toBe(historyBefore.length);
-    expect(historyAfter.map((row) => row.migrationName)).not.toContain('20261230000000_unknown_impact');
+    expect(historyAfter.map((row) => row.migrationName)).not.toContain('20261232000000_unknown_impact');
     for (const row of historyAfter) {
       const before = historyBefore.find((beforeRow) => beforeRow.migrationName === row.migrationName);
       expect(row.checksum).toBe(before?.checksum);

@@ -8,7 +8,7 @@ import { conflict, forbidden, notFound, unprocessable } from '../common/domain';
 import type { RequestContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { AuthorizationService } from '../identity/authorization.service';
-import { hashToken, safeEqual } from '../identity/token';
+import { hashToken } from '../identity/token';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
 import { teamProfileByCode, teamRoleCodeFor } from './team-profiles';
 
@@ -20,12 +20,26 @@ function inviteSecret(): { secret: string; hash: string } {
   return { secret, hash: hashToken(secret) };
 }
 
-function secretOf(token: string): string {
+function invalidInvite(message?: string): never {
+  throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', message ?? 'The invite is invalid or no longer exists');
+}
+
+/**
+ * The token embeds the invite id + the plaintext secret as the single
+ * credential. The service only parses this structure (never validates the
+ * secret against the stored hash) — the SECURITY DEFINER function is the
+ * authority that re-validates the secret against the persisted hash. The
+ * stored hash is never the caller's proof of possession.
+ */
+function inviteCredential(token: string): { inviteId: string; secret: string } {
   const separator = token.indexOf('.');
-  if (separator <= 0) throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+  if (separator <= 0) invalidInvite();
+  const inviteId = token.slice(0, separator);
   const secret = token.slice(separator + 1);
-  if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
-  return secret;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuid.test(inviteId)) invalidInvite();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) invalidInvite();
+  return { inviteId, secret };
 }
 
 function effectiveStatus(invite: { status: string; expiresAt: Date }): string {
@@ -176,19 +190,22 @@ export class TeamService {
     const profileDef = teamProfileByCode(input.profile);
     if (!profileDef) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
 
+    const sessionToken = context.sessionToken;
+    if (!sessionToken) throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
     return this.database.withPrincipal(principal, async (tx) => {
       const { secret, hash } = inviteSecret();
       const expiresAt = new Date(Date.now() + INVITE_TTL_SECONDS * 1000);
 
       // Provision the invite through the narrow SECURITY DEFINER function: the
-      // actor is re-derived from the RLS context (never caller-supplied) and
-      // the invite row — creation, or the replacement of a stale pending one —
-      // is written atomically inside the function. The runtime role has no
-      // INSERT privilege on team_invites.
+      // actor is re-derived from the validated session credential (never
+      // caller-supplied, never the RLS context), and the invite row — creation,
+      // or the replacement of a stale pending one — is written atomically
+      // inside the function. The runtime role has no INSERT privilege on
+      // team_invites.
       let inviteId: string;
       try {
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT "jp2_commerce"."jp2_create_team_invite"(${input.email}, ${input.profile}, ${hash}, ${expiresAt.toISOString()}::timestamptz) AS "id"
+          SELECT "jp2_commerce"."jp2_create_team_invite"(${sessionToken}, ${input.email}, ${input.profile}, ${hash}, ${expiresAt.toISOString()}::timestamptz) AS "id"
         `;
         inviteId = rows[0]?.id as string;
         if (!inviteId) throw new Error('Function returned no invite id');
@@ -199,6 +216,12 @@ export class TeamService {
           errorName: error instanceof Error ? error.name : 'UnknownError',
         }));
         const message = error instanceof Error ? error.message : '';
+        if (message.includes('SESSION_INVALID')) {
+          throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
+        }
+        if (message.includes('INVITE_ACCOUNT_EXISTS')) {
+          conflict('INVITE_ACCOUNT_EXISTS', 'An account already exists for this email — the flow cannot create an invite for it');
+        }
         if (message.includes('INVITE_ALREADY_PENDING')) {
           conflict('INVITE_ALREADY_PENDING', 'An invite for this email is already pending');
         }
@@ -233,6 +256,8 @@ export class TeamService {
     if (!principal.profileTypes.includes('MASTER_ADMIN')) {
       forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can revoke team invites');
     }
+    const sessionToken = context.sessionToken;
+    if (!sessionToken) throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
     return this.database.withPrincipal(principal, async (tx) => {
       // Conditional revocation: the runtime role has no UPDATE privilege on
       // team_invites, so the revocation goes through the SECURITY DEFINER
@@ -242,7 +267,7 @@ export class TeamService {
       // success.
       try {
         await tx.$queryRaw`
-          SELECT "jp2_commerce"."jp2_revoke_team_invite"(${id}::uuid) AS "id"
+          SELECT "jp2_commerce"."jp2_revoke_team_invite"(${sessionToken}, ${id}::uuid) AS "id"
         `;
       } catch (error) {
         if (error instanceof ApiException) throw error;
@@ -251,6 +276,9 @@ export class TeamService {
           errorName: error instanceof Error ? error.name : 'UnknownError',
         }));
         const message = error instanceof Error ? error.message : '';
+        if (message.includes('SESSION_INVALID')) {
+          throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
+        }
         if (message.includes('INVITE_NOT_FOUND')) notFound();
         if (message.includes('INVITE_NOT_PENDING')) conflict('INVITE_NOT_PENDING', 'Only pending invites can be revoked');
         if (message.includes('FORBIDDEN')) forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can revoke team invites');
@@ -271,52 +299,26 @@ export class TeamService {
 
   async acceptInvite(metadata: { ip: string; correlationId: string }, input: TeamAcceptInput): Promise<Record<string, unknown>> {
     await this.rateLimit.consume(`team:accept:ip:${metadata.ip}`, 10, 60 * 60);
-    const secret = secretOf(input.token);
-    const expectedHash = hashToken(secret);
+    // The token is the credential — the runtime only parses its structure. The
+    // secret is passed to the function, which re-validates it against the
+    // stored hash. The stored hash is never the caller's proof of possession.
+    const { inviteId, secret } = inviteCredential(input.token);
+
+    const passwordHash = await hash(input.password, {
+      type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+    });
 
     // Never echo whether a token exists — the 401 is generic.
     return this.database.withAnonymous(async (tx) => {
-      const invite = await tx.teamInvite.findFirst({ where: { tokenHash: expectedHash } });
-      if (!invite || !safeEqual(expectedHash, invite.tokenHash)) {
-        throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
-      }
-
-      if (invite.status !== 'PENDING') {
-        throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ALREADY_USED', 'This invite has already been accepted or revoked');
-      }
-      const now = new Date();
-      if (invite.expiresAt <= now) {
-        // No persisted status transition is used here: the registration
-        // function is the authority that consumes the invite, and it raises
-        // INVITE_EXPIRED with the same effect. The expired invite remains
-        // PENDING as far as the database is concerned — the effective status
-        // computed for reads is EXPIRED — and the Diretor-side replacement
-        // (in the same transaction that creates a fresh invite) persists the
-        // EXPIRED transition atomically.
-        throw new ApiException(HttpStatus.GONE, 'INVITE_EXPIRED', 'This invite has expired');
-      }
-
-      const existingUser = await tx.user.findUnique({ where: { emailNormalized: invite.emailNormalized } });
-      if (existingUser) {
-        throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ACCOUNT_EXISTS', 'An account already exists for this email — no invite can be accepted');
-      }
-
-      const profileDef = teamProfileByCode(invite.profile);
-      if (!profileDef) {
-        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_INVALID', 'Team profile is invalid');
-      }
-      const passwordHash = await hash(input.password, {
-        type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
-      });
-
-      // Provision atomically through the narrow SECURITY DEFINER function: the
-      // runtime role can never insert into users or user_roles directly. The
-      // function re-derives the invite row (the credential), re-validates it and
-      // inserts the user row + its single team grant — nothing else is trusted.
+      // Provision atomically through the narrow SECURITY DEFINER function: it
+      // re-derives and re-validates the invite (the credential), validates the
+      // invite secret against the persisted hash, checks the account does not
+      // already exist and inserts the user row + its single team grant —
+      // nothing else is trusted.
       let userId: string;
       try {
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT "jp2_commerce"."jp2_register_team_member"(${invite.id}::uuid, ${input.fullName}, ${passwordHash}) AS "id"
+          SELECT "jp2_commerce"."jp2_register_team_member"(${inviteId}::uuid, ${secret}, ${input.fullName}, ${passwordHash}) AS "id"
         `;
         userId = rows[0]?.id as string;
         if (!userId) throw new Error('Function returned no user id');
@@ -327,14 +329,20 @@ export class TeamService {
           errorName: error instanceof Error ? error.name : 'UnknownError',
         }));
         const message = error instanceof Error ? error.message : '';
+        if (message.includes('INVITE_INVALID')) {
+          throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+        }
         if (message.includes('INVITE_EXPIRED')) {
           throw new ApiException(HttpStatus.GONE, 'INVITE_EXPIRED', 'This invite has expired');
         }
         if (message.includes('INVITE_ALREADY_USED')) {
           throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ALREADY_USED', 'This invite has already been accepted or revoked');
         }
-        if (message.includes('INVITE_INVALID')) {
-          throw new ApiException(HttpStatus.UNAUTHORIZED, 'INVITE_INVALID', 'The invite is invalid or no longer exists');
+        if (message.includes('INVITE_ACCOUNT_EXISTS')) {
+          throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ACCOUNT_EXISTS', 'An account already exists for this email — no invite can be accepted');
+        }
+        if (message.includes('INVALID_TEAM_MEMBER_REGISTRATION')) {
+          throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, 'TEAM_INVITE_INVALID', 'Team invite input is invalid');
         }
         if (message.includes('TEAM_PROFILE_ROLE_NOT_CONFIGURED')) {
           throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROFILE_ROLE_MISSING', 'The team role is missing — run the database seed');
@@ -343,8 +351,9 @@ export class TeamService {
       }
 
       // The invite row is already consumed (status ACCEPTED) by the registration
-      // function — the runtime role has no UPDATE privilege on team_invites, and
-      // the acceptance, the user row and the role grant commit atomically.
+      // function — no caller UPDATE privilege exists on team_invites.
+      const invite = await tx.teamInvite.findUnique({ where: { id: inviteId } });
+      if (!invite) throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROVISION_FAILED', 'The identity could not be provisioned');
 
       // Manual audit insert — the actor is the accepted user (mirrors the register flow).
       // The acceptance is correlated with the invitation itself so invite
@@ -377,13 +386,15 @@ export class TeamService {
       forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can suspend team members');
     }
     if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    const sessionToken = context.sessionToken;
+    if (!sessionToken) throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
     return this.database.withPrincipal(principal, async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
       if (user.status === 'SUSPENDED') conflict('TEAM_ALREADY_SUSPENDED', 'This member is already suspended');
       if (user.status !== 'ACTIVE') conflict('TEAM_LIFECYCLE_CONFLICT', 'This member is not active');
-      await this.teamFunction('SUSPEND', () => tx.$queryRaw`SELECT "jp2_commerce"."jp2_team_member_suspend"(${userId}::uuid) AS status`);
+      await this.teamFunction('SUSPEND', () => tx.$queryRaw`SELECT "jp2_commerce"."jp2_team_member_suspend"(${sessionToken}, ${userId}::uuid) AS status`);
       await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.audit.record(tx, principal, {
         action: 'team.access.suspended', entityType: 'user', entityId: userId,
@@ -400,6 +411,8 @@ export class TeamService {
       forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can revoke team access');
     }
     if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    const sessionToken = context.sessionToken;
+    if (!sessionToken) throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
     return this.database.withPrincipal(principal, async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) notFound();
@@ -407,7 +420,7 @@ export class TeamService {
       if (user.status !== 'ACTIVE' && user.status !== 'SUSPENDED') {
         conflict('TEAM_ACCESS_ALREADY_REVOKED', 'This member has no active team access');
       }
-      const rows = await this.teamFunction('REVOKE', () => tx.$queryRaw<Array<{ status: number }>>`SELECT "jp2_commerce"."jp2_team_member_revoke"(${userId}::uuid) AS status`) as Array<{ status: number }>;
+      const rows = await this.teamFunction('REVOKE', () => tx.$queryRaw<Array<{ status: number }>>`SELECT "jp2_commerce"."jp2_team_member_revoke"(${sessionToken}, ${userId}::uuid) AS status`) as Array<{ status: number }>;
       const revoked = rows[0]?.status ?? 0;
       if (revoked === 0) conflict('TEAM_ACCESS_ALREADY_REVOKED', 'This member already has no active team access');
       await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
@@ -426,12 +439,14 @@ export class TeamService {
       forbidden('TEAM_MEMBER_FORBIDDEN', 'Only the Diretor can restore team access');
     }
     if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
+    const sessionToken = context.sessionToken;
+    if (!sessionToken) throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
     return this.database.withPrincipal(principal, async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
       if (user.status !== 'SUSPENDED') conflict('TEAM_NOT_SUSPENDED', 'Only suspended members can be restored');
-      await this.teamFunction('RESTORE', () => tx.$queryRaw`SELECT "jp2_commerce"."jp2_team_member_restore"(${userId}::uuid) AS status`);
+      await this.teamFunction('RESTORE', () => tx.$queryRaw`SELECT "jp2_commerce"."jp2_team_member_restore"(${sessionToken}, ${userId}::uuid) AS status`);
       await this.audit.record(tx, principal, {
         action: 'team.access.restored', entityType: 'user', entityId: userId,
         after: { status: 'ACTIVE' }, correlationId: context.correlationId,
@@ -449,12 +464,14 @@ export class TeamService {
     if (principal.id === userId) forbidden('SELF_ACTION_DENIED', 'Self-action is forbidden');
     const profileDef = teamProfileByCode(profile);
     if (!profileDef) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
+    const sessionToken = context.sessionToken;
+    if (!sessionToken) throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
     return this.database.withPrincipal(principal, async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) notFound();
       await this.assertTeamMemberInTransaction(tx, userId);
       if (user.status !== 'ACTIVE') conflict('TEAM_ACCESS_NOT_ACTIVE', 'Changing a profile is only available to active members');
-      const rows = await this.teamFunction('CHANGE_PROFILE', () => tx.$queryRaw<Array<{ status: string }>>`SELECT "jp2_commerce"."jp2_team_member_change_profile"(${userId}::uuid, ${profile}) AS status`) as Array<{ status: string }>;
+      const rows = await this.teamFunction('CHANGE_PROFILE', () => tx.$queryRaw<Array<{ status: string }>>`SELECT "jp2_commerce"."jp2_team_member_change_profile"(${sessionToken}, ${userId}::uuid, ${profile}) AS status`) as Array<{ status: string }>;
       const roleCode = rows[0]?.status;
       await this.audit.record(tx, principal, {
         action: 'team.access.profile.changed', entityType: 'user', entityId: userId,
@@ -479,6 +496,9 @@ export class TeamService {
         errorName: error instanceof Error ? error.name : 'UnknownError',
       }));
       const message = error instanceof Error ? error.message : '';
+      if (message.includes('SESSION_INVALID')) {
+        throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid, expired or revoked');
+      }
       if (message.includes('TEAM_NOT_A_MEMBER')) conflict('TEAM_NOT_A_MEMBER', 'This user is not a team member');
       if (message.includes('USER_NOT_FOUND')) notFound();
       if (message.includes('INVALID_PROFILE')) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');

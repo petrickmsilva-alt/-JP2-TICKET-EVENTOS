@@ -46,8 +46,14 @@ function row(name: string, checksum: string, finishedAt: string | null = '2026-1
  * unvalidated, exactly the state a Mission-3 target is expected to refuse.
  */
 function knownOnlyInventory() {
-  const unvalidated = ['20261229110000_team_invites_runtime_grants'];
+  const unvalidated = [
+    '20261229110000_team_invites_runtime_grants',
+    '20261231000000_session_authenticated_team_functions',
+  ];
   const unknownRoutines = [
+    'jp2_commerce.jp2_create_team_invite',
+    'jp2_commerce.jp2_revoke_team_invite',
+    'jp2_commerce.jp2_require_session',
     'jp2_commerce.jp2_register_team_member',
     'jp2_commerce.jp2_team_member_suspend',
     'jp2_commerce.jp2_team_member_restore',
@@ -68,7 +74,9 @@ function buildPreStateObjects(applied: readonly string[], objectInventory: typeo
     const known = (knownPendingMigrations as Record<string, { effects: KnownPendingEffect[] }>)[name];
     for (const effect of known?.effects ?? []) {
       if (effect.kind === 'function') pendingRoutines.add(`${effect.schema}.${effect.name}`);
+      if (effect.kind === 'function_replacement') pendingRoutines.add(`${effect.schema}.${effect.name}`);
       if (effect.kind === 'functions') for (const fn of effect.functions) pendingRoutines.add(`${effect.schema}.${fn.name}`);
+      if (effect.kind === 'function_replacements') for (const fn of effect.functions) pendingRoutines.add(`${effect.schema}.${fn.name}`);
       if (effect.kind === 'table') pendingTables.add(effect.table);
     }
   }
