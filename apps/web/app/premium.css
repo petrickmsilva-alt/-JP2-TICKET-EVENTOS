@@ -963,13 +963,13 @@
 .mp-password-field-label { display: block; }
 .mp-password-field { position: relative; display: block; }
 .mp-password-field input,
-.mp-login-card .mp-password-field input { width: 100%; border: 1px solid var(--mp-line-strong); border-radius: 10px; background: #fff; color: var(--mp-ink); padding: 11px 46px 11px 12px; font: inherit; }
+.mp-login-card .mp-password-field input { width: 100%; border: 1px solid var(--mp-line-strong); border-radius: 10px; background: #fff; color: var(--mp-ink); padding: 11px 40px 11px 12px; font: inherit; }
 .mp-password-field input:focus { outline: 3px solid #78bba2; outline-offset: 2px; }
-.mp-password-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 9px; background: transparent; color: var(--mp-muted); cursor: pointer; padding: 0; }
-.mp-password-toggle:hover { background: var(--mp-surface-2); color: var(--mp-ink); }
-.mp-password-toggle:focus-visible { outline: 3px solid #78bba2; outline-offset: 2px; }
-.mp-password-toggle-icon { display: grid; place-items: center; width: 22px; height: 22px; }
-.mp-password-toggle-icon svg { width: 22px; height: 22px; }
+.mp-password-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: auto; height: 28px; border: 0; background: transparent; color: var(--mp-muted); cursor: pointer; padding: 0 4px; border-radius: 5px; transition: color 0.12s ease; }
+.mp-password-toggle:hover { color: var(--mp-ink); }
+.mp-password-toggle:focus-visible { outline: 2px solid #78bba2; outline-offset: 2px; }
+.mp-password-toggle-icon { display: grid; place-items: center; width: 18px; height: 18px; }
+.mp-password-toggle-icon svg { width: 18px; height: 18px; }
 
 /* ---- Login (admin) polish ---- */
 .mp-login-card { background: var(--mp-surface); border: 1px solid var(--mp-line); border-radius: var(--mp-radius); padding: clamp(20px, 3.5vw, 28px); display: grid; gap: 14px; box-shadow: var(--mp-shadow-sm); }
@@ -1159,3 +1159,17 @@
 .mp-team-confirm { display: grid; gap: 6px; }
 .mp-team-confirm button { width: 100%; }
 .mp-team-role { display: block; margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.68rem; color: var(--mp-faint); }
+
+/* ---------- Password recovery flow ---------- */
+.mp-recovery-link {
+  display: block; margin: 8px auto 0; text-align: center; color: var(--mp-muted);
+  font-size: 0.76rem; font-weight: 700; text-decoration: none; letter-spacing: 0.02em;
+  border: 0; background: none; cursor: pointer; padding: 6px 10px; border-radius: 8px;
+}
+.mp-recovery-link:hover { color: var(--mp-ink); background: var(--mp-surface-2); }
+.mp-recovery-link:focus-visible { outline: 2px solid #78bba2; outline-offset: 2px; }
+.mp-recovery-panel { display: grid; gap: 14px; }
+.mp-recovery-note { margin: 0; color: var(--mp-muted); font-size: 0.78rem; line-height: 1.5; }
+.mp-recovery-note--strong { color: var(--mp-ink); font-weight: 700; }
+.mp-recovery-step { display: inline-flex; align-items: center; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--mp-surface-2); color: var(--mp-ink); font-size: 0.72rem; font-weight: 800; justify-content: center; }

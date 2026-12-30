@@ -66,6 +66,7 @@ model User {
   newsletterPreferences NewsletterPreference[]
   teamInvitesSent TeamInvite[] @relation("TeamInviteInviter")
   teamInvitesAccepted TeamInvite[] @relation("TeamInviteAcceptedBy")
+  passwordRecoveryTokens PasswordRecoveryToken[]
 
   @@map("users")
 }
@@ -1326,4 +1327,21 @@ model TeamInvite {
   // unique projection, so it is declared only as a raw index there.
   @@index([status, emailNormalized])
   @@map("team_invites")
+}
+
+// ---------------- Password recovery credentials ----------------
+
+model PasswordRecoveryToken {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  status      String    @default("PENDING")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt  DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("password_recovery_tokens")
 }

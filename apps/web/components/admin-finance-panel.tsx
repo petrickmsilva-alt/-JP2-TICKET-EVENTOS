@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
 import { adminErrorMessage } from '../lib/admin-errors';
+import { PasswordField } from './password-field';
 import { money } from '../lib/commerce';
 import {
   approvePayout, createProviderConfig, getReconciliationReport, listAccounts,
@@ -190,8 +191,8 @@ function ProviderSection() {
             <label>ID de conta externa<input value={externalAccountId} onChange={(e) => setExternalAccountId(e.target.value)} maxLength={200} placeholder="ID externo do PSP" /></label>
             <label>Limite de transferência (centavos)<input inputMode="numeric" value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} maxLength={11} /></label>
             <label>API Key (opcional — exibida somente nos últimos 4)<input value={apiKey} onChange={(e) => setApiKey(e.target.value)} maxLength={500} placeholder="••••••" autoComplete="off" /></label>
-            <label>API Secret (opcional)<input type="password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} maxLength={500} placeholder="••••••" autoComplete="off" /></label>
-            <label>Webhook Secret (opcional)<input type="password" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} maxLength={500} placeholder="••••••" autoComplete="off" /></label>
+            <PasswordField label="API Secret (opcional)" value={apiSecret} onChange={setApiSecret} maxLength={500} placeholder="••••••" autoComplete="off" name="apiSecret" />
+            <PasswordField label="Webhook Secret (opcional)" value={webhookSecret} onChange={setWebhookSecret} maxLength={500} placeholder="••••••" autoComplete="off" name="webhookSecret" />
             <button disabled={busy === 'new'} type="submit">Cadastrar</button>
           </form>
           {configs.length > 0 && (
@@ -213,8 +214,8 @@ function ProviderSection() {
                 </select>
               </label>
               <label>Nova API Key<input value={rotationApiKey} onChange={(e) => setRotationApiKey(e.target.value)} maxLength={500} autoComplete="off" /></label>
-              <label>Novo API Secret<input type="password" value={rotationApiSecret} onChange={(e) => setRotationApiSecret(e.target.value)} maxLength={500} autoComplete="off" /></label>
-              <label>Novo Webhook Secret<input type="password" value={rotationWebhookSecret} onChange={(e) => setRotationWebhookSecret(e.target.value)} maxLength={500} autoComplete="off" /></label>
+              <PasswordField label="Novo API Secret" value={rotationApiSecret} onChange={setRotationApiSecret} maxLength={500} autoComplete="off" name="rotationApiSecret" />
+              <PasswordField label="Novo Webhook Secret" value={rotationWebhookSecret} onChange={setRotationWebhookSecret} maxLength={500} autoComplete="off" name="rotationWebhookSecret" />
               <button disabled={busy !== null} type="submit">Rotacionar</button>
             </form>
           )}

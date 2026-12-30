@@ -70,7 +70,12 @@ export function classifyHomologacaoRoute(method: string, path: string): Homologa
     // stays public in homologação mode so invited sócios can activate their
     // account. Only the public accept endpoint is public; the admin team
     // routes (/team/invites, /team/members, …) remain protected.
-    || (method === 'POST' && normalized === '/team/accept')) return 'public';
+    || (method === 'POST' && normalized === '/team/accept')
+    // Password recovery — the MFA-verified credential is the ONLY
+    // authorization; the route stays public so the admin can recover a
+    // forgotten password without a session, but the credential is never
+    // readable from the UI and nothing here grants access by itself.
+    || (method === 'POST' && (normalized === '/auth/recovery/verify-mfa' || normalized === '/auth/recovery/complete'))) return 'public';
   if (normalized === '/auth' || normalized.startsWith('/auth/')) return 'auth';
   return 'protected';
 }
