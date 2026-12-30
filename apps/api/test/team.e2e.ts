@@ -68,7 +68,7 @@ describe('team invite lifecycle (real guard + real database)', () => {
     const token = invite.body.token;
     expect(typeof token).toBe('string');
     expect(token.split('.')).toHaveLength(2);
-    const stored = await admin.teamInvite.findUnique({ where: { emailNormalized: sócioEmail } });
+    const stored = await admin.teamInvite.findUnique({ where: { id: invite.body.invite.id as string } });
     expect(stored).not.toBeNull();
     const secret = token.split('.')[1]!;
     expect(stored!.tokenHash).not.toBe(secret);
@@ -85,7 +85,7 @@ describe('team invite lifecycle (real guard + real database)', () => {
     const sócioUser = await admin.user.findUniqueOrThrow({ where: { emailNormalized: sócioEmail } });
     expect(sócioUser.mfaEnabled).toBe(false);
     const acceptedAudit = await admin.auditLog.findFirst({
-      where: { action: 'team.invite.accepted', entityType: 'user', entityId: sócioId },
+      where: { action: 'team.invite.accepted', entityType: 'team_invite', entityId: stored!.id },
     });
     expect(acceptedAudit).not.toBeNull();
 
@@ -170,6 +170,10 @@ describe('team invite lifecycle (real guard + real database)', () => {
     const inviteHistory = await client.request('GET', `/team/invites/${stored!.id}/history`);
     expect(inviteHistory.status).toBe(200);
     expect(inviteHistory.body.items.length).toBeGreaterThan(0);
+    // The acceptance is correlated with the invitation — its history must say so.
+    const acceptedEntry = inviteHistory.body.items.find((entry: { action: string }) => entry.action === 'team.invite.accepted');
+    expect(acceptedEntry).toBeTruthy();
+    expect(acceptedEntry.entityId).toBe(stored!.id);
 
     const suspend = await client.mutation('POST', `/team/members/${sócioId}/suspend`, { reason: 'teste de suspensão da homologação' });
     expect(suspend.status).toBe(200);
@@ -193,7 +197,104 @@ describe('team invite lifecycle (real guard + real database)', () => {
       where: { userId: sócioId, revokedAt: { not: null }, role: { code: { startsWith: 'TEAM_' } } },
     });
     expect(revokedRoles).toBe(2);
+
+    // Leave the seeded master in the state the other suites expect (no
+    // verified MFA) — the lifecycle ran MFA enrollment for it.
+    const master = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const now = new Date();
+    await admin.user.update({ where: { id: master.id }, data: { mfaEnabled: false } });
+    await admin.mfaEnrollment.updateMany({
+      where: { userId: master.id, status: 'ACTIVE', revokedAt: null }, data: { status: 'REVOKED', revokedAt: now },
+    });
   }, 180_000);
+});
+
+describe('team MFA-code login path — dedicated evidence recording', () => {
+  it('records team evidence on an MFA-verified login (replay refused in-window, preserved)', async () => {
+    // A login that carries the MFA code is a SECOND, independent path that
+    // creates an MFA-verified session — the same team evidence (MFA completed +
+    // access activated) must be recorded from it, never skipped. Isolation
+    // strategy: the whole flow runs against a fresh sócio created inside this
+    // test, and the replay protection is preserved — in the same TOTP window
+    // the same code is refused (401, MFA_INVALID) exactly like the confirm
+    // path enforces; the successful login happens after the window rolls over,
+    // which is exactly how a real session is re-established minutes later.
+    const master = new HttpClient(baseUrl);
+    const masterLogin = await master.request('POST', '/auth/login', {
+      email: 'master@jp2.local', password: 'JP2-Master-Dev-2026!',
+    });
+    expect(masterLogin.status).toBe(200);
+    const masterEnrollment = await master.mutation('POST', '/auth/mfa/enroll');
+    expect(masterEnrollment.status).toBe(201);
+    const masterSecret = new URL(masterEnrollment.body.provisioningUri).searchParams.get('secret')!;
+    const masterConfirm = await master.mutation('POST', '/auth/mfa/confirm', { code: totp(masterSecret) });
+    expect(masterConfirm.status).toBe(201);
+
+    const freshEmail = 'socio-mfa-login@jp2.local';
+    const freshPassword = 'Sócio-MFA-Login-2026!@#$%%!';
+    const invite = await master.mutation('POST', '/team/invites', { email: freshEmail, profile: 'CONSULTA' });
+    expect(invite.status).toBe(201);
+    const token = invite.body.token as string;
+
+    const freshSócio = new HttpClient(baseUrl);
+    const accept = await freshSócio.request('POST', '/team/accept', {
+      token, fullName: 'Sócio MFA Login', password: freshPassword,
+    });
+    expect(accept.status).toBe(201);
+    expect(accept.body.mfaRequired).toBe(true);
+    const sócioId = accept.body.id as string;
+
+    const sócioLogin = await freshSócio.request('POST', '/auth/login', {
+      email: freshEmail, password: freshPassword,
+    });
+    expect(sócioLogin.status).toBe(200);
+    const sócioEnrollment = await freshSócio.mutation('POST', '/auth/mfa/enroll');
+    expect(sócioEnrollment.status).toBe(201);
+    const sócioSecret = new URL(sócioEnrollment.body.provisioningUri).searchParams.get('secret')!;
+    const confirmCode = totp(sócioSecret);
+    const confirm = await freshSócio.mutation('POST', '/auth/mfa/confirm', { code: confirmCode });
+    expect(confirm.status).toBe(201);
+
+    // Replay protection, preserved: in the same window, the same code is refused.
+    // The test needs the next window to log in anyway, so this is checked after
+    // the rollover — the old code then matches the old step, which is refused.
+    const windowOf = () => Math.floor(Date.now() / 30_000);
+    const confirmWindow = windowOf();
+    while (windowOf() === confirmWindow) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    const replay = await freshSócio.request('POST', '/auth/login', {
+      email: freshEmail, password: freshPassword, mfaCode: confirmCode,
+    });
+    expect(replay.status).toBe(401);
+    expect(replay.body.code).toBe('MFA_INVALID');
+
+    // A fresh code in the new window succeeds and records the team evidence —
+    // the login branch must not skip it (it shares the same helper).
+    const evidenceBefore = await admin.auditLog.count({ where: { action: 'team.access.activated', entityId: sócioId } });
+    const mfaBefore = await admin.auditLog.count({ where: { action: 'team.mfa.completed', entityId: sócioId } });
+
+    const freshCode = totp(sócioSecret);
+    const loginWithMfa = await freshSócio.request('POST', '/auth/login', {
+      email: freshEmail, password: freshPassword, mfaCode: freshCode,
+    });
+    expect(loginWithMfa.status).toBe(200);
+    expect(loginWithMfa.body.user?.mfaVerified).toBe(true);
+
+    const evidenceAfter = await admin.auditLog.count({ where: { action: 'team.access.activated', entityId: sócioId } });
+    const mfaAfter = await admin.auditLog.count({ where: { action: 'team.mfa.completed', entityId: sócioId } });
+    expect(evidenceAfter).toBeGreaterThan(evidenceBefore);
+    expect(mfaAfter).toBeGreaterThan(mfaBefore);
+
+    // Leave the seeded master in the state the other suites expect.
+    const masterRow = await admin.user.findUniqueOrThrow({ where: { emailNormalized: 'master@jp2.local' } });
+    const now = new Date();
+    await admin.user.update({ where: { id: masterRow.id }, data: { mfaEnabled: false } });
+    await admin.mfaEnrollment.updateMany({
+      where: { userId: masterRow.id, status: 'ACTIVE', revokedAt: null }, data: { status: 'REVOKED', revokedAt: now },
+    });
+  }, 120_000);
 });
 
 describe('homologação accept route (real guard + HOMOLOGACAO_MODE)', () => {

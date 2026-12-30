@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionResponse } from '@jp2/contracts';
 import { AdminDataContext, type AdminDataContext as Ctx } from '../admin-context';
@@ -83,8 +83,9 @@ afterEach(() => {
 
 describe('TeamPage — profile select (controlled, persisted-authoritative)', () => {
   beforeEach(() => {
-    // Default: both admin reads resolve; individual tests override.
+    // Default: all admin reads resolve; individual tests override.
     apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/members/suspended')) return { items: [] };
       if (path.startsWith('/team/invites')) return { items: [] };
       if (path.startsWith('/team/members')) return { items: [member('CONSULTA')] };
       throw new Error(`unexpected call: ${path}`);
@@ -119,6 +120,31 @@ describe('TeamPage — profile select (controlled, persisted-authoritative)', ()
     await waitFor(() => expect(select.value).toBe('EVENTOS'));
     // The notice confirms the change (never an unverified optimistic state).
     expect(await screen.findByText(/Perfil de socio@test\.local alterado para Eventos/i)).toBeTruthy();
+  });
+
+  it('lists active members with a profile select but never profile changes for suspended members', async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/members/suspended')) {
+        return { items: [{ id: 'suspended-1', email: 'suspenso@test.local', fullName: 'Suspenso Teste', status: 'SUSPENDED' }] };
+      }
+      if (path.startsWith('/team/invites')) return { items: [] };
+      if (path.startsWith('/team/members')) return { items: [member('CONSULTA')] };
+      throw new Error(`unexpected call: ${path}`);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /sócios atuais/i }));
+
+    // The active member keeps its select.
+    expect(await screen.findByLabelText(/Alterar perfil de socio@test\.local/i)).toBeTruthy();
+    // The suspended member is rendered with restore + revoke actions...
+    expect(await screen.findByText('Suspenso Teste')).toBeTruthy();
+    const heading = await screen.findByRole('heading', { name: 'Sócios suspensos' });
+    const suspendedSection = heading.closest('.mp-team-suspended');
+    expect(suspendedSection).not.toBeNull();
+    expect(within(suspendedSection as HTMLElement).getByRole('button', { name: 'Restaurar' })).toBeTruthy();
+    expect(within(suspendedSection as HTMLElement).getByRole('button', { name: /Revogar acesso/i })).toBeTruthy();
+    // ... and never a profile select.
+    expect(screen.queryByLabelText(/Alterar perfil de suspenso@test\.local/i)).toBeNull();
   });
 
   it('restores the persisted value and shows the message when the backend rejects', async () => {

@@ -45,6 +45,8 @@ beforeAll(async () => {
   await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_restore(uuid)');
   await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_revoke(uuid)');
   await client.query('DROP FUNCTION jp2_commerce.jp2_team_member_change_profile(uuid, text)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_create_team_invite(text, text, text, timestamp with time zone)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_revoke_team_invite(uuid)');
   await client.query(`DELETE FROM _prisma_migrations WHERE migration_name = ANY($1)`, [PENDING]);
 }, 180_000);
 
@@ -64,6 +66,18 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
 
   it('validates the pre-state impact (both effects absent)', async () => {
     await expect(validatePendingImpact(client, [...PENDING])).resolves.toBeUndefined();
+  });
+
+  it('rejects a partial grant already present in the pre-state', async () => {
+    // The migration declares exactly the definer's narrow privilege on the
+    // users.status column; if that grant is already in place the pre-state
+    // is broken, however small the leak is — the migration must not proceed.
+    await client.query('GRANT UPDATE ("status") ON users TO jp2_commerce_definer');
+    try {
+      await expect(validatePendingImpact(client, [...PENDING])).rejects.toThrow(/already present/);
+    } finally {
+      await client.query('REVOKE UPDATE ("status") ON users FROM jp2_commerce_definer');
+    }
   });
 
   it('applies only the pending migrations and verifies the effects', async () => {
@@ -95,10 +109,12 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const functions = await client.query(
       `SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS identity, p.prosecdef, pg_get_userbyid(p.proowner) AS owner
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'jp2_commerce' AND (p.proname = 'jp2_register_team_member' OR p.proname LIKE 'jp2_team_member_%')`,
+       WHERE n.nspname = 'jp2_commerce' AND (p.proname = 'jp2_register_team_member' OR p.proname LIKE 'jp2_team_member_%' OR p.proname LIKE 'jp2_create_team_invite' OR p.proname LIKE 'jp2_revoke_team_invite')`,
     );
     expect(functions.rows.map((row) => row.proname).sort()).toEqual([
+      'jp2_create_team_invite',
       'jp2_register_team_member',
+      'jp2_revoke_team_invite',
       'jp2_team_member_change_profile',
       'jp2_team_member_restore',
       'jp2_team_member_revoke',
@@ -109,15 +125,27 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
       expect(row.owner).toBe('jp2_commerce_definer');
     }
 
-    // The runtime grants are present.
+    // The runtime grants are present — SELECT only: invite writes never go
+    // through the runtime role.
     const runtimeGrants = await client.query(
       `SELECT has_table_privilege('jp2_runtime', 'public.team_invites', 'SELECT') AS select_grant,
               has_table_privilege('jp2_runtime', 'public.team_invites', 'INSERT') AS insert_grant,
               has_table_privilege('jp2_runtime', 'public.team_invites', 'UPDATE') AS update_grant`,
     );
     expect(runtimeGrants.rows[0].select_grant).toBe(true);
-    expect(runtimeGrants.rows[0].insert_grant).toBe(true);
-    expect(runtimeGrants.rows[0].update_grant).toBe(true);
+    expect(runtimeGrants.rows[0].insert_grant).toBe(false);
+    expect(runtimeGrants.rows[0].update_grant).toBe(false);
+
+    // The definer role holds the privileges its SECURITY DEFINER functions
+    // need to read and write team_invites — it is never a runtime account.
+    const definerInviteGrants = await client.query(
+      `SELECT has_table_privilege('jp2_commerce_definer', 'public.team_invites', 'SELECT') AS select_grant,
+              has_table_privilege('jp2_commerce_definer', 'public.team_invites', 'INSERT') AS insert_grant,
+              has_table_privilege('jp2_commerce_definer', 'public.team_invites', 'UPDATE') AS update_grant`,
+    );
+    expect(definerInviteGrants.rows[0].select_grant).toBe(true);
+    expect(definerInviteGrants.rows[0].insert_grant).toBe(true);
+    expect(definerInviteGrants.rows[0].update_grant).toBe(true);
 
     const definerColumnGrants = await client.query(
       `SELECT has_column_privilege('jp2_commerce_definer', 'public.users', 'status', 'UPDATE') AS status_update,
@@ -136,6 +164,73 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const inventory = await loadSchemaInventory();
     expect(checkSchemaAgainstInventory(objects, inventory)).toEqual([]);
   }, 120_000);
+
+  it('re-issues a stale pending invite atomically (expiry replaces, history kept)', async () => {
+    // The test database is not seeded, so the actor is created directly:
+    // a MASTER_ADMIN role plus its carrier.
+    const masterRole = await client.query(
+      `INSERT INTO roles (code, name, profile_type, scope, is_system)
+       VALUES ('master_global', 'Administrador master', 'MASTER_ADMIN', 'GLOBAL', true)
+       RETURNING id`,
+    );
+    const master = await client.query(
+      `INSERT INTO users (email_normalized, email, full_name, password_hash, status, updated_at)
+       VALUES ('re-invite-admin@mission3.test', 're-invite-admin@mission3.test', $1, 'not-the-real-hash', 'ACTIVE', now())
+       RETURNING id`,
+      ['Re-invite Admin'],
+    );
+    const masterId = master.rows[0].id as string;
+    await client.query(
+      `INSERT INTO user_roles (user_id, role_id, granted_by)
+       VALUES ($1, $2, NULL)`,
+      [masterId, masterRole.rows[0].id],
+    );
+    const hash = 'b'.repeat(96);
+    const email = 're-invite-after-expiry@mission3.test';
+    await client.query(`SELECT set_config('app.user_id', '${masterId}', false)`);
+    try {
+      const first = await client.query(
+        `SELECT jp2_commerce.jp2_create_team_invite($1, 'CONSULTA', $2, now() + interval '1 hour') AS id`,
+        [email, hash],
+      );
+      const firstId = first.rows[0].id as string;
+
+      // Force the invite stale — an expired PENDING invite must be replaced,
+      // not left blocking the new one.
+      await client.query(
+        `UPDATE team_invites SET expires_at = now() - interval '1 hour' WHERE id = $1`,
+        [firstId],
+      );
+
+      const second = await client.query(
+        `SELECT jp2_commerce.jp2_create_team_invite($1, 'CONSULTA', $2, now() + interval '1 hour') AS id`,
+        [email, hash],
+      );
+      const secondId = second.rows[0].id as string;
+      expect(secondId).not.toBe(firstId);
+
+      const staleRow = await client.query(`SELECT status FROM team_invites WHERE id = $1`, [firstId]);
+      expect(staleRow.rows[0].status).toBe('EXPIRED');
+
+      const newRow = await client.query(
+        `SELECT status, email, token_hash, invited_by FROM team_invites WHERE id = $1`,
+        [secondId],
+      );
+      expect(newRow.rows[0].status).toBe('PENDING');
+      expect(newRow.rows[0].email).toBe(email);
+      expect(newRow.rows[0].token_hash).toBe(hash);
+      expect(newRow.rows[0].invited_by).toBe(masterId);
+
+      // The stale invite is kept as history — still present, never deleted.
+      const all = await client.query(
+        `SELECT COUNT(*)::int AS count FROM team_invites WHERE email_normalized = $1`,
+        [email],
+      );
+      expect(all.rows[0].count).toBeGreaterThanOrEqual(2);
+    } finally {
+      await client.query(`SELECT set_config('app.user_id', '', false)`);
+    }
+  }, 60_000);
 
   it('reports already_current on the second run (never re-applies)', async () => {
     const report = await runControlledMigration({ adminUrl: db.adminUrl });

@@ -48,6 +48,13 @@ interface TeamMember {
   lastLoginAt: string | null;
 }
 
+interface SuspendedMember {
+  id: string;
+  email: string;
+  fullName: string;
+  status: string;
+}
+
 const STATUS_LABEL: Record<string, string> = {
   PENDING: 'Pendente', ACCEPTED: 'Aceito', REVOKED: 'Revogado', EXPIRED: 'Expirado',
 };
@@ -59,6 +66,7 @@ export function TeamPage() {
   const [tab, setTab] = useState<'invites' | 'members'>('invites');
   const [invites, setInvites] = useState<TeamInvite[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
+  const [suspendedMembers, setSuspendedMembers] = useState<SuspendedMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -102,12 +110,14 @@ export function TeamPage() {
     if (!isDirector) { setLoading(false); return; }
     setLoading(true); setError(null);
     try {
-      const [inviteResult, memberResult] = await Promise.all([
+      const [inviteResult, memberResult, suspendedResult] = await Promise.all([
         apiFetch<{ items: TeamInvite[] }>('/team/invites?limit=50'),
         apiFetch<{ items: TeamMember[] }>('/team/members'),
+        apiFetch<{ items: SuspendedMember[] }>('/team/members/suspended'),
       ]);
       setInvites(inviteResult.items);
       setMembers(memberResult.items);
+      setSuspendedMembers(suspendedResult.items);
     } catch (reason: unknown) {
       setError(adminErrorMessage(reason));
     } finally {
@@ -318,7 +328,7 @@ export function TeamPage() {
                       <td><strong>{member.fullName}</strong><small>{member.email}</small></td>
                       <td>
                         {profileName(member.profile)}
-                        {member.profile !== null && (
+                        {member.status === 'ACTIVE' && member.profile !== null && (
                           <select
                             className="mp-team-profile-switch"
                             value={profileSelectValue(member)}
@@ -333,6 +343,7 @@ export function TeamPage() {
                             {PROFILES.map((p) => <option key={p.code} value={p.code}>{p.label}</option>)}
                           </select>
                         )}
+                        {member.status !== 'ACTIVE' && <small className="muted">Perfil congelado — sócio suspenso</small>}
                       </td>
                       <td>{member.mfaEnabled ? 'Ativado' : 'Não ativado'}</td>
                       <td>{member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString('pt-BR') : 'nunca'}</td>
@@ -369,6 +380,54 @@ export function TeamPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {suspendedMembers.length > 0 && (
+            <div className="mp-team-suspended" aria-label="Sócios suspensos">
+              <h3>Sócios suspensos</h3>
+              <p className="muted">Acesso bloqueado. Restaurar rehabilita o sócio; revogar acesso remove o perfil da equipe.</p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Sócio</th><th aria-label="Ações" /></tr></thead>
+                  <tbody>
+                    {suspendedMembers.map((member) => (
+                      <tr key={member.id}>
+                        <td><strong>{member.fullName}</strong><small>{member.email}</small></td>
+                        <td>
+                          <div className="mp-team-member-actions">
+                            <input
+                              type="text"
+                              className="mp-team-reason"
+                              value={reasonFor(member.id)}
+                              onChange={(e) => setReasonFor(member.id, e.target.value)}
+                              maxLength={500}
+                              placeholder="Motivo (mín. 3)"
+                              aria-label={`Motivo da ação sobre ${member.email}`}
+                            />
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={busy === member.id}
+                              onClick={() => void memberAction(member.id, 'restore')}
+                            >
+                              {busy === member.id ? 'Restaurando…' : 'Restaurar'}
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary destructive"
+                              disabled={busy === member.id || reasonFor(member.id).trim().length < 3}
+                              onClick={() => void memberAction(member.id, 'revoke', { reason: reasonFor(member.id).trim() })}
+                            >
+                              {busy === member.id ? 'Revogando…' : 'Revogar acesso'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </section>

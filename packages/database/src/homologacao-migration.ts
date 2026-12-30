@@ -62,6 +62,8 @@ export interface FunctionChecks {
   requiresArgon2id?: boolean;
   /** Definition must mention revoked_at (session revocation). */
   requiresRevokedAt?: boolean;
+  /** Definition must touch the team_invites table (the invite is the credential). */
+  requiresInviteConsumption?: boolean;
 }
 
 export type KnownPendingEffect =
@@ -98,11 +100,12 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
     effects: [{ kind: 'table', table: 'team_invites' }],
   },
   // Team invite runtime hardening (Mission 7): the two lifecycle statuses, and
-  // five narrow SECURITY DEFINER functions that keep every identity-table
+  // seven narrow SECURITY DEFINER functions that keep every identity-table
   // mutation behind backend authorization. The runtime role never inserts
-  // users or user_roles directly; every mutation goes through one of these
-  // functions, owned by jp2_commerce_definer, with EXECUTE granted to
-  // jp2_runtime only and PUBLIC revoked.
+  // users or user_roles directly and never inserts, updates or deletes
+  // team_invites directly; every mutation goes through one of these functions,
+  // owned by jp2_commerce_definer, with EXECUTE granted to jp2_runtime only and
+  // PUBLIC revoked.
   '20261229110000_team_invites_runtime_grants': {
     effects: [
       {
@@ -114,7 +117,14 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
       {
         kind: 'grants',
         grants: [
-          { table: 'team_invites', role: 'jp2_runtime', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+          // Runtime reads only — invite writes never go through the runtime
+          // role; creation/revocation/acceptance happen exclusively inside the
+          // SECURITY DEFINER functions below.
+          { table: 'team_invites', role: 'jp2_runtime', privileges: ['SELECT'] },
+          // The definer role holds the privileges the SECURITY DEFINER
+          // functions need to read and write team_invites — it never receives
+          // them on behalf of the runtime role.
+          { table: 'team_invites', role: 'jp2_commerce_definer', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
           { table: 'users', columns: ['status'], role: 'jp2_commerce_definer', privileges: ['UPDATE'] },
           { table: 'user_roles', columns: ['revoked_at', 'revoked_by'], role: 'jp2_commerce_definer', privileges: ['UPDATE'] },
         ],
@@ -125,12 +135,27 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
         owner: 'jp2_commerce_definer',
         functions: [
           {
+            name: 'jp2_create_team_invite',
+            identity: 'p_email text, p_profile text, p_token_hash text, p_expires_at timestamp with time zone',
+            // The actor is re-derived from the RLS context (MASTER_ADMIN
+            // enforced); the invite row is created here — the runtime role has no
+            // INSERT privilege on team_invites.
+            checks: { requiresIdentityContext: true, requiresInviteConsumption: true },
+          },
+          {
+            name: 'jp2_revoke_team_invite',
+            identity: 'p_invite_id uuid',
+            // Conditional revocation: the invite is revoked only while it is
+            // still PENDING at write time — an accepted invite cannot be revoked.
+            checks: { requiresIdentityContext: true, requiresInviteConsumption: true },
+          },
+          {
             name: 'jp2_register_team_member',
             identity: 'p_invite_id uuid, p_full_name text, p_password_hash text',
             // Identity is re-derived from the invite row — it is the credential —
             // never from the caller; Argon2id validation is the caller-facing
             // contract. No RLS-context identity, no session revocation.
-            checks: { requiresArgon2id: true },
+            checks: { requiresArgon2id: true, requiresInviteConsumption: true },
           },
           {
             name: 'jp2_team_member_suspend',
@@ -544,9 +569,11 @@ async function validateEffectAbsent(
     }
     return;
   }
-  // grants — each expected grant must be absent before the migration runs.
+  // grants — the expected grant must be absent before the migration runs.
+  // A partial grant (any declared privilege already in place) is already a
+  // contradiction with the pre-state and must be rejected.
   for (const grant of effect.grants) {
-    const granted = await readGrantPresent(client, grant);
+    const granted = await anyGrantPresent(client, grant);
     if (granted) {
       const subject = grant.columns?.length ? `"${grant.columns.join('", "')}" on` : 'table';
       throw new Error(
@@ -592,9 +619,21 @@ async function readConstraintClause(
   return result.rows[0]?.check_clause ?? '';
 }
 
+/**
+ * Preflight check: true when ANY declared privilege of the grant is already
+ * present. A partial grant is already a contradiction with the pre-state.
+ */
+async function anyGrantPresent(
+  client: Client,
+  grant: { table: string; columns?: string[]; role: string; privileges: string[] },
+): Promise<boolean> {
+  return readGrantPresent(client, grant, 'any');
+}
+
 async function readGrantPresent(
   client: Client,
   grant: { table: string; columns?: string[]; role: string; privileges: string[] },
+  mode: 'all' | 'any' = 'all',
 ): Promise<boolean> {
   // A grant cannot be present when the table it targets does not exist.
   const tableCheck = await client.query(
@@ -604,31 +643,44 @@ async function readGrantPresent(
   if (tableCheck.rows.length !== 1) return false;
 
   if (grant.columns?.length) {
-    // Column privileges: every declared column must carry a matching privilege.
+    // Column privileges. 'all' (post-apply): every declared column must carry
+    // every declared privilege. 'any' (preflight): one declared privilege on
+    // any declared column is already a contradiction with the pre-state.
     for (const column of grant.columns) {
+      const colCheck = await client.query(
+        `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+        [grant.table, column],
+      );
+      if (colCheck.rows.length !== 1) {
+        if (mode === 'all') return false;
+        continue;
+      }
       for (const privilege of grant.privileges) {
-        const colCheck = await client.query(
-          `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
-          [grant.table, column],
-        );
-        if (colCheck.rows.length !== 1) return false;
         const result = await client.query<{ granted: boolean }>(
           `SELECT has_column_privilege($1, $2, $3, $4) AS granted`,
           [grant.role, `public.${grant.table}`, column, privilege],
         );
-        if (result.rows[0]?.granted !== true) return false;
+        if (result.rows[0]?.granted === true) {
+          if (mode === 'any') return true;
+        } else if (mode === 'all') {
+          return false;
+        }
       }
     }
-    return true;
+    return mode === 'all';
   }
   for (const privilege of grant.privileges) {
     const result = await client.query<{ granted: boolean }>(
       `SELECT has_table_privilege($1, $2, $3) AS granted`,
       [grant.role, `public.${grant.table}`, privilege],
     );
-    if (result.rows[0]?.granted !== true) return false;
+    if (result.rows[0]?.granted === true) {
+      if (mode === 'any') return true;
+    } else if (mode === 'all') {
+      return false;
+    }
   }
-  return true;
+  return mode === 'all';
 }
 
 /**
@@ -851,6 +903,9 @@ async function verifyFunctionPresent(
   }
   if (checks.requiresRevokedAt === true && !/revoked_at/.test(text)) {
     throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must revoke sessions`);
+  }
+  if (checks.requiresInviteConsumption === true && !/team_invites/.test(text)) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must consume the invite row (team_invites)`);
   }
 
   const grants = await client.query(

@@ -33,6 +33,7 @@ describe('schema-inventory parsing', () => {
     expect(inventory.views).toEqual(['public_organizer_directory']);
     expect([...inventory.routines.keys()].sort()).toEqual([
       'jp2_commerce.jp2_register_buyer', 'jp2_commerce.jp2_reserve_order', 'jp2_commerce.jp2_change_password',
+      'jp2_commerce.jp2_create_team_invite', 'jp2_commerce.jp2_revoke_team_invite',
       'jp2_commerce.jp2_register_team_member', 'jp2_commerce.jp2_team_member_change_profile',
       'jp2_commerce.jp2_team_member_restore', 'jp2_commerce.jp2_team_member_revoke',
       'jp2_commerce.jp2_team_member_suspend',
@@ -52,6 +53,8 @@ describe('schema-inventory parsing', () => {
     expect(inventory.routines.get('jp2_commerce.jp2_change_password')).toBe('p_user_id uuid, p_password_hash text');
     expect([...inventory.routines.keys()].sort()).toContain('jp2_commerce.jp2_change_password');
     expect(inventory.routines.get('jp2_commerce.jp2_register_team_member')).toBe('p_invite_id uuid, p_full_name text, p_password_hash text');
+    expect(inventory.routines.get('jp2_commerce.jp2_create_team_invite')).toBe('p_email text, p_profile text, p_token_hash text, p_expires_at timestamp with time zone');
+    expect(inventory.routines.get('jp2_commerce.jp2_revoke_team_invite')).toBe('p_invite_id uuid');
     expect(inventory.routines.get('jp2_commerce.jp2_team_member_suspend')).toBe('p_user_id uuid');
     expect(inventory.routines.get('jp2_commerce.jp2_team_member_restore')).toBe('p_user_id uuid');
     expect(inventory.routines.get('jp2_commerce.jp2_team_member_revoke')).toBe('p_user_id uuid');

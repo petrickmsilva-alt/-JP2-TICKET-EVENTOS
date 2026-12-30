@@ -30,7 +30,9 @@ export const listTeamInvitesQuerySchema = z.object({
 
 export const teamAcceptSchema = z.object({
   token: z.string().min(32).max(256),
-  fullName: z.string().trim().min(2).max(180),
+  // The acceptance function validates names against 120 characters — the
+  // contract validates at the same limit, never looser.
+  fullName: z.string().trim().min(2).max(120),
   password: z.string().min(12).max(128),
 }).strict();
 

@@ -87,16 +87,49 @@ describe('TeamService', () => {
   });
 
   it('never persists or echoes the token after creation', async () => {
-    tx.teamInvite.findUnique.mockResolvedValue(null);
-    tx.teamInvite.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-      id: data.id, email: data.email, profile: data.profile, status: data.status,
-      expiresAt: data.expiresAt, createdAt: new Date(), acceptedAt: null, revokedAt: null, invitedById: data.invitedById,
-    }));
+    // The invite row is created by the SECURITY DEFINER function; the service
+    // re-reads it to present it. Only the hash crosses the boundary.
+    const inviteId = '0f1a2b3c-0000-4000-8000-000000000001';
+    tx.$queryRaw.mockResolvedValue([{ id: inviteId }]);
+    tx.teamInvite.findUnique.mockResolvedValue({ ...pendingInvite(), id: inviteId });
     const result = await service.createInvite(context(), { email: 'socio@test.local', profile: 'CONSULTA' });
     expect(typeof result.token).toBe('string');
     expect(result.token).toMatch(/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/);
+    expect(result.token.split('.')[0]).toBe(inviteId);
     expect(result.invite).not.toHaveProperty('token');
     expect(result.invite).not.toHaveProperty('tokenHash');
+    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    expect(String.raw({ raw: sqlStrings })).toContain('jp2_create_team_invite');
+    // The plaintext token is never written or stored by the service.
+    expect(tx.teamInvite.create).not.toHaveBeenCalled();
+    expect(tx.teamInvite.update).not.toHaveBeenCalled();
+  });
+
+  it('applies the effective-expiry predicate in the database before the limit', async () => {
+    tx.teamInvite.findMany.mockResolvedValue([]);
+
+    await service.listInvites(context(), { status: 'PENDING', limit: 50 });
+    const [pendingCall] = tx.teamInvite.findMany.mock.calls.slice(-1);
+    expect(pendingCall[0].where.status).toBe('PENDING');
+    expect(pendingCall[0].where.expiresAt.gt).toBeInstanceOf(Date);
+
+    await service.listInvites(context(), { status: 'EXPIRED', limit: 50 });
+    const [expiredCall] = tx.teamInvite.findMany.mock.calls.slice(-1);
+    expect(expiredCall[0].where.OR[0]).toEqual({ status: 'EXPIRED' });
+    expect(expiredCall[0].where.OR[1].status).toBe('PENDING');
+    expect(expiredCall[0].where.OR[1].expiresAt.lte).toBeInstanceOf(Date);
+
+    // Stored statuses flow through unchanged for the other filters.
+    await service.listInvites(context(), { status: 'ACCEPTED', limit: 50 });
+    const [acceptedCall] = tx.teamInvite.findMany.mock.calls.slice(-1);
+    expect(acceptedCall[0].where).toEqual({ status: 'ACCEPTED' });
+  });
+
+  it('reports a conflict when the function says the email already has a usable invite', async () => {
+    tx.$queryRaw.mockRejectedValue(new Error('INVITE_ALREADY_PENDING'));
+    await expect(service.createInvite(context(), { email: 'socio@test.local', profile: 'CONSULTA' }))
+      .rejects.toThrow('already pending');
+    expect(tx.teamInvite.create).not.toHaveBeenCalled();
   });
 
   it('blocks acceptance with wrong or absent token', async () => {
@@ -121,7 +154,7 @@ describe('TeamService', () => {
     )).rejects.toThrow('already been accepted or revoked');
   });
 
-  it('marks an expired pending invite as EXPIRED and refuses the token', async () => {
+  it('refuses an expired token without persisting a status transition', async () => {
     const invite = {
       id: 'test-uuid-0000-0000-0000-000000000000', email: 'socio@test.local', emailNormalized: 'socio@test.local',
       profile: 'CONSULTA', tokenHash: hashToken('A'.repeat(43)), status: 'PENDING',
@@ -133,9 +166,11 @@ describe('TeamService', () => {
       { ip: '127.0.0.1', correlationId: 'corr-accept' },
       { token: `${'test-uuid-0000-0000-0000-000000000000'}.${'A'.repeat(43)}`, fullName: 'Sócio', password: 'password-very-long-12345' },
     )).rejects.toThrow('This invite has expired');
-    expect(tx.teamInvite.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: invite.id }, data: { status: 'EXPIRED' },
-    }));
+    // The expired invite is not rewritten by the caller — the registration
+    // function is the only authority that consumes invites, and it raises the
+    // same refusal for the same reason. No invite state is persisted here.
+    expect(tx.teamInvite.update).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('never grants access to an existing account', async () => {
@@ -157,7 +192,6 @@ describe('TeamService', () => {
     tx.teamInvite.findFirst.mockResolvedValue(pendingInvite());
     tx.user.findUnique.mockResolvedValue(null);
     tx.$queryRaw.mockResolvedValue([{ id: 'socio-new-a' }]);
-    tx.teamInvite.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ ...pendingInvite(), ...data }));
     tx.$executeRaw.mockResolvedValue(0);
     const result = await service.acceptInvite(
       { ip: '127.0.0.1', correlationId: 'corr-accept' },
@@ -171,15 +205,14 @@ describe('TeamService', () => {
     expect(tx.$queryRaw).toHaveBeenCalled();
     const [sqlStrings] = tx.$queryRaw.mock.calls[0];
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_register_team_member');
-    // Acceptance audit written with the manual insert (actor = the sócio).
+    // The invite is consumed by the function itself — no caller update.
+    expect(tx.teamInvite.update).not.toHaveBeenCalled();
+    // Acceptance audit written with the manual insert (actor = the sócio),
+    // tied to the invitation so its history can retrieve it.
     expect(tx.$executeRaw).toHaveBeenCalled();
     const [auditSql] = tx.$executeRaw.mock.calls[0];
     expect(String.raw({ raw: auditSql })).toContain('team.invite.accepted');
-    // Invite marked ACCEPTED, token never persisted.
-    expect(tx.teamInvite.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'test-uuid-0000-0000-0000-000000000000' },
-      data: expect.objectContaining({ status: 'ACCEPTED', acceptedById: 'socio-new-a' }),
-    }));
+    expect(String.raw({ raw: auditSql })).toContain('team_invite');
     expect(tx.teamInvite.create).not.toHaveBeenCalled();
   });
 
@@ -187,7 +220,6 @@ describe('TeamService', () => {
     tx.teamInvite.findFirst.mockResolvedValue(pendingInvite());
     tx.user.findUnique.mockResolvedValue(null);
     tx.$queryRaw.mockResolvedValue([{ id: 'socio-new-a' }]);
-    tx.teamInvite.update.mockResolvedValue({});
     tx.$executeRaw.mockResolvedValue(0);
     await service.acceptInvite(
       { ip: '127.0.0.1', correlationId: 'corr-accept' },
@@ -198,17 +230,27 @@ describe('TeamService', () => {
 
   it('revokes an invite and audits it', async () => {
     const p = principal();
-    tx.teamInvite.findUnique.mockResolvedValue(pendingInvite());
-    tx.teamInvite.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ ...pendingInvite(), ...data }));
+    tx.$queryRaw.mockResolvedValue([{ id: 'test-uuid-0000-0000-0000-000000000000' }]);
+    tx.teamInvite.findUnique.mockResolvedValue({ ...pendingInvite(), status: 'REVOKED' });
     const result = await service.revokeInvite(context(p), 'test-uuid-0000-0000-0000-000000000000');
     expect(result.status).toBe('REVOKED');
+    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    expect(String.raw({ raw: sqlStrings })).toContain('jp2_revoke_team_invite');
     expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
       action: 'team.invite.revoked', entityType: 'team_invite',
     }));
   });
 
-  it('refuses to revoke a non-pending invite', async () => {
-    tx.teamInvite.findUnique.mockResolvedValue({ ...pendingInvite(), status: 'ACCEPTED' });
+  it('refuses to revoke an invite that no longer exists', async () => {
+    tx.$queryRaw.mockRejectedValue(new Error('INVITE_NOT_FOUND'));
+    await expect(service.revokeInvite(context(), 'test-uuid-0000-0000-0000-000000000000'))
+      .rejects.toThrow('Resource not found');
+  });
+
+  it('refuses to revoke an invite that another operation already consumed', async () => {
+    // Acceptance won the race: the conditional revocation fails and the caller
+    // reports a conflict, not a false success.
+    tx.$queryRaw.mockRejectedValue(new Error('INVITE_NOT_PENDING'));
     await expect(service.revokeInvite(context(), 'test-uuid-0000-0000-0000-000000000000'))
       .rejects.toThrow('Only pending invites can be revoked');
   });

@@ -189,6 +189,12 @@ export class AuthService {
           ${mfaVerifiedAt ? 'identity.login.succeeded' : 'identity.login.password_verified'},
           'session', ${session.sessionId}, ${metadata.correlationId}
         )`;
+      // An MFA-verified login establishes a newly verified session — the same
+      // team evidence the enroll/verify paths record, never skipped: a sócio
+      // whose session becomes MFA-verified here must be audited as such.
+      if (mfaVerifiedAt) {
+        await this.recordTeamMfaEvidence(tx, user.id, metadata.correlationId, mfaVerifiedAt);
+      }
       return session;
     });
     const principal = await this.resolvePrincipal(created.token);
@@ -271,14 +277,7 @@ export class AuthService {
         await this.audit.record(tx, principal, {
           action: 'identity.mfa.enabled', entityType: 'user', entityId: principal.id, correlationId,
         });
-        const teamRoleCode = await this.teamRoleCode(tx, principal.id);
-        if (teamRoleCode) {
-          await this.audit.record(tx, principal, {
-            action: 'team.mfa.completed', entityType: 'user', entityId: principal.id,
-            after: { roleCode: teamRoleCode, mfaVerifiedAt: now.toISOString() }, correlationId,
-          });
-        }
-        await this.recordTeamAccessActivation(tx, principal, correlationId);
+        await this.recordTeamMfaEvidence(tx, principal.id, correlationId, now);
         return toSessionResponse({ ...principal, mfaEnabled: true, mfaVerifiedAt: now });
       });
     } catch (error) {
@@ -308,14 +307,7 @@ export class AuthService {
         await this.audit.record(tx, principal, {
           action: 'identity.mfa.verified', entityType: 'session', entityId: principal.sessionId, correlationId,
         });
-        const teamRoleCode = await this.teamRoleCode(tx, principal.id);
-        if (teamRoleCode) {
-          await this.audit.record(tx, principal, {
-            action: 'team.mfa.completed', entityType: 'user', entityId: principal.id,
-            after: { roleCode: teamRoleCode, mfaVerifiedAt: now.toISOString() }, correlationId,
-          });
-        }
-        await this.recordTeamAccessActivation(tx, principal, correlationId);
+        await this.recordTeamMfaEvidence(tx, principal.id, correlationId, now);
         return toSessionResponse({ ...principal, mfaVerifiedAt: now });
       });
     } catch (error) {
@@ -361,23 +353,33 @@ export class AuthService {
 
 
   /**
-   * When a sócio (active TEAM_* role) carries verified MFA, record the fact
-   * that their access is now effectively activated — after the MFA-verified
-   * session exists, before any admin route is reachable. Silent no-op for
-   * non-team members so master/buyer flows are untouched.
+   * Every path that establishes a newly MFA-verified session — MFA enrollment,
+   * MFA verification and a login that carried an MFA code — records the same
+   * team evidence: completion of the team MFA step and effective activation of
+   * the sócio's access. This is the single source of that evidence so it is
+   * never skipped for a session that reached verified MFA. Silent no-op for
+   * non-team members so master/buyer flows are untouched. The principal is
+   * only used for its id (identity is the fact that matters), so the helper
+   * works in both principal-scoped and anonymous transactions.
    */
-  private async recordTeamAccessActivation(
+  private async recordTeamMfaEvidence(
     tx: import('@jp2/database').Prisma.TransactionClient,
-    principal: Principal,
+    principalId: string,
     correlationId: string,
+    mfaVerifiedAt: Date,
   ): Promise<void> {
-    const teamRoleCode = await this.teamRoleCode(tx, principal.id);
+    const teamRoleCode = await this.teamRoleCode(tx, principalId);
     if (!teamRoleCode) return;
-    await this.audit.record(tx, principal, {
-      action: 'team.access.activated', entityType: 'user', entityId: principal.id,
-      after: { roleCode: teamRoleCode, mfaVerifiedAt: new Date().toISOString() },
-      correlationId,
-    });
+    const principal = { id: principalId } as Principal;
+    for (const action of ['team.mfa.completed', 'team.access.activated'] as const) {
+      await this.audit.record(tx, principal, {
+        action,
+        entityType: 'user' as const,
+        entityId: principalId,
+        after: { roleCode: teamRoleCode, mfaVerifiedAt: mfaVerifiedAt.toISOString() },
+        correlationId,
+      });
+    }
   }
 
   private async teamRoleCode(

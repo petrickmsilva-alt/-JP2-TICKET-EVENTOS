@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash } from 'argon2';
 import type { CreateTeamInviteInput, ListTeamInvitesQuery, TeamAcceptInput } from '@jp2/contracts';
@@ -15,9 +15,9 @@ import { teamProfileByCode, teamRoleCodeFor } from './team-profiles';
 const INVITE_TTL_HOURS = Number(process.env.TEAM_INVITE_TTL_HOURS ?? 168); // 7 days
 const INVITE_TTL_SECONDS = INVITE_TTL_HOURS * 3600;
 
-function inviteToken(id: string): { token: string; hash: string } {
+function inviteSecret(): { secret: string; hash: string } {
   const secret = randomBytes(32).toString('base64url');
-  return { token: `${id}.${secret}`, hash: hashToken(secret) };
+  return { secret, hash: hashToken(secret) };
 }
 
 function secretOf(token: string): string {
@@ -62,8 +62,20 @@ export class TeamService {
     const { principal } = context;
     this.authorization.assert(principal, 'identity.users.read');
     return this.database.withPrincipal(principal, async (tx) => {
+      // Effective-expiry semantics are applied in the database before the
+      // limit is applied: a PENDING invite whose expiry has passed is
+      // EXPIRED as far as the caller is concerned, and a status filter sees
+      // exactly the effective set — never stale stored statuses.
+      const now = new Date();
+      const where = filter.status === 'PENDING'
+        ? { status: 'PENDING', expiresAt: { gt: now } }
+        : filter.status === 'EXPIRED'
+          ? { OR: [{ status: 'EXPIRED' }, { status: 'PENDING', expiresAt: { lte: now } }] }
+          : filter.status
+            ? { status: filter.status }
+            : {};
       const invites = await tx.teamInvite.findMany({
-        where: { ...(filter.status ? { status: filter.status } : {}) },
+        where,
         orderBy: { createdAt: 'desc' }, take: filter.limit,
       });
       return { items: invites.map((invite) => this.publicInvite(invite)) };
@@ -165,22 +177,42 @@ export class TeamService {
     if (!profileDef) unprocessable('TEAM_PROFILE_INVALID', 'Team profile is invalid');
 
     return this.database.withPrincipal(principal, async (tx) => {
-      const existing = await tx.teamInvite.findUnique({ where: { emailNormalized: input.email } });
-      if (existing && existing.status === 'PENDING') {
-        throw new ApiException(HttpStatus.CONFLICT, 'INVITE_ALREADY_PENDING', 'An invite for this email is already pending');
+      const { secret, hash } = inviteSecret();
+      const expiresAt = new Date(Date.now() + INVITE_TTL_SECONDS * 1000);
+
+      // Provision the invite through the narrow SECURITY DEFINER function: the
+      // actor is re-derived from the RLS context (never caller-supplied) and
+      // the invite row — creation, or the replacement of a stale pending one —
+      // is written atomically inside the function. The runtime role has no
+      // INSERT privilege on team_invites.
+      let inviteId: string;
+      try {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "jp2_commerce"."jp2_create_team_invite"(${input.email}, ${input.profile}, ${hash}, ${expiresAt.toISOString()}::timestamptz) AS "id"
+        `;
+        inviteId = rows[0]?.id as string;
+        if (!inviteId) throw new Error('Function returned no invite id');
+      } catch (error) {
+        if (error instanceof ApiException) throw error;
+        this.logger.error(JSON.stringify({
+          event: 'team.invite.create_failed', correlationId: context.correlationId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        }));
+        const message = error instanceof Error ? error.message : '';
+        if (message.includes('INVITE_ALREADY_PENDING')) {
+          conflict('INVITE_ALREADY_PENDING', 'An invite for this email is already pending');
+        }
+        if (message.includes('INVALID_TEAM_INVITE')) {
+          unprocessable('TEAM_INVITE_INVALID', 'Team invite input is invalid');
+        }
+        if (message.includes('FORBIDDEN')) {
+          forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can create invites');
+        }
+        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_INVITE_FAILED', 'The invite could not be created');
       }
-      const id = randomUUID();
-      const { token, hash } = inviteToken(id);
-      const invite = await tx.teamInvite.create({ data: {
-        id,
-        email: input.email,
-        emailNormalized: input.email,
-        profile: input.profile,
-        tokenHash: hash,
-        status: 'PENDING',
-        expiresAt: new Date(Date.now() + INVITE_TTL_SECONDS * 1000),
-        invitedById: principal.id,
-      } });
+
+      const invite = await tx.teamInvite.findUnique({ where: { id: inviteId } });
+      if (!invite) throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_INVITE_FAILED', 'The invite could not be created');
       await this.audit.record(tx, principal, {
         action: 'team.invite.created', entityType: 'team_invite', entityId: invite.id,
         after: { email: invite.email, profile: invite.profile, expiresAt: invite.expiresAt.toISOString() },
@@ -188,7 +220,7 @@ export class TeamService {
       });
       return {
         invite: this.publicInvite(invite),
-        token,
+        token: `${invite.id}.${secret}`,
         ttlHours: INVITE_TTL_HOURS,
         deliveryNote: 'The invite token is returned once and never stored. It must be delivered to the sócio out-of-band (handover or another trusted channel); it is not logged or e-mailed by this service.',
       };
@@ -202,12 +234,31 @@ export class TeamService {
       forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can revoke team invites');
     }
     return this.database.withPrincipal(principal, async (tx) => {
-      const invite = await tx.teamInvite.findUnique({ where: { id } });
-      if (!invite) notFound();
-      if (invite.status !== 'PENDING') conflict('INVITE_NOT_PENDING', 'Only pending invites can be revoked');
-      const revoked = await tx.teamInvite.update({ where: { id }, data: {
-        status: 'REVOKED', revokedAt: new Date(), revokedById: principal.id,
-      } });
+      // Conditional revocation: the runtime role has no UPDATE privilege on
+      // team_invites, so the revocation goes through the SECURITY DEFINER
+      // function, which revokes only while the invite is still PENDING at
+      // write time. If acceptance won the race, the function reports
+      // INVITE_NOT_PENDING and the caller reports a conflict — never a false
+      // success.
+      try {
+        await tx.$queryRaw`
+          SELECT "jp2_commerce"."jp2_revoke_team_invite"(${id}::uuid) AS "id"
+        `;
+      } catch (error) {
+        if (error instanceof ApiException) throw error;
+        this.logger.error(JSON.stringify({
+          event: 'team.invite.revoke_failed', correlationId: context.correlationId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        }));
+        const message = error instanceof Error ? error.message : '';
+        if (message.includes('INVITE_NOT_FOUND')) notFound();
+        if (message.includes('INVITE_NOT_PENDING')) conflict('INVITE_NOT_PENDING', 'Only pending invites can be revoked');
+        if (message.includes('FORBIDDEN')) forbidden('TEAM_INVITE_FORBIDDEN', 'Only the Diretor can revoke team invites');
+        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_INVITE_FAILED', 'The invite could not be revoked');
+      }
+
+      const revoked = await tx.teamInvite.findUnique({ where: { id } });
+      if (!revoked) throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_INVITE_FAILED', 'The invite could not be revoked');
       await this.audit.record(tx, principal, {
         action: 'team.invite.revoked', entityType: 'team_invite', entityId: revoked.id,
         after: { status: 'REVOKED' }, correlationId: context.correlationId,
@@ -235,7 +286,13 @@ export class TeamService {
       }
       const now = new Date();
       if (invite.expiresAt <= now) {
-        await tx.teamInvite.update({ where: { id: invite.id }, data: { status: 'EXPIRED' } });
+        // No persisted status transition is used here: the registration
+        // function is the authority that consumes the invite, and it raises
+        // INVITE_EXPIRED with the same effect. The expired invite remains
+        // PENDING as far as the database is concerned — the effective status
+        // computed for reads is EXPIRED — and the Diretor-side replacement
+        // (in the same transaction that creates a fresh invite) persists the
+        // EXPIRED transition atomically.
         throw new ApiException(HttpStatus.GONE, 'INVITE_EXPIRED', 'This invite has expired');
       }
 
@@ -285,18 +342,20 @@ export class TeamService {
         throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, 'TEAM_PROVISION_FAILED', 'The sócio could not be provisioned');
       }
 
-      await tx.teamInvite.update({ where: { id: invite.id }, data: {
-        status: 'ACCEPTED', acceptedById: userId, acceptedAt: now,
-      } });
+      // The invite row is already consumed (status ACCEPTED) by the registration
+      // function — the runtime role has no UPDATE privilege on team_invites, and
+      // the acceptance, the user row and the role grant commit atomically.
 
       // Manual audit insert — the actor is the accepted user (mirrors the register flow).
+      // The acceptance is correlated with the invitation itself so invite
+      // history can retrieve it.
       await tx.$queryRaw`SELECT set_config('app.user_id', ${userId}, true)`;
       await tx.$executeRaw`
         INSERT INTO "audit_logs" (
           "id", "actor_user_id", "organizer_id", "action", "entity_type", "entity_id", "correlation_id"
         ) VALUES (
           gen_random_uuid(), ${userId}::uuid, NULL, 'team.invite.accepted',
-          'user', ${userId}::uuid, ${metadata.correlationId}::uuid
+          'team_invite', ${invite.id}::uuid, ${metadata.correlationId}::uuid
         )`;
 
       return {

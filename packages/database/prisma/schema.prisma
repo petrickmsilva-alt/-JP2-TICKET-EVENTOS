@@ -1305,7 +1305,7 @@ model CrmInteraction {
 model TeamInvite {
   id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email           String
-  emailNormalized String    @unique @map("email_normalized")
+  emailNormalized String    @map("email_normalized")
   profile         String
   tokenHash       String    @map("token_hash")
   status          String    @default("PENDING")
@@ -1320,6 +1320,10 @@ model TeamInvite {
   invitedBy       User      @relation("TeamInviteInviter", fields: [invitedById], references: [id], onDelete: Restrict)
   acceptedBy      User?     @relation("TeamInviteAcceptedBy", fields: [acceptedById], references: [id], onDelete: Restrict)
 
+  // The partial unique index "team_invites_usable_email_normalized_key"
+  // (at most one usable/PENDING invite per normalized email) is created by
+  // migration 20261229100000_team_invites — Prisma 6.19 has no partial
+  // unique projection, so it is declared only as a raw index there.
   @@index([status, emailNormalized])
   @@map("team_invites")
 }
