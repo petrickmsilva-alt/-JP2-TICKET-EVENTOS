@@ -40,6 +40,20 @@ function pendingInvite() {
   };
 }
 
+/** Returns the last call to a mock with an explicit presence guard. */
+function lastCall(mockFn: { mock: { calls: any[][] } }): any[] {
+  const call = mockFn.mock.calls.at(-1);
+  if (!call) throw new Error('Expected at least one mock call');
+  return call;
+}
+
+/** Returns the first call to a mock with an explicit presence guard. */
+function firstCall(mockFn: { mock: { calls: any[][] } }): any[] {
+  const call = mockFn.mock.calls[0];
+  if (!call) throw new Error('Expected at least one mock call');
+  return call;
+}
+
 describe('TeamService', () => {
   const tx = {
     teamInvite: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -95,10 +109,10 @@ describe('TeamService', () => {
     const result = await service.createInvite(context(), { email: 'socio@test.local', profile: 'CONSULTA' });
     expect(typeof result.token).toBe('string');
     expect(result.token).toMatch(/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/);
-    expect(result.token.split('.')[0]).toBe(inviteId);
+    expect(String(result.token).split('.')[0]).toBe(inviteId);
     expect(result.invite).not.toHaveProperty('token');
     expect(result.invite).not.toHaveProperty('tokenHash');
-    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    const [sqlStrings] = firstCall(tx.$queryRaw);
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_create_team_invite');
     // The plaintext token is never written or stored by the service.
     expect(tx.teamInvite.create).not.toHaveBeenCalled();
@@ -109,20 +123,20 @@ describe('TeamService', () => {
     tx.teamInvite.findMany.mockResolvedValue([]);
 
     await service.listInvites(context(), { status: 'PENDING', limit: 50 });
-    const [pendingCall] = tx.teamInvite.findMany.mock.calls.slice(-1);
-    expect(pendingCall[0].where.status).toBe('PENDING');
-    expect(pendingCall[0].where.expiresAt.gt).toBeInstanceOf(Date);
+    const [pendingCall] = lastCall(tx.teamInvite.findMany);
+    expect(pendingCall.where.status).toBe('PENDING');
+    expect(pendingCall.where.expiresAt.gt).toBeInstanceOf(Date);
 
     await service.listInvites(context(), { status: 'EXPIRED', limit: 50 });
-    const [expiredCall] = tx.teamInvite.findMany.mock.calls.slice(-1);
-    expect(expiredCall[0].where.OR[0]).toEqual({ status: 'EXPIRED' });
-    expect(expiredCall[0].where.OR[1].status).toBe('PENDING');
-    expect(expiredCall[0].where.OR[1].expiresAt.lte).toBeInstanceOf(Date);
+    const [expiredCall] = lastCall(tx.teamInvite.findMany);
+    expect(expiredCall.where.OR[0]).toEqual({ status: 'EXPIRED' });
+    expect(expiredCall.where.OR[1].status).toBe('PENDING');
+    expect(expiredCall.where.OR[1].expiresAt.lte).toBeInstanceOf(Date);
 
     // Stored statuses flow through unchanged for the other filters.
     await service.listInvites(context(), { status: 'ACCEPTED', limit: 50 });
-    const [acceptedCall] = tx.teamInvite.findMany.mock.calls.slice(-1);
-    expect(acceptedCall[0].where).toEqual({ status: 'ACCEPTED' });
+    const [acceptedCall] = lastCall(tx.teamInvite.findMany);
+    expect(acceptedCall.where).toEqual({ status: 'ACCEPTED' });
   });
 
   it('reports a conflict when the function says the email already has a usable invite', async () => {
@@ -203,14 +217,14 @@ describe('TeamService', () => {
     // inserts into identity tables (the runtime role cannot insert users or
     // user_roles). The sócio is created by the function, not by the caller.
     expect(tx.$queryRaw).toHaveBeenCalled();
-    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    const [sqlStrings] = firstCall(tx.$queryRaw);
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_register_team_member');
     // The invite is consumed by the function itself — no caller update.
     expect(tx.teamInvite.update).not.toHaveBeenCalled();
     // Acceptance audit written with the manual insert (actor = the sócio),
     // tied to the invitation so its history can retrieve it.
     expect(tx.$executeRaw).toHaveBeenCalled();
-    const [auditSql] = tx.$executeRaw.mock.calls[0];
+    const [auditSql] = lastCall(tx.$executeRaw);
     expect(String.raw({ raw: auditSql })).toContain('team.invite.accepted');
     expect(String.raw({ raw: auditSql })).toContain('team_invite');
     expect(tx.teamInvite.create).not.toHaveBeenCalled();
@@ -234,7 +248,7 @@ describe('TeamService', () => {
     tx.teamInvite.findUnique.mockResolvedValue({ ...pendingInvite(), status: 'REVOKED' });
     const result = await service.revokeInvite(context(p), 'test-uuid-0000-0000-0000-000000000000');
     expect(result.status).toBe('REVOKED');
-    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    const [sqlStrings] = lastCall(tx.$queryRaw);
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_revoke_team_invite');
     expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
       action: 'team.invite.revoked', entityType: 'team_invite',
@@ -264,7 +278,7 @@ describe('TeamService', () => {
     const result = await service.suspendMember(context(p), 'socio-a', 'razão válida');
     expect(result.status).toBe('SUSPENDED');
     expect(tx.$queryRaw).toHaveBeenCalled();
-    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    const [sqlStrings] = lastCall(tx.$queryRaw);
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_team_member_suspend');
     expect(tx.session.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'socio-a', revokedAt: null } }));
     expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
@@ -306,7 +320,7 @@ describe('TeamService', () => {
     const result = await service.revokeAccess(context(p), 'socio-a', 'razão válida');
     expect(result.status).toBe('REVOKED');
     expect(tx.$queryRaw).toHaveBeenCalled();
-    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    const [sqlStrings] = lastCall(tx.$queryRaw);
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_team_member_revoke');
     expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
       action: 'team.access.revoked', entityType: 'user', entityId: 'socio-a',
@@ -321,7 +335,7 @@ describe('TeamService', () => {
     const result = await service.changeProfile(context(p), 'socio-a', 'EVENTOS');
     expect(result).toMatchObject({ id: 'socio-a', profile: 'EVENTOS', roleCode: 'TEAM_EVENTOS' });
     expect(tx.$queryRaw).toHaveBeenCalled();
-    const [sqlStrings] = tx.$queryRaw.mock.calls[0];
+    const [sqlStrings] = lastCall(tx.$queryRaw);
     expect(String.raw({ raw: sqlStrings })).toContain('jp2_team_member_change_profile');
     expect(auditMock.record).toHaveBeenCalledWith(expect.anything(), p, expect.objectContaining({
       action: 'team.access.profile.changed', entityType: 'user', entityId: 'socio-a',
