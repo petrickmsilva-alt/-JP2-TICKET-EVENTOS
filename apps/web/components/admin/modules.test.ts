@@ -25,7 +25,7 @@ describe('buildAdminModules', () => {
     expect(groups).toEqual([
       'Operação', 'Operação', 'Operação', 'Operação', 'Operação', 'Operação', 'Operação',
       'Governança', 'Governança', 'Governança',
-      'Roadmap', 'Roadmap', 'Roadmap', 'Roadmap',
+      'Roadmap', 'Roadmap', 'Roadmap', 'Roadmap', 'Roadmap',
     ]);
     expect(modules.find((m) => m.id === 'overview')).toMatchObject({ href: '/admin' });
     expect(modules.find((m) => m.id === 'organizers')).toMatchObject({ href: '/admin/organizers' });
@@ -37,6 +37,10 @@ describe('buildAdminModules', () => {
     expect(modules.find((m) => m.id === 'audit')).toMatchObject({ href: '/admin/audit' });
     expect(modules.find((m) => m.id === 'security')).toMatchObject({ href: '/admin/security' });
     expect(modules.find((m) => m.id === 'team')).toMatchObject({ href: '/admin/team' });
+    // the roadmap itself is a real page, not a fake 'soon' module
+    expect(modules.find((m) => m.id === 'roadmap')).toMatchObject({ href: '/admin/roadmap' });
+    expect(modules.find((m) => m.id === 'roadmap')?.status).toBeUndefined();
+    expect(modules.find((m) => m.id === 'roadmap')?.group).toBe('Roadmap');
   });
 
   it('marks modules permission-denied exactly when the session lacks the read permission', () => {
