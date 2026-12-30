@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionResponse } from '@jp2/contracts';
 import { AdminDataContext, type AdminDataContext as Ctx } from '../admin-context';
@@ -16,7 +16,9 @@ function session(permissions: string[]): SessionResponse {
       mfaVerified: true,
     },
     permissions,
-    roles: [],
+    roles: [{
+      code: 'master_admin', profileType: 'MASTER_ADMIN', scope: 'GLOBAL', organizerId: null,
+    }],
     mfaRequired: false,
     mfaEnrollmentRequired: false,
     passwordChangeRequired: false,
@@ -45,25 +47,42 @@ function renderPage() {
 }
 
 describe('SecurityPage', () => {
-  it('shows personal identity in the security section (never in the institutional header)', () => {
+  it('shows personal identity, profile and global scope (never in the institutional header)', () => {
     renderPage();
     expect(screen.getByText('Diretor Master PlayX')).toBeTruthy();
     expect(screen.getByText(/diretor@masterplay\.local/)).toBeTruthy();
+    expect(screen.getAllByText('MASTER_ADMIN').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Escopo global/)).toBeTruthy();
   });
 
-  it('keeps the 93 permission ids hidden behind an advanced action', () => {
+  it('keeps all 93 catalog permissions grouped by functional domain, collapsed by default', () => {
     const { container } = renderPage();
     expect(permissionCatalog.length).toBe(93);
-    expect(screen.getByText(/Ver 93 permissões avançadas/)).toBeTruthy();
-    // hidden by default — no catalog <code> elements yet
-    expect(container.querySelectorAll('code').length).toBe(0);
-    expect(screen.queryByText('identity.session.read')).toBeNull();
-    fireEvent.click(screen.getByText(/Ver 93 permissões avançadas/));
-    // after toggle: full catalog visible with the session granted marked as efetiva
-    expect(screen.getAllByText('finance.payouts.manage').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('orders.read').length).toBeGreaterThan(0);
-    expect(screen.getByText('identity.session.read')).toBeTruthy();
-    // catalog total matches the source of truth
+    // every catalog entry rendered exactly once, regardless of effective state
     expect(container.querySelectorAll('.mp-permissions-list li').length).toBe(93);
+    // every <details> collapsed by default — nothing is forced open
+    expect(container.querySelectorAll('details.mp-rbac-domain[open]').length).toBe(0);
+    // the two effective permissions are marked as efetiva
+    expect(screen.getAllByText(/finance\.payouts\.manage/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/orders\.read/).length).toBeGreaterThan(0);
+  });
+
+  it('groups the catalog by functional domain with effective counts', () => {
+    const { container } = renderPage();
+    const labels = [...container.querySelectorAll('details.mp-rbac-domain')].map((details) =>
+      details.querySelector('.mp-rbac-domain-label')?.textContent ?? '',
+    );
+    expect(labels).toEqual([
+      'Administração', 'Equipe', 'Auditoria', 'Organizadores', 'Eventos',
+      'Marketing e CRM', 'Financeiro', 'Pagamentos', 'Suporte e tickets',
+      'Cupons', 'Identidade e sessão', 'Check-in', 'Privacidade',
+    ]);
+    const summary = container.querySelector('details.mp-rbac-domain summary');
+    expect(summary?.textContent).toMatch(/ações · \d+ efetivas/);
+  });
+
+  it('shows the effective-permissions total and the scope banner', () => {
+    renderPage();
+    expect(screen.getByText('2 de 93 no catálogo')).toBeTruthy();
   });
 });

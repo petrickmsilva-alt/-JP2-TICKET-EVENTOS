@@ -24,6 +24,7 @@ export function buildAdminModules(session: SessionResponse): AdminModule[] {
     { id: 'audit', label: 'Auditoria', href: '/admin/audit', icon: '№', group: 'Governança', status: has('audit.read') ? undefined : 'permission-denied' },
     { id: 'security', label: 'Segurança', href: '/admin/security', icon: '🛡', group: 'Governança' },
     { id: 'team', label: 'Equipe', href: '/admin/team', icon: '❖', group: 'Governança', status: has('identity.users.manage') ? undefined : 'permission-denied' },
+    { id: 'roadmap', label: 'Roadmap', href: '/admin/roadmap', icon: '◷', group: 'Roadmap' },
     { id: 'reports', label: 'Relatórios', href: '/admin/reports', icon: '▥', group: 'Roadmap', status: 'soon' },
     { id: 'notifications', label: 'Notificações', href: '/admin/notifications', icon: '◐', group: 'Roadmap', status: 'soon' },
     { id: 'settings', label: 'Configurações', href: '/admin/settings', icon: '⚙', group: 'Roadmap', status: 'soon' },

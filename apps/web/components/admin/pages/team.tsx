@@ -59,6 +59,16 @@ const STATUS_LABEL: Record<string, string> = {
   PENDING: 'Pendente', ACCEPTED: 'Aceito', REVOKED: 'Revogado', EXPIRED: 'Expirado',
 };
 
+function errorMessage(reason: unknown): string {
+  const base = adminErrorMessage(reason);
+  // The API may be serving an older image (e.g. deployed before the team
+  // module landed). A 404 is the signature of that mismatch — say so plainly.
+  if (reason instanceof ApiError && reason.problem.code === 'NOT_FOUND') {
+    return `${base} A API respondeu 404 — o deploy da API de homologação pode não refletir a publicação da main (PR #17). Verifique o deploy da API e tente novamente.`;
+  }
+  return base;
+}
+
 export function TeamPage() {
   const { session } = useAdminData();
   const isDirector = session.user.profileTypes.includes('MASTER_ADMIN');
@@ -68,7 +78,11 @@ export function TeamPage() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [suspendedMembers, setSuspendedMembers] = useState<SuspendedMember[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invitesError, setInvitesError] = useState<string | null>(null);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [suspendedError, setSuspendedError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -76,10 +90,13 @@ export function TeamPage() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteProfile, setInviteProfile] = useState<string>('CONSULTA');
   const [latestToken, setLatestToken] = useState<{ token: string; email: string } | null>(null);
+  const [copied, setCopied] = useState(false);
   const [reasonByMember, setReasonByMember] = useState<Record<string, string>>({});
   // Unsaved profile drafts — a select value is never trusted until the
   // backend persists the change; the persisted member.profile is the baseline.
   const [profileDrafts, setProfileDrafts] = useState<Record<string, string>>({});
+  // Sensitive actions require a confirmation step before executing.
+  const [pendingConfirm, setPendingConfirm] = useState<{ memberId: string; action: 'suspend' | 'revoke' | 'restore' } | null>(null);
 
   function reasonFor(memberId: string): string {
     return reasonByMember[memberId] ?? '';
@@ -108,21 +125,23 @@ export function TeamPage() {
 
   const load = useCallback(async () => {
     if (!isDirector) { setLoading(false); return; }
-    setLoading(true); setError(null);
-    try {
-      const [inviteResult, memberResult, suspendedResult] = await Promise.all([
-        apiFetch<{ items: TeamInvite[] }>('/team/invites?limit=50'),
-        apiFetch<{ items: TeamMember[] }>('/team/members'),
-        apiFetch<{ items: SuspendedMember[] }>('/team/members/suspended'),
-      ]);
-      setInvites(inviteResult.items);
-      setMembers(memberResult.items);
-      setSuspendedMembers(suspendedResult.items);
-    } catch (reason: unknown) {
-      setError(adminErrorMessage(reason));
-    } finally {
-      setLoading(false);
-    }
+    setLoading(true);
+    setInvitesError(null);
+    setMembersError(null);
+    setSuspendedError(null);
+    await Promise.all([
+      apiFetch<{ items: TeamInvite[] }>('/team/invites?limit=50')
+        .then((result) => { setInvites(result.items); setInvitesError(null); })
+        .catch((reason: unknown) => setInvitesError(errorMessage(reason))),
+      apiFetch<{ items: TeamMember[] }>('/team/members')
+        .then((result) => { setMembers(result.items); setMembersError(null); })
+        .catch((reason: unknown) => setMembersError(errorMessage(reason))),
+      apiFetch<{ items: SuspendedMember[] }>('/team/members/suspended')
+        .then((result) => { setSuspendedMembers(result.items); setSuspendedError(null); })
+        .catch((reason: unknown) => setSuspendedError(errorMessage(reason))),
+    ]);
+    setLoading(false);
+    setLoaded(true);
   }, [isDirector]);
 
   useEffect(() => { void load(); }, [load]);
@@ -148,7 +167,7 @@ export function TeamPage() {
       setInviteProfile('CONSULTA');
       await load();
     } catch (reason: unknown) {
-      setError(adminErrorMessage(reason));
+      setError(errorMessage(reason));
     } finally {
       setBusy(null);
     }
@@ -161,7 +180,7 @@ export function TeamPage() {
       setNotice(`Convite de ${invite.email} revogado.`);
       await load();
     } catch (reason: unknown) {
-      setError(adminErrorMessage(reason));
+      setError(errorMessage(reason));
     } finally {
       setBusy(null);
     }
@@ -169,8 +188,9 @@ export function TeamPage() {
 
   async function memberAction(memberId: string, action: 'suspend' | 'revoke' | 'restore', payload?: unknown) {
     setError(null); setNotice(null); setBusy(memberId);
+    setPendingConfirm(null);
     try {
-      const verb = action === 'revoke' ? 'acesso revogado' : action === 'restore' ? 'acesso restaurando' : 'suspenso';
+      const verb = action === 'revoke' ? 'acesso revogado' : action === 'restore' ? 'acesso restaurado' : 'suspenso';
       if (action === 'restore') {
         await apiFetch(`/team/members/${encodeURIComponent(memberId)}/restore`, { method: 'POST', body: {} });
       } else {
@@ -181,9 +201,58 @@ export function TeamPage() {
       setNotice(`${action === 'restore' ? 'Membro restaurado' : `Membro ${verb}`}.`);
       await load();
     } catch (reason: unknown) {
-      setError(adminErrorMessage(reason));
+      setError(errorMessage(reason));
     } finally {
       setBusy(null);
+    }
+  }
+
+  function renderSensitiveActionButton(memberId: string, action: 'suspend' | 'revoke' | 'restore', label: string, className: string, reasonRequired: boolean, payloadBuilder?: () => unknown) {
+    const confirmed = pendingConfirm?.memberId === memberId && pendingConfirm.action === action;
+    if (confirmed) {
+      return (
+        <div className="mp-team-confirm" role="group" aria-label={`Confirmar ${label}`}>
+          <button
+            type="button"
+            className="secondary destructive"
+            disabled={busy === memberId}
+            onClick={() => void memberAction(memberId, action, payloadBuilder?.())}
+          >
+            Confirmar {label}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy === memberId}
+            onClick={() => setPendingConfirm(null)}
+          >
+            Cancelar
+          </button>
+        </div>
+      );
+    }
+    const reasonOk = !reasonRequired || reasonFor(memberId).trim().length >= 3;
+    return (
+      <button
+        type="button"
+        className={className}
+        disabled={busy === memberId || !reasonOk}
+        onClick={() => setPendingConfirm({ memberId, action })}
+      >
+        {busy === memberId ? 'Processando…' : label}
+      </button>
+    );
+  }
+
+  async function copyToken() {
+    if (!latestToken) return;
+    try {
+      await navigator.clipboard.writeText(latestToken.token);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable — the operator scrolls and copies manually.
+      setCopied(false);
     }
   }
 
@@ -225,7 +294,7 @@ export function TeamPage() {
     );
   }
 
-  if (loading) {
+  if (loading && !loaded) {
     return (
       <>
         <PageHeader eyebrow="Governança" title="Equipe" description="Convites, permissões e histórico dos sócios da operação." />
@@ -259,7 +328,12 @@ export function TeamPage() {
             definir sua própria senha e MFA. O token não é registrado, gravado em log ou e-mailed por este sistema.
           </p>
           <code className="mp-team-token-value">{latestToken.token}</code>
-          <button type="button" className="secondary" onClick={() => setLatestToken(null)}>Entendi, ocultar token</button>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={() => void copyToken()}>
+              {copied ? 'Copiado ✓' : 'Copiar token'}
+            </button>
+            <button type="button" className="secondary" onClick={() => { setLatestToken(null); setCopied(false); }}>Entendi, ocultar token</button>
+          </div>
         </section>
       )}
 
@@ -283,7 +357,9 @@ export function TeamPage() {
             </p>
           </form>
 
-          {invites.length === 0 && !loading ? (
+          {invitesError ? (
+            <PageError message={invitesError} onRetry={() => void load()} />
+          ) : loaded && invites.length === 0 ? (
             <PageEmpty title="Nenhum convite criado" description="Crie o primeiro convite para um sócio receber permissões explicitamente." />
           ) : (
             <div className="table-wrap">
@@ -316,7 +392,9 @@ export function TeamPage() {
       {tab === 'members' && (
         <section id="team-members" role="tabpanel" aria-labelledby="team-members" className="mp-admin-section">
           <p className="muted">Sócios ativos com acesso de equipe. Suspender bloqueia login e sessões; revogar acesso remove o perfil da equipe.</p>
-          {members.length === 0 && !loading ? (
+          {membersError ? (
+            <PageError message={membersError} onRetry={() => void load()} />
+          ) : loaded && members.length === 0 ? (
             <PageEmpty title="Nenhum sócio ativo" description="Quando um convite é aceito, o sócio aparece aqui com o perfil explícito." />
           ) : (
             <div className="table-wrap">
@@ -328,6 +406,7 @@ export function TeamPage() {
                       <td><strong>{member.fullName}</strong><small>{member.email}</small></td>
                       <td>
                         {profileName(member.profile)}
+                        <small className="mp-team-role">{member.roleCode}</small>
                         {member.status === 'ACTIVE' && member.profile !== null && (
                           <select
                             className="mp-team-profile-switch"
@@ -358,22 +437,14 @@ export function TeamPage() {
                             placeholder="Motivo (mín. 3)"
                             aria-label={`Motivo da ação sobre ${member.email}`}
                           />
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={busy === member.id || reasonFor(member.id).trim().length < 3}
-                            onClick={() => void memberAction(member.id, 'suspend', { reason: reasonFor(member.id).trim() })}
-                          >
-                            Suspender
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary destructive"
-                            disabled={busy === member.id || reasonFor(member.id).trim().length < 3}
-                            onClick={() => void memberAction(member.id, 'revoke', { reason: reasonFor(member.id).trim() })}
-                          >
-                            Revogar acesso
-                          </button>
+                          {renderSensitiveActionButton(
+                            member.id, 'suspend', 'Suspender', 'secondary', true,
+                            () => ({ reason: reasonFor(member.id).trim() }),
+                          )}
+                          {renderSensitiveActionButton(
+                            member.id, 'revoke', 'Revogar acesso', 'secondary destructive', true,
+                            () => ({ reason: reasonFor(member.id).trim() }),
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -383,7 +454,9 @@ export function TeamPage() {
             </div>
           )}
 
-          {suspendedMembers.length > 0 && (
+          {suspendedError ? (
+            <PageError message={suspendedError} onRetry={() => void load()} />
+          ) : suspendedMembers.length > 0 ? (
             <div className="mp-team-suspended" aria-label="Sócios suspensos">
               <h3>Sócios suspensos</h3>
               <p className="muted">Acesso bloqueado. Restaurar rehabilita o sócio; revogar acesso remove o perfil da equipe.</p>
@@ -405,22 +478,13 @@ export function TeamPage() {
                               placeholder="Motivo (mín. 3)"
                               aria-label={`Motivo da ação sobre ${member.email}`}
                             />
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={busy === member.id}
-                              onClick={() => void memberAction(member.id, 'restore')}
-                            >
-                              {busy === member.id ? 'Restaurando…' : 'Restaurar'}
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary destructive"
-                              disabled={busy === member.id || reasonFor(member.id).trim().length < 3}
-                              onClick={() => void memberAction(member.id, 'revoke', { reason: reasonFor(member.id).trim() })}
-                            >
-                              {busy === member.id ? 'Revogando…' : 'Revogar acesso'}
-                            </button>
+                            {renderSensitiveActionButton(
+                              member.id, 'restore', 'Restaurar', 'secondary', false,
+                            )}
+                            {renderSensitiveActionButton(
+                              member.id, 'revoke', 'Revogar acesso', 'secondary destructive', true,
+                              () => ({ reason: reasonFor(member.id).trim() }),
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -429,7 +493,7 @@ export function TeamPage() {
                 </table>
               </div>
             </div>
-          )}
+          ) : null}
         </section>
       )}
     </>
