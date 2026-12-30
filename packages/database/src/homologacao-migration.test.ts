@@ -49,6 +49,7 @@ function knownOnlyInventory() {
   const unvalidated = [
     '20261229110000_team_invites_runtime_grants',
     '20261231000000_session_authenticated_team_functions',
+    '20261231000100_password_recovery_tokens',
   ];
   const unknownRoutines = [
     'jp2_commerce.jp2_create_team_invite',
@@ -59,11 +60,13 @@ function knownOnlyInventory() {
     'jp2_commerce.jp2_team_member_restore',
     'jp2_commerce.jp2_team_member_revoke',
     'jp2_commerce.jp2_team_member_change_profile',
+    'jp2_commerce.jp2_recover_password',
   ];
   const migrationNames = [...inventory.migrationNames].filter((name) => !unvalidated.includes(name));
+  const tables = [...inventory.tables].filter((table) => table !== 'password_recovery_tokens');
   const routines = new Map(inventory.routines);
   for (const name of unknownRoutines) routines.delete(name);
-  return { ...inventory, migrationNames, routines };
+  return { ...inventory, migrationNames, tables, routines };
 }
 
 function buildPreStateObjects(applied: readonly string[], objectInventory: typeof inventory = inventory): SchemaObject[] {
