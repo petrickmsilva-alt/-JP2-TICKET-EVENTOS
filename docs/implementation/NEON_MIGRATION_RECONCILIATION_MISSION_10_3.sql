@@ -189,6 +189,25 @@ SELECT '[DIAG-4] table-level UPDATE via PUBLIC' AS diagnostic,
  WHERE table_schema = 'public' AND table_name IN ('users', 'user_roles')
    AND grantee = 'PUBLIC' AND privilege_type = 'UPDATE';
 
+-- [DIAG-5] team_invites — distinguir AUSÊNCIA DA TABELA × AUSÊNCIA DE PRIVILÉGIO.
+-- A forma por nome ('public.team_invites') faria has_table_privilege lançar erro
+-- "relation does not exist" quando a tabela está ausente — a forma por regclass
+-- (to_regclass) devolve NULL e o gate explícito distingue os dois estados:
+SELECT '[DIAG-5] team_invites (tabela ausente = estado pré-migration; não consulta privilégio)' AS diagnostic,
+       to_regclass('public.team_invites') IS NULL AS team_invites_absent,
+       CASE WHEN to_regclass('public.team_invites') IS NULL THEN 'TEAM_INVITES_ABSENT'
+            WHEN has_table_privilege('jp2_runtime', to_regclass('public.team_invites'), 'SELECT') THEN 'RUNTIME_SELECT_PRESENT'
+            ELSE 'RUNTIME_SELECT_ABSENT' END AS runtime_select_invites,
+       CASE WHEN to_regclass('public.team_invites') IS NULL THEN 'TEAM_INVITES_ABSENT'
+            WHEN has_table_privilege('jp2_commerce_definer', to_regclass('public.team_invites'), 'SELECT') THEN 'DEFINER_SELECT_PRESENT'
+            ELSE 'DEFINER_SELECT_ABSENT' END AS definer_select_invites,
+       CASE WHEN to_regclass('public.team_invites') IS NULL THEN 'TEAM_INVITES_ABSENT'
+            WHEN has_table_privilege('jp2_commerce_definer', to_regclass('public.team_invites'), 'INSERT') THEN 'DEFINER_INSERT_PRESENT'
+            ELSE 'DEFINER_INSERT_ABSENT' END AS definer_insert_invites,
+       CASE WHEN to_regclass('public.team_invites') IS NULL THEN 'TEAM_INVITES_ABSENT'
+            WHEN has_table_privilege('jp2_commerce_definer', to_regclass('public.team_invites'), 'UPDATE') THEN 'DEFINER_UPDATE_PRESENT'
+            ELSE 'DEFINER_UPDATE_ABSENT' END AS definer_update_invites;
+
 -- ---------------------------------------------------------------------------
 -- [GATE-DIAG] Parar se a origem NÃO for um grant de coluna direto e único.
 --  - Table-level UPDATE no definer  → NÃO revogar aqui (investigação humana)

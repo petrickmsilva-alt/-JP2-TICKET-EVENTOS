@@ -89,11 +89,15 @@ A history validation (checksum + prefixo contíguo + não completa/roll-backed) 
 | `20261222130000_coupons` | `UPDATE (current_uses, version, updated_at) ON coupons TO jp2_commerce_definer` (outra tabela) |
 | `20261229110000_team_invites_runtime_grants` | `GRANT UPDATE ("status") ON users TO jp2_commerce_definer` — **única origem oficial** do grant |
 
-Nenhuma migration anterior, nenhum script (`seed.ts`, `seed-catalog.ts`, `homologacao-seed.ts`, bootstrap, preflight, provision/master-admin/retire-legacy/smoke) e nenhum teste cria este grant — nenhum componente do repositório altera `users.status` por grant fora da migration pendente. O grant é, portanto, **out-of-band**: uma concessão aplicada ao Neon **manualmente/ad-hoc** — por exemplo, durante a investigação do módulo team (o commit `7f85895` adicionou a migration no mesmo dia) — sem qualquer registro em `_prisma_migrations` e sem aplicação do resto da migration.
+Nenhuma migration anterior e nenhum script (`seed.ts`, `seed-catalog.ts`, `homologacao-seed.ts`, bootstrap, preflight, provision/master-admin/retire-legacy/smoke) criam este grant no repositório — **nenhum artefato versionado** emite o grant fora da migration pendente. (Nota: o teste de rejeição do preflight emite o grant também — ver abaixo; escopo do teste é um banco de **teste**, não o Neon — não confundir.) O grant é, portanto, **out-of-band**: sem registro em `_prisma_migrations` e sem aplicação do resto da migration.
 
-**Hipóteses de tempo (ranked):**
+**Origem no Neon — HIPÓTESE, não fato (não comprovado):** a origem exata do grant no Neon **não é estabelecida** — permanece uma **hipótese** a confirmar pelo diagnóstico ACL live (DIAG-1/2/3/4 da §10.4), que diagnostica live a origem exata de cada privilégio (grant de coluna direto × tabela inteira × herança via `jp2_runtime` × `PUBLIC`) antes de qualquer revogação. A explicação mais simples e consistente com a evidência é uma concessão **manual/ad-hoc** contra o Neon (por exemplo, durante a investigação do módulo team — o commit `7f85895` adicionou a migration no mesmo dia) — mas isso é **hipótese de trabalho**, não conclusão; os dois fatos confirmados são **repository-level** (nenhum artefato versionado o cria — comprovado nesta investigação) e a **evidência efetiva** (os três grants presentes no banco vivo — confirmada pelo Diretor, §10.1).
 
-1. **Manual `GRANT UPDATE ("status") ON users TO jp2_commerce_definer` contra o Neon real**, ad-hoc, sem registrar no histórico — a explicação mais simples e consistente com a evidência.
+**Evidência do test suite — não confundir, não imputar ao incidente no Neon:** `packages/database/test/homologacao-migration.integration.ts:87` emite o grant **exato** (`GRANT UPDATE ("status") ON users TO jp2_commerce_definer`) — mas contra um banco de **teste** (embedded Postgres do harness) e o revoga no `finally` (linha ~91). É o setup do teste de rejeição do preflight Mission 10.x, escopado ao banco de teste, **nunca** contra o Neon de homologação. **Não se atribui ao teste** o efeito live no Neon.
+
+**Hipóteses ranked (ainda hipóteses pendentes do diagnóstico live, não fatos):**
+
+1. **Manual `GRANT UPDATE ("status") ON users TO jp2_commerce_definer` contra o Neon real**, ad-hoc, sem registrar no histórico — a explicação mais simples e consistente com a evidência; **hipótese**, a confirmar/descartar pelo diagnóstico ACL live antes de qualquer revogação.
 2. **Replay parcial da migration** (manuais/sequenciais) fora do `prisma migrate deploy` — sem evidência no repositório; insustentável para o harness, pois o checksum do `migration.sql` só é gravado quando a migration é aplicada pela história.
 3. Reação de soft-state a uma migration parcial — **insustentável**: a história não gravaria uma migration parcial; o `prisma migrate deploy` falharia ou reverteria integralmente.
 
@@ -108,7 +112,7 @@ Nenhuma migration anterior, nenhum script (`seed.ts`, `seed-catalog.ts`, `homolo
 | Migration | Estado | Efeito esperado | Dedução |
 |---|---|---|---|
 | `20261229100000_team_invites` | **Pending** — tabela `team_invites` ausente | `CREATE TABLE team_invites` + 2 índices | Table check passou ⇒ ausente ⇒ pendente |
-| `20261229110000_team_invites_runtime_grants` | **Pending** — divergência | constraint `users_status_check` (SUSPENDED/REVOKED); grants `team_invites` (SELECT runtime, SELECT/INSERT/UPDATE definer); grants `users.status` UPDATE definer (**presente**); grants `user_roles.revoked_at/revoked_by` UPDATE definer (**desconhecido**); 7 SECURITY DEFINER functions | erro exato §1;constraint e team_invites passaram |
+| `20261229110000_team_invites_runtime_grants` | **Pending** — divergência | constraint `users_status_check` (SUSPENDED/REVOKED); grants `team_invites` (SELECT runtime, SELECT/INSERT/UPDATE definer); grants `users.status` UPDATE definer (**presente** — evidência §10.1); grants `user_roles.revoked_at/revoked_by` UPDATE definer (**presentes** — evidência §10.1); 7 SECURITY DEFINER functions | erro exato §1;constraint e team_invites passaram; §10.1 confirma os três grants |
 | `20261231000000_session_authenticated_team_functions` | **Pending** — desconhecido | `jp2_require_session(text)`; substituições de 7 funções team (identity por sessão); grant EXECUTE runtime; revoke PUBLIC | nunca verificado (erro ocorreu antes) |
 
 **Nenhuma migration já aplicada está afetada** — a history validation passou no run #4.
@@ -126,7 +130,7 @@ Nenhuma migration anterior, nenhum script (`seed.ts`, `seed-catalog.ts`, `homolo
 
 ### B. Revogar o grant órfão e aplicar a migration via fluxo controlado (Etapa A) — recomendado
 
-- **Risco:** baixo. O `REVOKE UPDATE ("status") ON users FROM jp2_commerce_definer` é um único statement atômico e **idempotente** (revogar um privilégio ausente é sucesso em no-op). A migration re-concederá exatamente esse grant (sempre presente, todos os grants da migration). O impacto é **net-zero** ao término da reconciliação e todo o resto permanece intocado.
+- **Risco:** baixo. Os dois `REVOKE` (`UPDATE ("status") ON users` + `UPDATE ("revoked_at", "revoked_by") ON user_roles`) são statements atômicos e **idempotentes** (revogar um privilégio ausente é sucesso em no-op). A migration re-concederá exatamente essas três colunas de privilégio (sempre presentes, todos os grants da migration). O impacto é **net-zero** ao término da reconciliação e todo o resto permanece intocado.
 - **Precisão obrigatória:** o grant é revogado **antes** da aplicação, **não para redefinir comportamento**, mas para que a validação de impacto possa passar de verdade — o pre-state deve corresponder a um banco que nunca teve a migration aplicada.
 - **Status:** **recomendado** — §6.
 
@@ -169,29 +173,51 @@ WHERE n.nspname = 'public' AND t.relname = 'users' AND c.conname = 'users_status
 SELECT has_column_privilege('jp2_commerce_definer', 'public.users', 'status', 'UPDATE') AS status_update_definer;
 SELECT has_column_privilege('jp2_commerce_definer', 'public.user_roles', 'revoked_at', 'UPDATE') AS revoked_at_definer;
 SELECT has_column_privilege('jp2_commerce_definer', 'public.user_roles', 'revoked_by', 'UPDATE') AS revoked_by_definer;
-SELECT has_table_privilege('jp2_runtime', 'public.team_invites', 'SELECT') AS runtime_select_invites;
-SELECT has_table_privilege('jp2_commerce_definer', 'public.team_invites', 'SELECT') AS definer_select_invites;
-SELECT has_table_privilege('jp2_commerce_definer', 'public.team_invites', 'INSERT') AS definer_insert_invites;
-SELECT has_table_privilege('jp2_commerce_definer', 'public.team_invites', 'UPDATE') AS definer_update_invites;
+
+-- team_invites: distinguir AUSÊNCIA DA TABELA × AUSÊNCIA DE PRIVILÉGIO.
+-- A forma por nome ('public.team_invites') faz has_table_privilege lançar erro
+-- (relation does not exist) quando a tabela está ausente — QUEBRA o painel
+-- de evidência pré-migration. Usar o overload por regclass (to_regclass) e gatear
+-- a privilege check por presença da tabela:
+SELECT
+  to_regclass('public.team_invites') IS NULL AS team_invites_absent,
+  CASE WHEN to_regclass('public.team_invites') IS NOT NULL THEN
+       has_table_privilege('jp2_runtime', to_regclass('public.team_invites'), 'SELECT') END AS runtime_select_invites,
+  CASE WHEN to_regclass('public.team_invites') IS NOT NULL THEN
+       has_table_privilege('jp2_commerce_definer', to_regclass('public.team_invites'), 'SELECT') END AS definer_select_invites,
+  CASE WHEN to_regclass('public.team_invites') IS NOT NULL THEN
+       has_table_privilege('jp2_commerce_definer', to_regclass('public.team_invites'), 'INSERT') END AS definer_insert_invites,
+  CASE WHEN to_regclass('public.team_invites') IS NOT NULL THEN
+       has_table_privilege('jp2_commerce_definer', to_regclass('public.team_invites'), 'UPDATE') END AS definer_update_invites;
+-- Interpretação do resultado:
+--   team_invites_absent = true  → tabela AUSENTE (estado pré-migration, esperado);
+--                                 os 4 privilégios NÃO se aplicam (NULL, não FALSE);
+--   team_invites_absent = false → tabela presente; cada privilégio 
+--                                 FALSE = ausente; TRUE = presente (divergência a investigar).
 
 -- presença da tabela/functions pendentes
 SELECT to_regclass('public.team_invites') AS team_invites_table;
 SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'jp2_commerce' AND proname IN ('jp2_require_session','jp2_create_team_invite','jp2_revoke_team_invite','jp2_register_team_member','jp2_team_member_suspend','jp2_team_member_restore','jp2_team_member_revoke','jp2_team_member_change_profile');
+-- Nota (execução): o painel Fase 0 é PRÉ-apply — verifica PRESENÇA das funções,
+-- nunca EXECUTE. A verificação de EXECUTE (7 funções team para runtime;
+-- jp2_require_session sem EXECUTE para runtime nem PUBLIC) é critério de
+-- aceitação pós-apply — ver §10.6 passo 6 — e não entra aqui.
 ```
 
 Consolidar as evidências num único relatório `evidence-before.json` (redactado — sem valores de credenciais) antes de qualquer escrita. Este relatório deve ser armazenado **fora** do repositório (ou em `docs/` como evidência sanitizada) e apresentado ao Diretor.
 
 ### Fase 1 — Reconciliação (tarefa única, Diretor-autorizado, Etapa A controlada)
 
-1. **Revogar o grant órfão** — como statement isolado, idempotente:
+1. **Revogar os três grants órfãos confirmados** — como statements isolados, idempotentes:
    ```sql
-   REVOKE UPDATE ("status") ON users FROM jp2_commerce_definer;
+   REVOKE UPDATE ("status") ON "users" FROM jp2_commerce_definer;
+   REVOKE UPDATE ("revoked_at", "revoked_by") ON "user_roles" FROM jp2_commerce_definer;
    ```
-   Pré-condições (tudo verificável via Evidência §6): (a) não existe nenhum código runtime que dependa do grant (a migration pendente não se aplicou; a SECURITY DEFINER function que consume esse privilege não existe); (b) `user_roles` grant status é igual ao que a migration vai conceder; (c) nenhum registro em `_prisma_migrations` foi tocado; (d) nenhum dado de usuário/role foi tocado.
-2. **Re-rodar a Etapa A** (`workflow_dispatch` com motivo auditado — `run_provisioning=false`, **padrão**) — o fluxo controlado deverá agora classificar `pending_compatible`, aplicar as **três** migrations pendentes e verificar os efeitos pós-apply. A migration re-concederá o grant exatamente necessário.
+   Pré-condições (tudo verificável via Evidência §6 e §10.1): (a) não existe nenhum código runtime que dependa desses grants (a migration pendente não se aplicou; as SECURITY DEFINER functions que consomem esses privileges não existem); (b) os três grants revogados são exatamente os que a migration `20261229110000` *vai* re-conceder — `users.status` + `user_roles.revoked_at/revoked_by` — de modo que a remoção é **net-zero** ao término da reconciliação; (c) nenhum registro em `_prisma_migrations` é tocado; (d) nenhum dado de usuário/role é tocado.
+2. **Re-rodar a Etapa A** (`workflow_dispatch` com motivo auditado — `run_provisioning=false`, **padrão**) — o fluxo controlado deverá agora classificar `pending_compatible`, aplicar as **três** migrations pendentes e verificar os efeitos pós-apply. A migration re-concederá os três grants exatamente necessários.
 3. **Verificação pós-apply** (`verifyAppliedMigrations`) — já implementada; nenhuma edição em histórico.
-4. **Evidence after** (read-only) — re-executar o painel §6.1 e confirmar: constraint com suspended/revoked; `team_invites` presente; 4 grants presentes; função `jp2_commerce.jp2_require_session` e 7 funções team presentes com identity e owner `jp2_commerce_definer`; EXECUTE runtime apenas; PUBLIC revoked.
+4. **Evidence after** (read-only) — re-executar o painel §6.1 e confirmar: constraint com SUSPENDED/REVOKED; `team_invites` presente; os três grants presentes (`users.status` + `user_roles.revoked_at/revoked_by`); as **7 funções team** presentes com identity e owner `jp2_commerce_definer` (`jp2_create_team_invite`, `jp2_revoke_team_invite`, `jp2_register_team_member`, `jp2_team_member_suspend`, `jp2_team_member_restore`, `jp2_team_member_revoke`, `jp2_team_member_change_profile`), com EXECUTE **somente para `jp2_runtime`** e PUBLIC revoked em todas; e a função `jp2_commerce.jp2_require_session` presente com identity e owner `jp2_commerce_definer`, **sem** EXECUTE para runtime nem para PUBLIC (módulo-private — convocada internamente pelas 7 funções team; acesso de runtime via 7 entry-points).
 
 ### Fase 2 — Prevenção e guardrails (teste automatizado)
 
@@ -218,15 +244,16 @@ A execução controlada da migration **só** deverá ser autorizada quando TODOS
 
 - [ ] **Autorização explícita do Diretor** — `workflow_dispatch` com `reason` auditável e `run_provisioning=false` (padrão).
 - [ ] **Evidência before capturada** (§6 Fase 0) — `evidence-before.json` armazenada.
-- [ ] **Diagnóstico confirmado** — constraint original (3 valores) ausente de SUSPENDED/REVOKED; `team_invites` ausente; constraint presente **exatamente** uma vez; `users.status` grant definitivo único e órfão.
-- [ ] **User_roles grant confirmado** — `revoked_at`/`revoked_by` para o definer confirmados como ausentes ou presentes — se presentes, eles são uma **segunda** divergência que deve ser tratada (e não apenas o status grant).
+- [ ] **Diagnóstico confirmado** — constraint original (3 valores) ausente de SUSPENDED/REVOKED; `team_invites` ausente; constraint presente **exatamente** uma vez; os três grants conflitantes confirmados como os únicos grants diretos do definer em `users`/`user_roles`: `users.status`, `user_roles.revoked_at`, `user_roles.revoked_by` (evidência confirmada pelo Diretor, §10.1; orientação DIAG §10.3).
+- [ ] **User_roles grant confirmado** — `revoked_at`/`revoked_by` para o definer confirmados como **presentes** (evidência §10.1) — são a segunda divergência confirmada (não apenas o `users.status` grant) e fazem parte da reconciliação, não uma investigação separada.
 - [ ] **20261231000000 confirmado** — funções auxiliares/substituição verificadas como ausentes; qualquer função existente deve ser rastreada como divergência adicional.
 - [ ] **Nenhuma história forjada** — nenhum `migrate resolve`, nenhum `INSERT INTO _prisma_migrations`, nenhum `RENAME`/`UPDATE` de história.
-- [ ] **No rollback de privilégios de terceiros** — o `REVOKE` cobre **somente** o grant órfão (`UPDATE ("status") ON users`). Nenhum outro grant é revogado, nenhuma migration é editada, RLS/MFA/sessions/team functions permanecem intactos.
+- [ ] **No rollback de privilégios de terceiros** — os `REVOKE` cobrem **somente** os três grants órfãos confirmados (`UPDATE ("status") ON users` + `UPDATE ("revoked_at", "revoked_by") ON user_roles`). Nenhum outro grant é revogado, nenhuma migration é editada, RLS/MFA/sessions/team functions permanecem intactos.
 - [ ] **Identity preserved** — nenhuma mudança de `jp2_runtime`/`jp2_commerce_definer`/`PUBLIC` EXECUTE/RLS/ownership/funções de equipe é aplicável.
 - [ ] **Flags mantidas** — `HOMOLOGACAO_MODE=true`, `DATABASE_SSL=verify-full`, `ENABLE_REAL_APPROVALS=false`, `SEED_DEV_USERS=false`, `NODE_ENV=production`.
 - [ ] **Não-intervenção do provisioning** — sem Etapa B nesta autorização (`run_provisioning` padrão false), sem provisionar MASTER_ADMIN.
-- [ ] **Verificação pós-apply** — `verifyAppliedMigrations` passa no run de Etapa A; evidence after capturada e registrada.
+
+**Nota de separação (pré-execução × pós-apply):** a verificação pós-apply — `verifyAppliedMigrations` passando no run de Etapa A e a evidence after capturada — **não é** pré-requisito de autorização desta fase; ela **não pode existir** antes da aplicação. São critérios de **aceitação pós-apply** (§10.6, passos 5 e 6) e pertencem ao conjunto de verificação/reconciliação, não ao checklist de autorização. A autorização pré-execução é exclusivamente o conjunto de itens acima (§8).
 
 ---
 
@@ -321,7 +348,7 @@ Observação: se a Etapa A já tiver aplicado a migration oficial (a revogação
 3. ACLs de coluna do definer em `users`/`user_roles` — 0 linhas UPDATE (INSERT permanece preservado);
 4. Constraint intacta (3 statuses); tabela `team_invites` ausente; funções `jp2_commerce` ausentes; `_prisma_migrations` intocado;
 5. Etapa A reexecutada com `run_provisioning=false` — `pending_compatible` → Etapa A `SUCCESS` + `verifyAppliedMigrations` passa;
-6. Verificação pós-apply — 3 migrations pendentes presentes no histórico com finished_at, checksums exatos, constraint com SUSPENDED/REVOKED, 3 grants presentes, 8 funções `jp2_commerce` com identity e owner `jp2_commerce_definer`, EXECUTE runtime apenas, PUBLIC revoked.
+6. Verificação pós-apply — 3 migrations pendentes presentes no histórico com finished_at, checksums exatos, constraint com SUSPENDED/REVOKED, 3 grants presentes (`users.status` + `user_roles.revoked_at`/`revoked_by`), e as 8 funções `jp2_commerce` presentes com identity e owner `jp2_commerce_definer`: as **7 funções team** (`jp2_create_team_invite`, `jp2_revoke_team_invite`, `jp2_register_team_member`, `jp2_team_member_suspend`, `jp2_team_member_restore`, `jp2_team_member_revoke`, `jp2_team_member_change_profile`) **com EXECUTE somente para `jp2_runtime`** (e PUBLIC revoked em todas); e a função `jp2_commerce.jp2_require_session` **módulo-private** — **sem EXECUTE runtime nem PUBLIC** (PUBLIC revoked; convocada internamente pelas 7 funções team via SECURITY DEFINER).
 
 ### 10.7 Sequência de execução pelo Diretor
 
