@@ -518,8 +518,11 @@ async function runSuite() {
     if (/\b(always|failure|cancelled)\s*\(/.test(provisioningCondition)) {
       throw new Error(`Etapa B condition must not use always()/failure()/cancelled() — these would provision regardless of the gates; got: ${provisioningCondition}`);
     }
-    if (provisioningCondition.trim() === 'success()') {
-      throw new Error('Etapa B must not use an unconditional success() gate — the authorization input must be required too');
+    // Any occurrence of the success() status function is rejected — including
+    // inside a compound expression. The literal comparison with the string
+    // 'success' (needs.etapa-a-migracao.result == 'success') must still pass.
+    if (/\bsuccess\s*\(\s*\)/.test(provisioningCondition)) {
+      throw new Error(`Etapa B must not use the success() status function anywhere in the condition (use the explicit needs.etapa-a-migracao.result == 'success' comparison); got: ${provisioningCondition}`);
     }
 
     // No step/job carries continue-on-error; Etapa B is the terminal stage.
