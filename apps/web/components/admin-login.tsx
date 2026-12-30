@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
 import { apiFetch } from '../lib/api';
 import { adminErrorMessage } from '../lib/admin-errors';
+import { PasswordField } from './password-field';
 
 
 /**
@@ -47,9 +48,9 @@ export function PasswordChangePanel({
       <h3 id="change-password-title">Definir nova senha</h3>
       <p className="muted">Esta conta foi provisionada com uma senha temporária. Defina uma senha pessoal antes de acessar o painel.</p>
       <form onSubmit={submit} className="form-grid">
-        <label>Senha atual<input type="password" autoComplete="current-password" required minLength={12} value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label>
-        <label>Nova senha<input type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></label>
-        <label>Confirmar nova senha<input type="password" autoComplete="new-password" required minLength={12} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></label>
+        <PasswordField label="Senha atual" autoComplete="current-password" required minLength={12} value={currentPassword} onChange={setCurrentPassword} name="currentPassword" />
+        <PasswordField label="Nova senha" autoComplete="new-password" required minLength={12} value={newPassword} onChange={setNewPassword} name="newPassword" />
+        <PasswordField label="Confirmar nova senha" autoComplete="new-password" required minLength={12} value={confirmPassword} onChange={setConfirmPassword} name="confirmPassword" />
         <button disabled={busy} type="submit">{busy ? 'Alterando…' : 'Definir nova senha'}</button>
       </form>
     </section>
@@ -135,7 +136,7 @@ export function AdminLogin({
       <h2 id="login-title">Entrar</h2>
       <form onSubmit={submitLogin} className="form-grid">
         <label>E-mail<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <label>Senha<input type="password" autoComplete="current-password" required minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <PasswordField label="Senha" autoComplete="current-password" required minLength={12} value={password} onChange={setPassword} name="password" />
         <button disabled={busy} type="submit">Entrar com cookie HttpOnly</button>
       </form>
       <p className="muted">{homologacaoMode

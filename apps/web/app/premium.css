@@ -957,6 +957,19 @@
 .mp-admin-section table.mp-admin-table th, .mp-admin-section table.mp-admin-table td { border-bottom: 1px solid var(--mp-line); padding: 10px; text-align: left; }
 .mp-admin-section table.mp-admin-table th { color: var(--mp-faint); font-size: 0.66rem; letter-spacing: 0.13em; text-transform: uppercase; font-weight: 800; }
 
+
+/* ---------- Accessible password input with show/hide toggle ---------- */
+.mp-password-field-group { display: grid; gap: 6px; color: var(--muted); font-size: .86rem; font-weight: 650; }
+.mp-password-field-label { display: block; }
+.mp-password-field { position: relative; display: block; }
+.mp-password-field input { width: 100%; border: 1px solid var(--mp-line-strong); border-radius: 10px; background: #fff; color: var(--mp-ink); padding: 11px 46px 11px 12px; font: inherit; }
+.mp-password-field input:focus { outline: 3px solid #78bba2; outline-offset: 2px; }
+.mp-password-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 9px; background: transparent; color: var(--mp-muted); cursor: pointer; padding: 0; }
+.mp-password-toggle:hover { background: var(--mp-surface-2); color: var(--mp-ink); }
+.mp-password-toggle:focus-visible { outline: 3px solid #78bba2; outline-offset: 2px; }
+.mp-password-toggle-icon { display: grid; place-items: center; width: 22px; height: 22px; }
+.mp-password-toggle-icon svg { width: 22px; height: 22px; }
+
 /* ---- Login (admin) polish ---- */
 .mp-login-card { background: var(--mp-surface); border: 1px solid var(--mp-line); border-radius: var(--mp-radius); padding: clamp(20px, 3.5vw, 28px); display: grid; gap: 14px; box-shadow: var(--mp-shadow-sm); }
 .mp-login-card h2 { margin: 0; letter-spacing: -0.02em; }
