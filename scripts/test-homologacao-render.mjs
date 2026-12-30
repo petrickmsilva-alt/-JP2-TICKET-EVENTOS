@@ -477,6 +477,21 @@ async function runSuite() {
       throw new Error('workflow_dispatch must require an explicit reason (audit trail)');
     }
 
+    // The run_provisioning input: boolean, required, default false — and no
+    // credential-like default/description anywhere in the inputs block.
+    const provisioningInput = dispatch.inputs?.run_provisioning;
+    if (!provisioningInput) throw new Error('workflow_dispatch must declare the boolean run_provisioning input (provisioning is denied by default)');
+    if (provisioningInput.type !== 'boolean') throw new Error(`run_provisioning must be type: boolean (got: ${provisioningInput.type})`);
+    if (provisioningInput.required !== true) throw new Error(`run_provisioning must be required: true (got: ${JSON.stringify(provisioningInput.required)})`);
+    if (provisioningInput.default !== false) throw new Error(`run_provisioning must default to false (got: ${JSON.stringify(provisioningInput.default)})`);
+    if (typeof provisioningInput.description !== 'string' || !/provisionamento|provision/i.test(provisioningInput.description)) {
+      throw new Error('run_provisioning must carry a clear description (provisionamento MASTER_ADMIN)');
+    }
+    const inputsPayload = JSON.stringify(dispatch.inputs ?? {});
+    for (const pattern of ['PASSWORD', 'SECRET', 'TOKEN', 'PRIVATE', 'KEY', 'DATABASE_URL']) {
+      if (inputsPayload.toUpperCase().includes(pattern)) throw new Error(`inputs block must not embed secrets (found ${pattern})`);
+    }
+
     // Both etapas must run in the protected environment.
     const jobs = yaml.jobs ?? {};
     const names = Object.keys(jobs);
@@ -487,9 +502,25 @@ async function runSuite() {
     if (etapaA.environment !== 'homologacao-mission3') throw new Error('Etapa A must declare the protected homologacao-mission3 environment');
     if (etapaB.environment !== 'homologacao-mission3') throw new Error('Etapa B must declare the protected homologacao-mission3 environment');
 
-    // Etapa B depends on Etapa A success — a migration failure blocks provisioning.
+    // Etapa B depends on Etapa A success AND on the explicit boolean authorization —
+    // a migration failure blocks provisioning, and the default (false) blocks it too.
     if (etapaB.needs !== etapaAName) throw new Error(`Etapa B must require "${etapaAName}" (got: ${etapaB.needs})`);
-    if (etapaB.if !== 'success()') throw new Error('Etapa B must run only when Etapa A succeeds (if: success())');
+    const provisioningCondition = String(etapaB.if ?? '');
+    if (!/needs\.etapa-a-migracao\.result\s*==\s*'success'/.test(provisioningCondition)) {
+      throw new Error(`Etapa B must require Etapa A success (needs.etapa-a-migracao.result == 'success'); got: ${provisioningCondition}`);
+    }
+    if (!/inputs\.run_provisioning\s*==\s*true/.test(provisioningCondition)) {
+      throw new Error(`Etapa B must require the explicit run_provisioning=true authorization; got: ${provisioningCondition}`);
+    }
+    if (/\|\||\bOR\b/.test(provisioningCondition)) {
+      throw new Error(`Etapa B condition must be a strict AND of both gates (no fallback that provisions without explicit authorization); got: ${provisioningCondition}`);
+    }
+    if (/\b(always|failure|cancelled)\s*\(/.test(provisioningCondition)) {
+      throw new Error(`Etapa B condition must not use always()/failure()/cancelled() — these would provision regardless of the gates; got: ${provisioningCondition}`);
+    }
+    if (provisioningCondition.trim() === 'success()') {
+      throw new Error('Etapa B must not use an unconditional success() gate — the authorization input must be required too');
+    }
 
     // No step/job carries continue-on-error; Etapa B is the terminal stage.
     for (const [jobName, job] of Object.entries(jobs)) {
@@ -580,6 +611,34 @@ async function runSuite() {
 
     // Secrets are redacted from any error output — no secret can leak to logs.
     if (!/redact/.test(source) || !/import/.test(source)) throw new Error('master-admin CLI must redact errors via the shared redaction helper');
+  });
+
+  // --- Structural: the provisioning gate (Mission 10.1) — run_provisioning default
+  // false ⇒ provisioning skipped; run_provisioning=true does NOT bypass Etapa A failure.
+  check('controlled workflow: Etapa B stays skipped by default and cannot bypass Etapa A failure', () => {
+    const workflowPath = path.join(root, '.github', 'workflows', 'homologacao-controlled-flow.yml');
+    const yaml = parseYaml(readFileSync(workflowPath, 'utf8'));
+    const inputs = yaml.on?.workflow_dispatch?.inputs ?? {};
+    const jobB = yaml.jobs?.['etapa-b-provisionamento'];
+    const condition = String(jobB?.if ?? '');
+    const inputType = inputs?.run_provisioning?.type;
+    const inputDefault = inputs?.run_provisioning?.default;
+    const inputRequired = inputs?.run_provisioning?.required;
+
+    if (inputType !== 'boolean') throw new Error('run_provisioning must be a boolean input');
+    if (inputRequired !== true) throw new Error('run_provisioning must be required: true');
+    if (inputDefault !== false) throw new Error('run_provisioning default must be false (boolean)');
+    if (!condition.includes("needs.etapa-a-migracao.result == 'success'")) {
+      throw new Error('Etapa B must require Etapa A success (is: success must gate provisioning)');
+    }
+    if (!condition.includes('inputs.run_provisioning == true')) {
+      throw new Error('Etapa B must require the explicit run_provisioning == true authorization');
+    }
+    // The default-false guarantee: with the default, inputs.run_provisioning is false,
+    // so the ANDed condition is false ⇒ the job is skipped (provisioning never runs).
+    // The true path: with run_provisioning=true, the condition is true ONLY when the
+    // migration also succeeded — a failing Etapa A ⇒ the job is skipped (needs.result !== 'success').
+    console.log('    → Etapa B default: runs only when Etapa A succeeds AND inputs.run_provisioning == true (default false); provisioning is skipped by default and never bypasses Etapa A failure.');
   });
 
   // --- Structural: the combined master-admin workflow (Mission 3 definitiva).

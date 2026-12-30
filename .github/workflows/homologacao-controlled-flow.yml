@@ -8,9 +8,11 @@
 #  - Ambas as etapas rodam em um GitHub Environment protegido
 #    (`homologacao-mission3`): execução exige aprovação no ambiente antes
 #    de qualquer escrita. Não há escrita sem essa aprovação.
-#  - Etapa B depende de Etapa A com `needs` + `if: success()`: falha na
-#    migração impede o provisionamento; falha no provisionamento impede a
-#    conclusão do fluxo (Etapa B é a etapa terminal, sem `continue-on-error`).
+#  - Etapa B depende de Etapa A com `needs` + condição explícita: Etapa A
+#    concluída com sucesso E `run_provisioning == true` (input booleano,
+#    obrigatório, padrão false). Com o padrão false ou com a Etapa A
+#    falhando, Etapa B permanece skipped — provisionamento jamais acontece
+#    sozinho.
 #  - Passos de instalação/build NÃO recebem nenhum segredo (nenhuma DB,
 #    identidade ou credencial): apenas deploy/build usam segredos, e
 #    segredos só existem no ambiente protegido.
@@ -36,6 +38,11 @@ on:
         description: 'Motivo da autorização manual (registrado para auditoria)'
         required: true
         type: string
+      run_provisioning:
+        description: 'Autorizar explicitamente o provisionamento MASTER_ADMIN após a migração — obrigatório, padrão false (desabilitado por padrão)'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,7 +98,7 @@ jobs:
     name: Etapa B — Provisionamento MASTER_ADMIN
     runs-on: ubuntu-latest
     needs: etapa-a-migracao
-    if: success()
+    if: ${{ needs.etapa-a-migracao.result == 'success' && inputs.run_provisioning == true }}
     environment: homologacao-mission3
     steps:
       - name: Checkout

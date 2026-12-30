@@ -493,6 +493,11 @@ on:
         description: 'Motivo da autorização manual (registrado para auditoria)'
         required: true
         type: string
+      run_provisioning:
+        description: 'Autorizar explicitamente o provisionamento MASTER_ADMIN após a migração — obrigatório, padrão false (desabilitado por padrão)'
+        required: true
+        type: boolean
+        default: false
 ```
 
 O arquivo implementa duas etapas, com segredos apenas no ambiente protegido:
@@ -522,9 +527,14 @@ Regras deste fluxo:
   `HOMOLOGACAO_MASTER_PASSWORD`) e o hostname (`NEON_EXPECTED_HOST`); **nenhum
   segredo é embutido no arquivo**, nos arquivos de build ou nos steps de
   instalação;
-- **Etapa B só após sucesso da Etapa A** — `needs: etapa-a-migracao` +
-  `if: success()`. Falha na migração impede o provisionamento; Etapa B é a
-  etapa terminal e não possui `continue-on-error` nem passos seguintes —
+- **Etapa B só após sucesso da Etapa A E autorização explícita** —
+  `needs: etapa-a-migracao` +
+  `if: ${{ needs.etapa-a-migracao.result == 'success' && inputs.run_provisioning == true }}`.
+  Dois gates, ambos obrigatórios: a migração concluída com sucesso E o input
+  boolean `run_provisioning` exatamente `true` (obrigatório, padrão false).
+  Com o padrão false, ou quando a Etapa A falha, Etapa B permanece skipped —
+  provisionamento nunca acontece sozinho. Etapa B é a etapa terminal e não
+  possui `continue-on-error` nem passos seguintes —
   falha no provisionamento impede a conclusão do fluxo;
 - **Idempotência** — ambos os comandos são runs one-shot idempotentes
   (`already_current` / `unchanged`); re-rodar não reapresenta nem revoga nada;
