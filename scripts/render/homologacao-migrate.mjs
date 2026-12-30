@@ -1,6 +1,9 @@
 import {
-  databaseModule, redact, requiredEnv, runtimeConnectionString, withDatabaseSsl,
+  databaseModule, requiredEnv, runtimeConnectionString, withDatabaseSsl,
 } from './shared.mjs';
+import {
+  classifyMigrationFailure, formatFailureLine, formatFailureSummary, formatSuccessSummary, writeStepSummary,
+} from './neon-preflight-diagnostic.mjs';
 
 // Mission 3 — controlled, additive migration of an EXISTING Neon JP2 database.
 //
@@ -13,6 +16,14 @@ import {
 //
 // Empty databases are deliberately NOT handled here — they belong to the
 // legacy dedicated bootstrap (scripts/render/bootstrap.mjs).
+
+function summaryMeta() {
+  return {
+    workflow: process.env.GITHUB_WORKFLOW ? `${process.env.GITHUB_WORKFLOW}` : undefined,
+    runId: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}` : undefined,
+    headSha: process.env.GITHUB_SHA ? `${process.env.GITHUB_SHA}` : undefined,
+  };
+}
 
 async function homologacaoMigrate() {
   // 1. Homologação flags, with fail-closed semantics for any unexpected value.
@@ -59,9 +70,20 @@ async function homologacaoMigrate() {
     console.log('Homologação controlled migration applied:');
     console.log(JSON.stringify({ pending: report.pending, applied: report.applied }, null, 2));
   }
+  return report;
 }
 
-homologacaoMigrate().catch((error) => {
-  console.error(redact(error instanceof Error ? error.message : 'Controlled migration failed'));
-  process.exitCode = 1;
-});
+homologacaoMigrate().then(
+  (report) => {
+    writeStepSummary(formatSuccessSummary(report, summaryMeta()));
+  },
+  (error) => {
+    // Failure path: surface a specific, sanitized diagnosis and a Step Summary
+    // so the failure is legible even when the raw Actions log is unavailable.
+    // Never echo the DATABASE_URL, passwords, tokens or any credential.
+    const diagnostic = classifyMigrationFailure(error);
+    console.error(formatFailureLine(diagnostic));
+    writeStepSummary(formatFailureSummary(diagnostic, summaryMeta()));
+    process.exitCode = 1;
+  },
+);

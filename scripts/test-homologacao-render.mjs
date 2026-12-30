@@ -20,7 +20,8 @@
  * unauthorized remote step and are out of scope for this offline harness.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync, readFileSync as readSummaryFile } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { databaseModule, redact, root } from './render/shared.mjs';
@@ -305,6 +306,49 @@ async function runSuite() {
       const env = bootstrapEnv({ SEED_DEV_USERS: overrides.SEED_DEV_USERS });
       const { code, output } = await captureChild([path.join(root, 'scripts/render/homologacao-migrate.mjs')], env);
       assertRefusal(code, output, 'SEED_DEV_USERS', label);
+    });
+  }
+
+  // --- Behavioral: the migrate CLI surfaces a sanitized, categorized preflight diagnostic
+  // (Mission 10.1): the failure must name the missing/mismatched condition without
+  // ever printing the DATABASE_URL, a password or a token — stderr + the Actions
+  // Step Summary ($GITHUB_STEP_SUMMARY).
+  const migrateDiagnosticCases = [
+    { label: 'DATABASE_URL missing', remove: ['DATABASE_URL'], category: 'secret-missing' },
+    { label: 'NEON_EXPECTED_HOST missing', remove: ['NEON_EXPECTED_HOST'], category: 'var-missing' },
+    { label: 'pooler host', overrides: { DATABASE_URL: 'postgresql://neondb_owner:' + fakeAdminPassword + '@ep-odd-hat-bmsxaab4-pooler.c-18.us-east-1.aws.neon.tech/neondb?sslmode=verify-full' }, category: 'pooler-host' },
+    { label: 'wrong database', overrides: { DATABASE_URL: 'postgresql://neondb_owner:' + fakeAdminPassword + '@' + approvedHost + '/neondb_alt?sslmode=verify-full' }, category: 'database-mismatch' },
+    { label: 'wrong user', overrides: { DATABASE_URL: 'postgresql://neondb_evil:' + fakeAdminPassword + '@' + approvedHost + '/neondb?sslmode=verify-full' }, category: 'user-mismatch' },
+    { label: 'short runtime password', overrides: { RUNTIME_DATABASE_PASSWORD: 'short' }, category: 'password-length' },
+    { label: 'malformed URL', overrides: { DATABASE_URL: 'not-a-url-at-all' }, category: 'url-parse' },
+    { label: 'SEED_DEV_USERS=yes', overrides: { SEED_DEV_USERS: 'yes' }, category: 'config-guard' },
+  ];
+  for (const { label, overrides, remove, category } of migrateDiagnosticCases) {
+    await checkAsync(`migrate CLI preflight diagnostic: ${label}`, async () => {
+      const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'jp2-preflight-'));
+      const summaryPath = path.join(tmpDir, 'summary.md');
+      const env = bootstrapEnv(overrides);
+      if (remove) { for (const key of remove) delete env[key]; }
+      env.GITHUB_STEP_SUMMARY = summaryPath;
+      try {
+        const { code, output } = await captureChild([path.join(root, 'scripts/render/homologacao-migrate.mjs')], env);
+        if (code === 0) throw new Error(`migrate CLI must exit non-zero for ${label}`);
+        if (!existsSync(summaryPath)) throw new Error(`migrate CLI must write a Step Summary for ${label}`);
+        const summary = readSummaryFile(summaryPath, 'utf8');
+        if (!summary.includes(`**Categoria:** ${category}`)) throw new Error(`summary must name the ${category} category (got: ${summary.slice(0, 400)})`);
+        if (summary.includes(fakeAdminPassword) || summary.includes(fakeRuntimePassword)) {
+          throw new Error(`summary must never contain the admin/runtime password`);
+        }
+        if (summary.includes('neondb_owner:') || summary.includes('neondb_evil:')) {
+          throw new Error(`summary must never contain a connection URL`);
+        }
+        // stderr must warn the operator without echoing credentials.
+        if (output.includes(fakeAdminPassword) || output.includes(fakeRuntimePassword)) {
+          throw new Error(`stderr must never contain the admin/runtime password`);
+        }
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
   }
 
