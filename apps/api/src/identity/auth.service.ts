@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { argon2id, hash, verify } from 'argon2';
 import { registerBuyerSchema, changePasswordSchema, type ChangePasswordInput, type LoginInput, type RegisterBuyerInput, type SessionResponse } from '@jp2/contracts';
-import { homologacaoMasterEmail, FieldCrypto, Prisma } from '@jp2/database';
+import { FieldCrypto, Prisma } from '@jp2/database';
+import { hasGlobalMasterAdminGrant } from './master-authorization';
 import { profileTypes, type ProfileType, type RoleScope } from '@jp2/permissions';
 import { AuditService } from '../audit/audit.service';
 import { ApiException } from '../common/api-exception';
@@ -148,18 +149,33 @@ export class AuthService {
   async login(input: LoginInput, metadata: RequestMetadata): Promise<AuthResult> {
     await this.rateLimit.consume(`login:ip:${metadata.ip}`, 30, 15 * 60);
     await this.rateLimit.consume(`login:account:${input.email}`, 5, 15 * 60);
-    if (process.env.HOMOLOGACAO_MODE === 'true' && input.email !== homologacaoMasterEmail()) {
-      this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
-    }
     const created = await this.database.withAnonymous(async (tx) => {
       const user = await tx.user.findUnique({
         where: { emailNormalized: input.email },
-        include: { mfaEnrollments: { where: { status: 'ACTIVE', revokedAt: null }, take: 1 } },
+        include: {
+          mfaEnrollments: { where: { status: 'ACTIVE', revokedAt: null }, take: 1 },
+          userRoles: { where: { revokedAt: null }, include: { role: true } },
+        },
       });
       const passwordDigest = user?.passwordHash ?? await dummyHash();
       const passwordValid = await verify(passwordDigest, input.password).catch(() => false);
       if (!user || !passwordValid || user.status !== 'ACTIVE') {
         this.logger.warn(JSON.stringify({ event: 'auth.login_failed', correlationId: metadata.correlationId }));
+        this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
+      }
+
+      // Homologação: the MASTER principal must be grounded in the live, active,
+      // GLOBAL MASTER_ADMIN grant — never an email configured as an
+      // environment variable. A common user, an organizer-scoped grant or a
+      // revoked MASTER link all resolve here, not at the email comparison.
+      if (process.env.HOMOLOGACAO_MODE === 'true'
+        && !hasGlobalMasterAdminGrant(user.userRoles.map((userRole) => ({
+          profileType: userRole.role.profileType,
+          scope: userRole.role.scope,
+          organizerId: userRole.organizerId,
+          revokedAt: userRole.revokedAt,
+        })))) {
+        this.logger.warn(JSON.stringify({ event: 'auth.homologacao_master_denied', correlationId: metadata.correlationId }));
         this.unauthorized('INVALID_CREDENTIALS', 'Invalid credentials');
       }
 

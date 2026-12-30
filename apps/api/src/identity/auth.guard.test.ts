@@ -27,14 +27,16 @@ function guard(isPublic: boolean, principal?: Principal) {
   return { instance: new AuthGuard(auth, reflector), auth };
 }
 
-const principal = (verified: boolean, email = 'master@masterplay.local') => ({
+const masterRole = { code: 'master_global', profileType: 'MASTER_ADMIN', scope: 'GLOBAL', organizerId: null };
+const principal = (verified: boolean, email = 'master@masterplay.local', roles: unknown[] = [masterRole]) => ({
   email, mfaVerifiedAt: verified ? new Date() : null,
-}) as Principal;
+  roles,
+}) as unknown as Principal;
 
 const privilegedPrincipal = (verified: boolean, overrides: Record<string, unknown> = {}) => ({
   email: 'socio@jp2.local', mfaVerifiedAt: verified ? new Date() : null, mustChangePassword: false,
-  profileTypes: ['INTERNAL_OPERATOR'], ...overrides,
-}) as Principal;
+  profileTypes: ['INTERNAL_OPERATOR'], roles: [], ...overrides,
+}) as unknown as Principal;
 
 describe('homologação access guard', () => {
   it('classifies health and login as public but homologação data as protected', () => {
@@ -83,9 +85,11 @@ describe('homologação access guard', () => {
     await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).resolves.toBe(true);
   });
 
-  it('rejects a pre-existing session for any non-homologação identity', async () => {
+  it('rejects a pre-existing session for any non-MASTER identity', async () => {
     process.env.HOMOLOGACAO_MODE = 'true';
-    const { instance } = guard(false, principal(true, 'docs-master@jp2.local'));
+    const { instance } = guard(false, principal(true, 'docs-master@jp2.local', [
+      { code: 'operator_global', profileType: 'INTERNAL_OPERATOR', scope: 'GLOBAL', organizerId: null },
+    ]));
     await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
       status: 401,
       code: 'SESSION_INVALID',
@@ -120,10 +124,12 @@ describe('homologação access guard', () => {
 describe('forced initial password change', () => {
   const forcedPrincipal = (verified = false) => ({
     email: 'master@masterplay.local', mfaVerifiedAt: verified ? new Date() : null, mustChangePassword: true,
-  }) as Principal;
+    roles: [masterRole],
+  }) as unknown as Principal;
   const unlockedPrincipal = (verified = true) => ({
     email: 'master@masterplay.local', mfaVerifiedAt: verified ? new Date() : null, mustChangePassword: false,
-  }) as Principal;
+    roles: [masterRole],
+  }) as unknown as Principal;
 
   it('blocks every protected route until the initial password is changed', async () => {
     delete process.env.HOMOLOGACAO_MODE;
@@ -229,7 +235,9 @@ describe('server-side MFA gate for privileged profiles', () => {
 
   it('still blocks protected routes in homologação mode without verified MFA (unchanged)', async () => {
     process.env.HOMOLOGACAO_MODE = 'true';
-    const { instance } = guard(false, privilegedPrincipal(false, { email: 'master@masterplay.local' }));
+    const { instance } = guard(false, privilegedPrincipal(false, {
+      email: 'master@masterplay.local', profileTypes: ['MASTER_ADMIN'], roles: [masterRole],
+    }));
     await expect(instance.canActivate(context('GET', '/api/v1/events', 'token'))).rejects.toMatchObject({
       status: 403, code: 'MFA_REQUIRED',
     });
@@ -257,7 +265,7 @@ describe('team accept route in homologação mode', () => {
 
   it('still blocks the public accept route when it is not public-decorated', async () => {
     process.env.HOMOLOGACAO_MODE = 'true';
-    const { instance } = guard(false, { email: 'nobody@jp2.local', mfaVerifiedAt: null, profileTypes: ['INTERNAL_OPERATOR'] } as Principal);
+    const { instance } = guard(false, { email: 'nobody@jp2.local', mfaVerifiedAt: null, profileTypes: ['INTERNAL_OPERATOR'], roles: [] } as unknown as Principal);
     await expect(instance.canActivate(context('POST', '/api/v1/team/accept', 'token'))).rejects.toMatchObject({
       status: 401, code: 'SESSION_INVALID',
     });

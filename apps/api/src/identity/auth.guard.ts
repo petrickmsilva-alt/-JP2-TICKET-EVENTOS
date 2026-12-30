@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { homologacaoMasterEmail } from '@jp2/database';
 import { ApiException } from '../common/api-exception';
+import { hasGlobalMasterAdminGrant } from './master-authorization';
 import type { ContextRequest } from '../common/request-context';
 import { AuthService } from './auth.service';
 import { IS_PUBLIC_KEY } from './public.decorator';
@@ -91,7 +91,11 @@ export class AuthGuard implements CanActivate {
       throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_REQUIRED', 'Authentication is required');
     }
     request.principal = await this.auth.resolvePrincipal(token);
-    if (homologacaoMode && request.principal.email !== homologacaoMasterEmail()) {
+    // Homologação: the session is only valid for a principal grounded in the
+    // live, active, GLOBAL MASTER_ADMIN grant — never an email configured as
+    // an environment variable. A stale session whose grant was revoked, or a
+    // session for a common user, is rejected here.
+    if (homologacaoMode && !hasGlobalMasterAdminGrant(request.principal.roles ?? [])) {
       throw new ApiException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is not valid for this homologação');
     }
     const normalizedPath = (request.path || '').replace(/^\/api\/v1(?=\/|$)/u, '') || '/';
