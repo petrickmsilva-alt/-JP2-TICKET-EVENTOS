@@ -171,6 +171,24 @@ describe('password recovery — MFA-verified authorization', () => {
     expect(response.status).toBe(422);
   });
 
+  it('rejects a new password that is the same as the current one', async () => {
+    const { email, secret } = await createPersona(personaCounter);
+    const issued = await client.request('POST', '/auth/recovery/verify-mfa', {
+      email, code: totp(secret),
+    });
+    expect(issued.status).toBe(200);
+    const response = await client.request('POST', '/auth/recovery/complete', {
+      token: issued.body.token, newPassword: TEST_PASSWORD, newPasswordConfirmation: TEST_PASSWORD,
+    });
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('PASSWORD_SAME_AS_CURRENT');
+    // the credential is still usable — a retry with a different password is possible
+    const retry = await client.request('POST', '/auth/recovery/complete', {
+      token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
+    });
+    expect(retry.status).toBe(200);
+  });
+
   it('updates the password hash and revokes every session', async () => {
     const { id, email, secret } = await createPersona(personaCounter);
     const plainBefore = await admin.user.findUniqueOrThrow({ where: { id } });
