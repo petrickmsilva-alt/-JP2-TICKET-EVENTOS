@@ -2,16 +2,22 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@ne
 import type { Response } from 'express';
 import {
   loginSchema, mfaCodeSchema, refreshSchema, registerBuyerSchema, changePasswordSchema,
+  passwordRecoveryVerifySchema, passwordRecoveryCompleteSchema,
   type LoginInput, type MfaCodeInput, type RegisterBuyerInput, type ChangePasswordInput,
+  type PasswordRecoveryVerifyInput, type PasswordRecoveryCompleteInput,
 } from '@jp2/contracts';
 import { ZodPipe } from '../common/zod.pipe';
 import { requireContext, type ContextRequest } from '../common/request-context';
 import { AuthService, type AuthResult } from './auth.service';
+import { PasswordRecoveryService } from './password-recovery.service';
 import { Public } from './public.decorator';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly recovery: PasswordRecoveryService,
+  ) {}
 
   @Public()
   @Post('register')
@@ -42,6 +48,36 @@ export class AuthController {
     });
     this.setCookies(response, result);
     return result.session;
+  }
+
+  @Public()
+  @Post('recovery/verify-mfa')
+  @HttpCode(HttpStatus.OK)
+  async recoveryVerifyMfa(
+    @Body(new ZodPipe(passwordRecoveryVerifySchema)) input: PasswordRecoveryVerifyInput,
+    @Req() request: ContextRequest,
+  ) {
+    const { token, expiresAt } = await this.recovery.verifyMfa(input, {
+      correlationId: request.correlationId,
+      ip: request.ip ?? 'unknown',
+      userAgent: request.get('user-agent') ?? null,
+    });
+    return { ok: true, token, expiresAt: expiresAt.toISOString() };
+  }
+
+  @Public()
+  @Post('recovery/complete')
+  @HttpCode(HttpStatus.OK)
+  async recoveryComplete(
+    @Body(new ZodPipe(passwordRecoveryCompleteSchema)) input: PasswordRecoveryCompleteInput,
+    @Req() request: ContextRequest,
+  ) {
+    await this.recovery.complete(input, {
+      correlationId: request.correlationId,
+      ip: request.ip ?? 'unknown',
+      userAgent: request.get('user-agent') ?? null,
+    });
+    return { recoveryCompleted: true };
   }
 
   @Get('session')

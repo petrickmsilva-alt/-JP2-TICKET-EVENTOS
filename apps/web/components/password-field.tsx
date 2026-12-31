@@ -16,6 +16,8 @@ interface PasswordFieldProps {
   required?: boolean;
   minLength?: number;
   name?: string;
+  maxLength?: number;
+  placeholder?: string;
 }
 
 /**
@@ -35,6 +37,8 @@ export function PasswordField({
   required = false,
   minLength,
   name,
+  maxLength,
+  placeholder,
 }: PasswordFieldProps) {
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const id = `jp2-password-${autoId}`;
@@ -54,6 +58,8 @@ export function PasswordField({
           aria-label={ariaLabel}
           required={required}
           minLength={minLength}
+          maxLength={maxLength}
+          placeholder={placeholder}
           value={value}
           onChange={(event) => onChange(event.target.value)}
         />

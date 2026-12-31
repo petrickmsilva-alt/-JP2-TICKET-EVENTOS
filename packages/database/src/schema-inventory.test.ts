@@ -10,22 +10,26 @@ import {
 describe('schema-inventory parsing', () => {
   it('derives every @@map table from schema.prisma', async () => {
     const inventory = await loadSchemaInventory();
-    expect(inventory.tables).toHaveLength(59);
+    expect(inventory.tables).toHaveLength(61);
     expect(inventory.tables).toContain('checkins');
     expect(inventory.tables).toContain('crm_segments');
     expect(inventory.tables).toContain('kyc_cases');
     expect(inventory.tables).toContain('homologacao_runtime_state');
     expect(inventory.tables).toContain('team_invites');
+    expect(inventory.tables).toContain('password_recovery_tokens');
+    expect(inventory.tables).toContain('recovery_mfa_proofs');
     expect(inventory.tables).not.toContain('_prisma_migrations');
   });
 
   it('derives every official migration folder, sorted by name', async () => {
     const inventory = await loadSchemaInventory();
-    expect(inventory.migrationNames).toHaveLength(20);
+    expect(inventory.migrationNames).toHaveLength(22);
     expect(inventory.migrationNames).toContain('20261218000000_initial');
     expect(inventory.migrationNames).toContain('20261227000000_crm_intelligence');
     expect(inventory.migrationNames).toContain('20261229110000_team_invites_runtime_grants');
     expect(inventory.migrationNames).toContain('20261231000000_session_authenticated_team_functions');
+    expect(inventory.migrationNames).toContain('20261231000100_password_recovery_tokens');
+    expect(inventory.migrationNames).toContain('20261231000200_mfa_step_consumption');
     expect([...inventory.migrationNames].sort()).toEqual(inventory.migrationNames);
   });
 
@@ -42,6 +46,8 @@ describe('schema-inventory parsing', () => {
       'jp2_current_organizer_ids', 'jp2_current_user_id', 'jp2_guard_event_transition',
       'jp2_guard_organizer_transition', 'jp2_is_internal', 'jp2_prevent_modification',
       'jp2_set_updated_at', 'jp2_validate_user_role',
+      'jp2_commerce.jp2_recover_password', 'jp2_commerce.jp2_recovery_issue', 'jp2_commerce.jp2_recovery_validate',
+      'jp2_commerce.jp2_consume_mfa_step',
     ].sort());
     // pg_get_function_identity_arguments normalization: types lowercased, defaults dropped.
     expect(inventory.routines.get('jp2_validate_user_role')).toBe('');
@@ -53,6 +59,10 @@ describe('schema-inventory parsing', () => {
       + 'p_real_sales_configured boolean, p_coupon_code text',
     );
     expect(inventory.routines.get('jp2_commerce.jp2_change_password')).toBe('p_user_id uuid, p_password_hash text');
+    expect(inventory.routines.get('jp2_commerce.jp2_recover_password')).toBe('p_token_hash text, p_password_hash text, p_expected_user_id uuid');
+    expect(inventory.routines.get('jp2_commerce.jp2_recovery_issue')).toBe('p_enrollment_id uuid, p_step bigint, p_token_hash text, p_expires_at timestamp with time zone');
+    expect(inventory.routines.get('jp2_commerce.jp2_recovery_validate')).toBe('p_token_hash text, p_expected_user_id uuid');
+    expect(inventory.routines.get('jp2_commerce.jp2_consume_mfa_step')).toBe('p_enrollment_id uuid, p_step bigint, p_expected_status text');
     expect([...inventory.routines.keys()].sort()).toContain('jp2_commerce.jp2_change_password');
     expect(inventory.routines.get('jp2_commerce.jp2_require_session')).toBe('p_session_token text');
     expect(inventory.routines.get('jp2_commerce.jp2_register_team_member')).toBe('p_invite_id uuid, p_invite_secret text, p_full_name text, p_password_hash text');

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import type { SessionResponse } from '../lib/commerce';
 import { confirmMfa, enrollMfa, loginBuyer, readableError, registerBuyer, verifyMfa } from '../lib/commerce';
+import { PasswordField } from './password-field';
 
 export function BuyerAuth({ onSession, busy, setBusy }: {
   onSession: (session: SessionResponse) => void;
@@ -66,7 +67,7 @@ export function BuyerAuth({ onSession, busy, setBusy }: {
     <form className="form-grid" onSubmit={submit}>
       {registering && <label>Nome completo<input autoComplete="name" required maxLength={120} value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>}
       <label>E-mail<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-      <label>Senha<input type="password" autoComplete={registering ? 'new-password' : 'current-password'} required minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+      <PasswordField label="Senha" autoComplete={registering ? 'new-password' : 'current-password'} required minLength={12} maxLength={128} value={password} onChange={setPassword} name="password" />
       <button disabled={busy} type="submit">{registering ? 'Criar conta e entrar' : 'Entrar'}</button>
       <button className="secondary" disabled={busy} type="button" onClick={() => { setRegistering(!registering); setError(null); }}>
         {registering ? 'Já tenho conta' : 'Criar uma conta'}
