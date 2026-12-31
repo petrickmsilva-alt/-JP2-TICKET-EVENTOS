@@ -290,20 +290,22 @@ export class PasswordRecoveryService {
     });
   }
 
+  /**
+   * Strictly-increasing TOTP step consumption — the runtime role never holds
+   * a direct UPDATE on the step columns (the step is the MFA evidence the
+   * recovery boundary checks), so the consumption goes through the narrow
+   * SECURITY DEFINER function.
+   */
   private async consumeTotpStep(
     tx: Prisma.TransactionClient,
     enrollmentId: string,
     expectedStatus: 'PENDING' | 'ACTIVE',
     step: bigint,
   ): Promise<boolean> {
-    const result = await tx.mfaEnrollment.updateMany({
-      where: {
-        id: enrollmentId, status: expectedStatus, revokedAt: null,
-        OR: [{ lastTotpStep: null }, { lastTotpStep: { lt: step } }],
-      },
-      data: { lastTotpStep: step },
-    });
-    return result.count === 1;
+    const rows = await tx.$queryRaw<Array<{ consumed: boolean }>>`
+      SELECT "jp2_commerce"."jp2_consume_mfa_step"(${enrollmentId}, ${step}, ${expectedStatus}) AS consumed
+    `;
+    return rows[0]?.consumed === true;
   }
 
   /**

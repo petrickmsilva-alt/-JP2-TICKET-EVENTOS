@@ -74,6 +74,8 @@ export interface FunctionChecks {
   requiresExpectedUserId?: boolean;
   /** Definition must bind the consumed MFA step to a single-use proof: it must compare the enrollment's stored step to the supplied step, refuse replay of the same step, serialize the issuance and consume a unique proof row. */
   requiresMfaProofConsumption?: boolean;
+  /** Definition must advance the consumed TOTP step only through a status-checked, strictly-increasing UPDATE — the step is never trustworthy as a caller-supplied value, so the function must perform the filter itself. */
+  requiresMfaStepConsumption?: boolean;
   /** Definition must validate the opaque session credential against the sessions table (refresh_token_hash comparison). */
   requiresSessionValidation?: boolean;
   /** Verification: EXECUTE must NOT be granted to jp2_runtime (module-private helper). */
@@ -137,6 +139,16 @@ export function assertFunctionSecurityChecks(
       && /pg_advisory_xact_lock/.test(text))
   ) {
     fail('bind the consumed MFA step to a single-use proof (unique per user+step, replay refused)');
+  }
+  if (
+    checks.requiresMfaStepConsumption === true
+    && !(text.includes('last_totp_step')
+      && text.includes('p_step')
+      && /"last_totp_step"\s*<\s*p_step/.test(text)
+      && text.includes('p_expected_status')
+      && /"status"\s*=\s*p_expected_status/.test(text))
+  ) {
+    fail('consume the TOTP step through the definer path with a status-checked, strictly-increasing UPDATE');
   }
 }
 
@@ -260,6 +272,30 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
           // it is inherited by role membership.
           { table: 'users', columns: ['password_hash', 'must_change_password'], role: 'jp2_commerce_definer', privileges: ['UPDATE'] },
         ],
+      },
+    ],
+  },
+  // MFA step consumption (Mission — RECUPERAÇÃO DA SENHA MASTER, hardening):
+  // the runtime role loses table-level UPDATE on mfa_enrollments and the only
+  // path that advances the step is the narrow SECURITY DEFINER function below.
+  // Status-only column updates (status, revoked_at, updated_at) remain
+  // runtime-writable; the step, the verified state and the secret are not.
+  // The function is the only declared effect of this migration: the grant
+  // narrowing is intentionally not declared here, because the preflight
+  // "absent" check for column-level grants cannot be told apart from the
+  // already-inherited table-level UPDATE the migration narrows — the revocation
+  // is verified for real by the security integration suite (the runtime role
+  // cannot write last_totp_step/verified_at/secret_encrypted) and by
+  // verifyAppliedMigrations, which checks the complete schema drift.
+  '20261231000200_mfa_step_consumption': {
+    effects: [
+      {
+        kind: 'function',
+        schema: 'jp2_commerce',
+        owner: 'jp2_commerce_definer',
+        name: 'jp2_consume_mfa_step',
+        identity: 'p_enrollment_id uuid, p_step bigint, p_expected_status text',
+        checks: { requiresMfaStepConsumption: true },
       },
     ],
   },

@@ -51,6 +51,7 @@ function knownOnlyInventory() {
     '20261229110000_team_invites_runtime_grants',
     '20261231000000_session_authenticated_team_functions',
     '20261231000100_password_recovery_tokens',
+    '20261231000200_mfa_step_consumption',
   ];
   const unknownRoutines = [
     'jp2_commerce.jp2_create_team_invite',
@@ -64,6 +65,7 @@ function knownOnlyInventory() {
     'jp2_commerce.jp2_recovery_issue',
     'jp2_commerce.jp2_recovery_validate',
     'jp2_commerce.jp2_recover_password',
+    'jp2_commerce.jp2_consume_mfa_step',
   ];
   const migrationNames = [...inventory.migrationNames].filter((name) => !unvalidated.includes(name));
   const tables = [...inventory.tables].filter((table) => table !== 'password_recovery_tokens' && table !== 'recovery_mfa_proofs');
@@ -391,6 +393,48 @@ describe('function-security-checks — the hardened validators refuse weak funct
       RETURN p_expected_user_id;
     `;
     expect(() => assertFunctionSecurityChecks({ requiresExpectedUserId: true }, weak, 'jp2_commerce.jp2_recover_password')).toThrow(/expected identity/);
+  });
+
+  it('accepts a function that consumes the step through the status-checked strictly-increasing path', () => {
+    const good = `
+      UPDATE public.mfa_enrollments e
+        SET "last_totp_step" = p_step, "status" = CASE WHEN p_expected_status = 'PENDING' THEN 'ACTIVE' ELSE e."status" END
+        WHERE e."id" = p_enrollment_id
+          AND e."status" = p_expected_status
+          AND (e."last_totp_step" IS NULL OR e."last_totp_step" < p_step);
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresMfaStepConsumption: true }, good, 'jp2_commerce.jp2_consume_mfa_step')).not.toThrow();
+  });
+
+  it('rejects a function that declares an expected status but performs no strict status filter', () => {
+    const weak = `
+      UPDATE public.mfa_enrollments e
+        SET "last_totp_step" = p_step
+        WHERE e."id" = p_enrollment_id AND e."last_totp_step" < p_step;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresMfaStepConsumption: true }, weak, 'jp2_commerce.jp2_consume_mfa_step'))
+      .toThrow(/strictly-increasing/);
+  });
+
+  it('rejects a function that references the step filter but never performs an update', () => {
+    const weak = `
+      -- consume the step: e."last_totp_step" < p_step would reject stale steps
+      IF v_last_totp_step < p_step THEN
+        RETURN true;
+      END IF;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresMfaStepConsumption: true }, weak, 'jp2_commerce.jp2_consume_mfa_step'))
+      .toThrow(/strictly-increasing/);
+  });
+
+  it('rejects a function whose expected-status filter is only present as a comment', () => {
+    const weak = `
+      -- this function checks the enrollment status against the expected status
+      UPDATE public.mfa_enrollments e SET "last_totp_step" = p_step
+        WHERE e."id" = p_enrollment_id AND e."last_totp_step" < p_step;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresMfaStepConsumption: true }, weak, 'jp2_commerce.jp2_consume_mfa_step'))
+      .toThrow(/strictly-increasing/);
   });
 
   it('rejects a function with the proof table but no step binding', () => {

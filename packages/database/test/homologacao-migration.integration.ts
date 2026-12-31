@@ -1,12 +1,13 @@
 // Mission 3 — migration compatibility flow against the simulated existing
-// JP2 database: 17 applied migrations, 4 pending, official history, no real
+// JP2 database: 17 applied migrations, 5 pending, official history, no real
 // data (the file-local embedded database is disposable; nothing is ever
 // persisted to the real Neon database by this test). The four pending
 // migrations are the team invite runtime hardening pair and the two
 // recovery/session-authentication migrations:
 // 20261229100000_team_invites, 20261229110000_team_invites_runtime_grants,
-// 20261231000000_session_authenticated_team_functions and
-// 20261231000100_password_recovery_tokens.
+// 20261231000000_session_authenticated_team_functions,
+// 20261231000100_password_recovery_tokens and
+// 20261231000200_mfa_step_consumption.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { Client } from 'pg';
@@ -30,6 +31,7 @@ const PENDING = [
   '20261229110000_team_invites_runtime_grants',
   '20261231000000_session_authenticated_team_functions',
   '20261231000100_password_recovery_tokens',
+  '20261231000200_mfa_step_consumption',
 ] as const;
 
 let db: TestDatabase;
@@ -40,7 +42,7 @@ beforeAll(async () => {
   client = new Client({ connectionString: db.adminUrl });
   await client.connect();
   // Simulate the mission state: the schema from the first 17 migrations and
-  // the corresponding history; the three pending effects are absent.
+  // the corresponding history; the five pending effects are absent.
   // The team_invites table, the SECURITY DEFINER functions, the two
   // lifecycle statuses (SUSPENDED/REVOKED) and the runtime/definer grants all
   // disappear before the controlled flow runs — including the session-
@@ -59,6 +61,20 @@ beforeAll(async () => {
   await client.query('REVOKE UPDATE (status) ON users FROM jp2_commerce_definer');
   await client.query('REVOKE UPDATE (password_hash, must_change_password) ON users FROM jp2_commerce_definer');
   await client.query('REVOKE UPDATE (revoked_at, revoked_by) ON user_roles FROM jp2_commerce_definer');
+  // Fresh DB already carries the full official migration chain; the new
+  // migration's artifacts are dropped to reconstruct the pre-state (the old
+  // RLS-identity functions were dropped by the new migration itself, so only
+  // the replacement functions and the helper are removed here). The MFA step
+  // consumption migration removes the runtime's broad table-level UPDATE on
+  // mfa_enrollments and pins the step consumption in a narrow SECURITY
+  // DEFINER function: the fixture drops the function again, re-grants the
+  // broad UPDATE to the runtime role and drops the definer's explicit SELECT/
+  // UPDATE grants (the definer then retains only runtime inheritance, exactly
+  // the pre-migration state).
+  await client.query('DROP FUNCTION jp2_commerce.jp2_consume_mfa_step(uuid, bigint, text)');
+  await client.query('GRANT UPDATE ON "mfa_enrollments" TO jp2_runtime');
+  await client.query('REVOKE UPDATE (status, revoked_at, updated_at) ON "mfa_enrollments" FROM jp2_runtime');
+  await client.query('REVOKE SELECT, UPDATE ON "mfa_enrollments" FROM jp2_commerce_definer');
   // Fresh DB already carries the full official migration chain; the new
   // migration's artifacts are dropped to reconstruct the pre-state (the old
   // RLS-identity functions were dropped by the new migration itself, so only
@@ -108,7 +124,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('applied');
     expect(report.pending).toEqual([...PENDING]);
-    expect(report.applied).toHaveLength(21);
+    expect(report.applied).toHaveLength(22);
 
     // The team_invites table exists with the expected constraint.
     const table = await client.query(
@@ -267,7 +283,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
     const report = await runControlledMigration({ adminUrl: db.adminUrl });
     expect(report.status).toBe('already_current');
     const rows = await readMigrationHistory(client);
-    expect(rows).toHaveLength(21);
+    expect(rows).toHaveLength(22);
     // No duplicates, no re-creation: every official migration appears exactly once.
     for (const name of rows.map((row) => row.migrationName)) {
       expect(rows.filter((row) => row.migrationName === name)).toHaveLength(1);
@@ -283,7 +299,7 @@ describe('mission 3 — controlled migration of the existing JP2 database', () =
       const verdict = await analyzeMigrationState(client);
       expect(verdict.kind).toBe('rejected');
       const after = await client.query(`SELECT count(*)::int AS count FROM _prisma_migrations`);
-      expect(after.rows[0].count).toBe(21);
+      expect(after.rows[0].count).toBe(22);
     } finally {
       await client.query(`UPDATE _prisma_migrations SET checksum = $1 WHERE migration_name = '20261227000000_crm_intelligence'`, [original.rows[0].checksum]);
     }

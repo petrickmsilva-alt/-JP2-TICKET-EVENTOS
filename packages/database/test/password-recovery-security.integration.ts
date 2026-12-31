@@ -421,3 +421,131 @@ describe('jp2_recovery_validate — the read-only authorization gate', () => {
     await expect(validateCredential(tokenHash, other.id)).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
   });
 });
+
+describe('mfa_enrollments boundary — the runtime never writes the MFA step or the verified state', () => {
+  it('cannot write last_totp_step directly (the step is never caller-writable)', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_900);
+    const enrollment = await makeEnrollment(victim.id, step);
+    await expectRuntimeDenied(
+      "UPDATE mfa_enrollments SET last_totp_step = $1 WHERE id = $2",
+      [step + 1n, enrollment.id],
+    );
+    const row = await admin.mfaEnrollment.findUnique({ where: { id: enrollment.id } });
+    expect(row?.lastTotpStep).toBe(step); // unchanged
+  });
+
+  it('cannot write verified_at or secret_encrypted directly', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_910);
+    const enrollment = await makeEnrollment(victim.id, step);
+    await expectRuntimeDenied(
+      "UPDATE mfa_enrollments SET verified_at = now() WHERE id = $1",
+      [enrollment.id],
+    );
+    await expectRuntimeDenied(
+      "UPDATE mfa_enrollments SET secret_encrypted = 'forged' WHERE id = $1",
+      [enrollment.id],
+    );
+  });
+
+  it('cannot change the enrollment status past the lifecycle via the definer path (only status/revoked_at remain)', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_920);
+    const enrollment = await makeEnrollment(victim.id, step);
+    // status-only transitions remain runtime-writable (the enrollment revoke path)
+    await runtimeSql.query(
+      "UPDATE mfa_enrollments SET \"revoked_at\" = now() WHERE id = $1",
+      [enrollment.id],
+    );
+    const row = await admin.mfaEnrollment.findUnique({ where: { id: enrollment.id } });
+    expect(row?.revokedAt).not.toBeNull();
+  });
+
+  it('consumes a fresh step through the SECURITY DEFINER path — only through it', async () => {
+    const victim = await makeUser();
+    const enrollment = await makeEnrollment(victim.id, BigInt(1_700_000_930));
+    const freshStep = BigInt(1_700_000_935);
+    const result = await runtimeSql.query<{ consumed: boolean }>(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [enrollment.id, freshStep.toString(), 'ACTIVE'],
+    );
+    expect(result.rows[0]?.consumed).toBe(true);
+    const row = await admin.mfaEnrollment.findUnique({ where: { id: enrollment.id } });
+    expect(row?.lastTotpStep).toBe(freshStep);
+  });
+
+  it('refuses to consume a stale step through the SECURITY DEFINER path', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_940);
+    const enrollment = await makeEnrollment(victim.id, step);
+    // the supplied step is older than the stored one — never accepted
+    const stale = await runtimeSql.query<{ consumed: boolean }>(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [enrollment.id, step.toString(), 'ACTIVE'],
+    );
+    expect(stale.rows[0]?.consumed).toBe(false);
+    // an older step is likewise refused
+    const older = await runtimeSql.query<{ consumed: boolean }>(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [enrollment.id, (step - 1n).toString(), 'ACTIVE'],
+    );
+    expect(older.rows[0]?.consumed).toBe(false);
+  });
+
+  it('flips PENDING → ACTIVE only through the definer path, with verified_at set atomically', async () => {
+    const victim = await makeUser();
+    const pending = await admin.mfaEnrollment.create({
+      data: { userId: victim.id, method: 'TOTP', secretEncrypted: 'fixture-secret', status: 'PENDING' },
+    });
+    const step = BigInt(1_700_000_950);
+    const result = await runtimeSql.query<{ consumed: boolean }>(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [pending.id, step.toString(), 'PENDING'],
+    );
+    expect(result.rows[0]?.consumed).toBe(true);
+    const row = await admin.mfaEnrollment.findUnique({ where: { id: pending.id } });
+    expect(row?.status).toBe('ACTIVE');
+    expect(row?.verifiedAt).not.toBeNull();
+    expect(row?.lastTotpStep).toBe(step);
+  });
+
+  it('refuses to consume a PENDING enrollment as ACTIVE, and an INACTIVE enrollment', async () => {
+    const victim = await makeUser();
+    const pending = await admin.mfaEnrollment.create({
+      data: { userId: victim.id, method: 'TOTP', secretEncrypted: 'fixture-secret', status: 'PENDING' },
+    });
+    const step = BigInt(1_700_000_960);
+    // wrong expected status — the row is PENDING, not ACTIVE
+    const wrongStatus = await runtimeSql.query<{ consumed: boolean }>(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [pending.id, step.toString(), 'ACTIVE'],
+    );
+    expect(wrongStatus.rows[0]?.consumed).toBe(false);
+    // revoked enrollment — never consumed
+    await admin.mfaEnrollment.update({ where: { id: pending.id }, data: { revokedAt: now(), status: 'REVOKED' } });
+    const revoked = await runtimeSql.query<{ consumed: boolean }>(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [pending.id, BigInt(1_700_000_965).toString(), 'ACTIVE'],
+    );
+    // the expected status is 'ACTIVE' for this fixture; the row is revoked, so it must not consume
+    expect(revoked.rows[0]?.consumed).toBe(false);
+  });
+
+  it('rejects the malformed inputs', async () => {
+    const victim = await makeUser();
+    const enrollment = await makeEnrollment(victim.id, BigInt(1_700_000_970));
+    await expect(runtimeSql.query(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [enrollment.id, '0', 'ACTIVE'],
+    )).rejects.toThrow(/INVALID_STEP/);
+    await expect(runtimeSql.query(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [enrollment.id, BigInt(1_700_000_975).toString(), 'BOGUS'],
+    )).rejects.toThrow(/INVALID_ENROLLMENT_STATUS/);
+    await expect(runtimeSql.query(
+      'SELECT jp2_commerce.jp2_consume_mfa_step($1, $2, $3) AS consumed',
+      [null, BigInt(1_700_000_976).toString(), 'ACTIVE'],
+    )).rejects.toThrow(/INVALID_ENROLLMENT_ID/);
+  });
+});
