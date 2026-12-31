@@ -70,12 +70,74 @@ export interface FunctionChecks {
   requiresInviteConsumption?: boolean;
   /** Definition must validate the supplied invite secret against the stored hash (never the stored hash itself). */
   requiresInviteSecretValidation?: boolean;
-  /** Definition must refuse to apply the change to an account other than the one it was issued for. */
+  /** Definition must refuse to apply the change to an account other than the one it was issued for. The check proves the token identity field is compared against the expected identity — a bare parameter declaration is not accepted. */
   requiresExpectedUserId?: boolean;
+  /** Definition must bind the consumed MFA step to a single-use proof: it must compare the enrollment's stored step to the supplied step, refuse replay of the same step, serialize the issuance and consume a unique proof row. */
+  requiresMfaProofConsumption?: boolean;
   /** Definition must validate the opaque session credential against the sessions table (refresh_token_hash comparison). */
   requiresSessionValidation?: boolean;
   /** Verification: EXECUTE must NOT be granted to jp2_runtime (module-private helper). */
   requiresNoRuntimeGrant?: boolean;
+}
+
+/**
+ * The pure, DB-free security-posture checks every declared function must
+ * satisfy. The definition text is the ONLY input — these checks operate on
+ * the pg_get_functiondef text, not on a hardcoded slice of one function.
+ *
+ * The expected-user check and the MFA-proof check are the two that carry the
+ * most weight this mission: a bare parameter/table reference is NOT accepted.
+ * The expected-user check proves the credential's user is compared against
+ * the expected identity in the body; the MFA-proof check proves the function
+ * compares the stored enrollment step to the supplied step, refuses replay of
+ * the same step, serializes issuance and consumes a unique proof row.
+ */
+export function assertFunctionSecurityChecks(
+  checks: FunctionChecks,
+  text: string,
+  location: string,
+  migrationName = 'unknown',
+): void {
+  const fail = (message: string): never => {
+    throw new Error(`Pending migration ${migrationName}: routine ${location} must ${message}`);
+  };
+  if (checks.requiresIdentityContext === true && !text.includes('jp2_current_user_id')) {
+    fail('re-derive identity from the RLS context (jp2_current_user_id)');
+  }
+  if (checks.requiresSessionIdentity === true && !text.includes('jp2_require_session')) {
+    fail('re-derive identity from a validated session credential (jp2_require_session)');
+  }
+  if (checks.requiresMasterAdminCheck === true && !text.includes('MASTER_ADMIN')) {
+    fail('enforce an active MASTER_ADMIN grant');
+  }
+  if (checks.requiresArgon2id === true && !text.includes('$argon2id$')) {
+    fail('validate Argon2id hashes');
+  }
+  if (checks.requiresRevokedAt === true && !/revoked_at/.test(text)) {
+    fail('revoke sessions');
+  }
+  if (checks.requiresInviteConsumption === true && !/team_invites/.test(text)) {
+    fail('consume the invite row (team_invites)');
+  }
+  if (checks.requiresInviteSecretValidation === true && !(text.includes('p_invite_secret') && text.includes('token_hash'))) {
+    fail('validate the supplied invite secret against the stored hash');
+  }
+  if (checks.requiresSessionValidation === true && !(text.includes('sessions') && text.includes('refresh_token_hash'))) {
+    fail('validate the opaque session credential against the sessions table');
+  }
+  if (checks.requiresExpectedUserId === true && !/v_user_id\s+IS DISTINCT FROM\s+p_expected_user_id/.test(text)) {
+    fail('compare the credential’s user against the expected identity (IS DISTINCT FROM p_expected_user_id)');
+  }
+  if (
+    checks.requiresMfaProofConsumption === true
+    && !(text.includes('recovery_mfa_proofs')
+      && text.includes('p_step')
+      && /v_last_totp_step\s*<>\s*p_step/.test(text)
+      && /MFA_PROOF_REPLAY/.test(text)
+      && /pg_advisory_xact_lock/.test(text))
+  ) {
+    fail('bind the consumed MFA step to a single-use proof (unique per user+step, replay refused)');
+  }
 }
 
 export type KnownPendingEffect =
@@ -159,12 +221,22 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
   '20261231000100_password_recovery_tokens': {
     effects: [
       { kind: 'table', table: 'password_recovery_tokens' },
+      { kind: 'table', table: 'recovery_mfa_proofs' },
       {
         kind: 'function',
         schema: 'jp2_commerce',
         owner: 'jp2_commerce_definer',
         name: 'jp2_recovery_issue',
-        identity: 'p_enrollment_id uuid, p_token_hash text, p_expires_at timestamp with time zone',
+        identity: 'p_enrollment_id uuid, p_step bigint, p_token_hash text, p_expires_at timestamp with time zone',
+        checks: { requiresMfaProofConsumption: true },
+      },
+      {
+        kind: 'function',
+        schema: 'jp2_commerce',
+        owner: 'jp2_commerce_definer',
+        name: 'jp2_recovery_validate',
+        identity: 'p_token_hash text, p_expected_user_id uuid',
+        checks: { requiresExpectedUserId: true },
       },
       {
         kind: 'function',
@@ -177,10 +249,11 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
       {
         kind: 'grants',
         grants: [
-          // Runtime never touches the credential table — only the narrow
+          // Runtime never touches either credential table — only the narrow
           // definer-owned SECURITY DEFINER functions — the definer holds the
           // privileges the functions need to run.
           { table: 'password_recovery_tokens', role: 'jp2_commerce_definer', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+          { table: 'recovery_mfa_proofs', role: 'jp2_commerce_definer', privileges: ['SELECT', 'INSERT'] },
           // The definer needs the narrow column-level capability on users that
           // jp2_change_password relies on: password-hash updates inside the
           // SECURITY DEFINER context. updated_at is intentionally not listed —
@@ -1041,30 +1114,7 @@ async function verifyFunctionPresent(
   );
   const text = definition.rows[0]?.definition ?? '';
   const checks = effect.checks ?? {};
-  if (checks.requiresIdentityContext === true && !text.includes('jp2_current_user_id')) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must re-derive identity from the RLS context (jp2_current_user_id)`);
-  }
-  if (checks.requiresSessionIdentity === true && !text.includes('jp2_require_session')) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must re-derive identity from a validated session credential (jp2_require_session)`);
-  }
-  if (checks.requiresMasterAdminCheck === true && !text.includes('MASTER_ADMIN')) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must enforce an active MASTER_ADMIN grant`);
-  }
-  if (checks.requiresArgon2id === true && !text.includes('$argon2id$')) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must validate Argon2id hashes`);
-  }
-  if (checks.requiresRevokedAt === true && !/revoked_at/.test(text)) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must revoke sessions`);
-  }
-  if (checks.requiresInviteConsumption === true && !/team_invites/.test(text)) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must consume the invite row (team_invites)`);
-  }
-  if (checks.requiresInviteSecretValidation === true && !(text.includes('p_invite_secret') && text.includes('token_hash'))) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must validate the supplied invite secret against the stored hash`);
-  }
-  if (checks.requiresSessionValidation === true && !(text.includes('sessions') && text.includes('refresh_token_hash'))) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must validate the opaque session credential against the sessions table`);
-  }
+  assertFunctionSecurityChecks(checks, text, `${effect.schema}.${effect.name}`, migrationName);
 
   const grants = await client.query(
     `SELECT NOT EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute_revoked,
@@ -1074,9 +1124,6 @@ async function verifyFunctionPresent(
     [effect.schema, effect.name],
   );
   const grant = grants.rows[0];
-  if (checks.requiresExpectedUserId === true && !text.includes('p_expected_user_id')) {
-    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must refuse any credential that is not bound to the caller (p_expected_user_id)`);
-  }
   if (checks.requiresNoRuntimeGrant === true) {
     if (grant?.runtime_execute === true) {
       throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must not grant EXECUTE to jp2_runtime`);

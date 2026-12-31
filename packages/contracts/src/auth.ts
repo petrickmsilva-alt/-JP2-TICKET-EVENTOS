@@ -54,7 +54,9 @@ export const passwordRecoveryVerifySchema = z.object({
 
 export const passwordRecoveryCompleteSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  token: z.string().min(1).max(127),
+  // Exact format the recovery issuer produces: 32 random bytes base64url —
+  // 43 chars — the same shape the SECURITY DEFINER functions validate.
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   newPassword: z.string().min(12).max(128),
   newPasswordConfirmation: z.string().min(12).max(128),
 }).strict().refine((value) => value.newPassword === value.newPasswordConfirmation, {

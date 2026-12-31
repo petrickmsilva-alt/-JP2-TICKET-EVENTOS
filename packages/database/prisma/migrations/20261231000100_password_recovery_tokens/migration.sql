@@ -1,10 +1,10 @@
 -- Password recovery (Mission — RECUPERAÇÃO DA SENHA MASTER).
 --
--- A single-use, expiring, hashed-token authorization for the MASTER admin
--- recovery flow: the verified MFA code (consumed, atomically) authorizes the
--- exchange of a new password. The plaintext token is returned once to the
--- client and never persisted; the server stores only its SHA-256 hash, the
--- same hash-at-rest pattern the team-invite credential uses.
+-- Single-use, expiring, hashed-token authorization for the MASTER admin
+-- recovery flow: a legitimately verified MFA code (consumed, atomically)
+-- authorizes the exchange of a new password. The plaintext token is returned
+-- once to the client and never persisted; the server stores only its SHA-256
+-- hash, the same hash-at-rest pattern the team-invite credential uses.
 --
 -- Pre-fix state (unmerged, this revision): the runtime role was granted
 -- SELECT, INSERT and UPDATE on password_recovery_tokens, so a compromised or
@@ -12,29 +12,32 @@
 -- another user, or reactivate a consumed token directly, bypassing the MFA
 -- verification entirely.
 --
--- This revision removes every direct privilege on the token table and routes
--- every lifecycle operation through narrow SECURITY DEFINER functions, owned
--- by jp2_commerce_definer and executable by jp2_runtime:
---   1. jp2_recovery_issue — the ONLY creator of PENDING rows. It re-validates
---      the enrollment-backed identity (ACTIVE, verified, step consumed), the
---      user's ACTIVE status, the hash format (43-char base64url) and the
---      expiry (later than now, at most 11 minutes), marks stale PENDING rows
---      for the same user EXPIRED, inserts the new PENDING row and returns the
---      expiry. The user is derived from the enrollment — never from caller
---      input — so the credential can never be bound to a different user and
---      a caller cannot synthesize a valid enrollment state from nothing.
---   2. jp2_recover_password — the ONLY consumer. It re-validates the hash,
---      the token's PENDING status and expiry, and the user's ACTIVE status
---      inside the same atomic transaction that swaps the password, revokes
---      every session issued under the former credential, and consumes the
---      credential (USED). A stale or invalid credential is marked EXPIRED and
---      rejected; a PENDING-but-expired credential can never be reaccepted.
+-- This revision removes every direct privilege on the credential tables and
+-- routes every lifecycle operation through narrow SECURITY DEFINER functions,
+-- owned by jp2_commerce_definer (NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE,
+-- INHERIT, NOBYPASSRLS) and executable by jp2_runtime only:
+--   1. jp2_recovery_issue — the ONLY creator of PENDING rows AND of the
+--      single-use MFA proof. It re-validates the enrollment (ACTIVE, verified,
+--      step still equal to the one the request consumed), the user's ACTIVE
+--      status, the hash shape (43-char base64url) and the expiry bounds, then
+--      atomically consumes the MFA proof for this step and inserts the token.
+--      The proof is unique per (user, step) and can never be re-minted — not
+--      by the service, not by a raw runtime caller, not by a retry.
+--   2. jp2_recovery_validate — a read-only gate. It re-validates the
+--      credential hash, keeps the credential's PENDING/unexpired/bound check
+--      as the single public contract the backend calls BEFORE any
+--      same-as-current comparison. It changes nothing.
+--   3. jp2_recover_password — the ONLY consumer. It re-validates the hash,
+--      the token's PENDING status and expiry, the bound user and the user's
+--      ACTIVE status inside the same atomic transaction that swaps the
+--      password, revokes every session issued under the former credential
+--      and consumes the credential (USED). A stale or invalid credential is
+--      rejected and never re-accepted; the next legitimate issuance expires
+--      any stale PENDING rows for the user (swept, never left usable).
 --
--- RLS: no direct grants exist on password_recovery_tokens, so no table policy
--- is needed — the runtime role cannot read, write or own the table. Access
--- goes through EXECUTE on the functions, which run as the definer role
--- (NOLOGIN, NOSUPERUSER, NOCREATEDB, INHERIT, NOBYPASSRLS). The definer role
--- holds the narrow table privileges it needs to run the functions.
+-- RLS: no direct grants exist on either credential table, so no table policy
+-- is needed — the runtime role cannot read, write or own them. Access goes
+-- through EXECUTE on the functions, which run as the definer role.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE "password_recovery_tokens" (
@@ -60,11 +63,34 @@ CREATE UNIQUE INDEX "uq_password_recovery_tokens_pending_user"
   ON "password_recovery_tokens" ("user_id")
   WHERE "status" = 'PENDING';
 
--- The runtime role never touches this table — every lifecycle operation goes
--- through the SECURITY DEFINER functions below. The definer role holds the
--- narrow table privileges required to run them.
+-- A single-use proof that the MFA code for this request was consumed by the
+-- enrollment. It is unique per (user, TOTP step): the same step can never
+-- authorize more than one credential — the service cannot re-mint a proof for
+-- the same step, a raw caller cannot either, and the definition can never be
+-- forged by jp2_runtime (no grants, EXECUTE on the function only).
+CREATE TABLE "recovery_mfa_proofs" (
+  "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "user_id" UUID NOT NULL,
+  "enrollment_id" UUID NOT NULL,
+  "mfa_step" BIGINT NOT NULL,
+  "consumed_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+  "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+  CONSTRAINT "recovery_mfa_proofs_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "recovery_mfa_proofs_mfa_step_positive" CHECK ("mfa_step" > 0),
+  CONSTRAINT "recovery_mfa_proofs_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE,
+  CONSTRAINT "recovery_mfa_proofs_enrollment_id_fkey" FOREIGN KEY ("enrollment_id") REFERENCES "mfa_enrollments"("id") ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX "uq_recovery_mfa_proofs_user_step"
+  ON "recovery_mfa_proofs" ("user_id", "mfa_step");
+
+-- The runtime role never touches either table — every lifecycle operation
+-- goes through the SECURITY DEFINER functions below. The definer role holds
+-- the narrow table privileges required to run them.
 REVOKE ALL ON TABLE "password_recovery_tokens" FROM PUBLIC;
+REVOKE ALL ON TABLE "recovery_mfa_proofs" FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON "password_recovery_tokens" TO jp2_commerce_definer;
+GRANT SELECT, INSERT ON "recovery_mfa_proofs" TO jp2_commerce_definer;
 
 -- The definer needs the same narrow, column-level capability on users that
 -- jp2_change_password relies on: updating the password-hash columns inside
@@ -84,11 +110,13 @@ BEGIN
 END;
 $jp2$;
 
--- Create the recovery credential. Validated exclusively through the
--- enrollment the MFA flow verified; the user identity is derived from the
--- enrollment, never from caller input. Failures are explicit and atomic.
+-- Create the recovery credential. The proof for the consumed MFA step is
+-- consumed atomically with the token insert: the same step can never
+-- authorize more than one credential. The user identity is derived from the
+-- enrollment — never from caller input. Failures are explicit and atomic.
 CREATE FUNCTION "jp2_commerce"."jp2_recovery_issue"(
   p_enrollment_id UUID,
+  p_step BIGINT,
   p_token_hash TEXT,
   p_expires_at TIMESTAMP WITH TIME ZONE
 ) RETURNS TIMESTAMP WITH TIME ZONE LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $jp2$
@@ -98,6 +126,9 @@ DECLARE
   v_password_hash TEXT;
   v_last_totp_step BIGINT;
 BEGIN
+  IF p_step IS NULL OR p_step <= 0 THEN
+    RAISE EXCEPTION 'INVALID_STEP';
+  END IF;
   IF p_token_hash IS NULL
     OR length(p_token_hash) <> 43
     OR p_token_hash !~ '^[A-Za-z0-9_-]{43}$' THEN
@@ -122,12 +153,25 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'MFA_ENROLLMENT_INVALID';
   END IF;
-  IF v_last_totp_step IS NULL THEN
+  -- The step consumed by THIS request must be the very step the enrollment
+  -- currently holds — a stale or replayed step fails here.
+  IF v_last_totp_step IS NULL OR v_last_totp_step <> p_step THEN
     RAISE EXCEPTION 'MFA_STEP_NOT_CONSUMED';
   END IF;
   IF v_user_status <> 'ACTIVE' OR v_password_hash IS NULL THEN
     RAISE EXCEPTION 'USER_NOT_ACTIVE';
   END IF;
+
+  -- Serialize the per-(user, step) proof issuance so the same TOTP proof can
+  -- never mint two authorizations — even under concurrent requests.
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_user_id::text || ':mfa_proof:' || p_step::text, 0));
+
+  IF EXISTS (SELECT 1 FROM public.recovery_mfa_proofs WHERE "user_id" = v_user_id AND "mfa_step" = p_step) THEN
+    RAISE EXCEPTION 'MFA_PROOF_REPLAY';
+  END IF;
+
+  INSERT INTO public.recovery_mfa_proofs (id, user_id, enrollment_id, mfa_step, consumed_at, created_at)
+  VALUES (gen_random_uuid(), v_user_id, p_enrollment_id, p_step, now(), now());
 
   -- Serialize the per-user transition so at most one PENDING credential is
   -- ever issued per user.
@@ -135,17 +179,58 @@ BEGIN
   UPDATE public.password_recovery_tokens
     SET "status" = 'EXPIRED', "updated_at" = now()
     WHERE "user_id" = v_user_id AND "status" = 'PENDING';
+
   INSERT INTO public.password_recovery_tokens (id, user_id, token_hash, status, expires_at, created_at, updated_at)
   VALUES (gen_random_uuid(), v_user_id, p_token_hash, 'PENDING', p_expires_at, now(), now());
   RETURN p_expires_at;
 END;
 $jp2$;
 
-ALTER FUNCTION "jp2_commerce"."jp2_recovery_issue"(UUID, TEXT, TIMESTAMP WITH TIME ZONE) OWNER TO jp2_commerce_definer;
+ALTER FUNCTION "jp2_commerce"."jp2_recovery_issue"(UUID, BIGINT, TEXT, TIMESTAMP WITH TIME ZONE) OWNER TO jp2_commerce_definer;
 
 -- Module-private credential issuance: runtime EXECUTE only, PUBLIC revoked.
-REVOKE ALL ON FUNCTION "jp2_commerce"."jp2_recovery_issue"(UUID, TEXT, TIMESTAMP WITH TIME ZONE) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION "jp2_commerce"."jp2_recovery_issue"(UUID, TEXT, TIMESTAMP WITH TIME ZONE) TO jp2_runtime;
+REVOKE ALL ON FUNCTION "jp2_commerce"."jp2_recovery_issue"(UUID, BIGINT, TEXT, TIMESTAMP WITH TIME ZONE) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "jp2_commerce"."jp2_recovery_issue"(UUID, BIGINT, TEXT, TIMESTAMP WITH TIME ZONE) TO jp2_runtime;
+
+-- Read-only authorization gate. It validates the credential's hash, its
+-- PENDING status, its expiry and its binding to the expected account — the
+-- same checks the consumer performs — without changing any state. The
+-- backend calls this BEFORE any same-as-current comparison so a request
+-- carrying an invalid credential can never observe whether a proposed
+-- password matches the current one.
+CREATE FUNCTION "jp2_commerce"."jp2_recovery_validate"(
+  p_token_hash TEXT,
+  p_expected_user_id UUID
+) RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $jp2$
+DECLARE
+  v_user_id UUID;
+BEGIN
+  IF p_token_hash IS NULL
+    OR length(p_token_hash) <> 43
+    OR p_token_hash !~ '^[A-Za-z0-9_-]{43}$' THEN
+    RAISE EXCEPTION 'INVALID_TOKEN_HASH';
+  END IF;
+  IF p_expected_user_id IS NULL THEN
+    RAISE EXCEPTION 'INVALID_EXPECTED_USER';
+  END IF;
+
+  SELECT "user_id" INTO v_user_id
+    FROM public.password_recovery_tokens
+    WHERE "token_hash" = p_token_hash AND "status" = 'PENDING' AND "expires_at" > now();
+
+  IF NOT FOUND OR v_user_id IS DISTINCT FROM p_expected_user_id THEN
+    RAISE EXCEPTION 'RECOVERY_TOKEN_INVALID';
+  END IF;
+
+  RETURN v_user_id;
+END;
+$jp2$;
+
+ALTER FUNCTION "jp2_commerce"."jp2_recovery_validate"(TEXT, UUID) OWNER TO jp2_commerce_definer;
+
+-- Read-only validation gate: runtime EXECUTE only, PUBLIC revoked.
+REVOKE ALL ON FUNCTION "jp2_commerce"."jp2_recovery_validate"(TEXT, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "jp2_commerce"."jp2_recovery_validate"(TEXT, UUID) TO jp2_runtime;
 
 -- Privileged recovery: the MFA-verified credential is the ONLY authorization.
 -- This narrow SECURITY DEFINER function re-validates the credential inside
@@ -183,9 +268,6 @@ BEGIN
     FOR UPDATE;
 
   IF NOT FOUND THEN
-    UPDATE public.password_recovery_tokens
-      SET "status" = 'EXPIRED', "updated_at" = now()
-      WHERE "token_hash" = p_token_hash AND "status" = 'PENDING';
     RAISE EXCEPTION 'RECOVERY_TOKEN_INVALID';
   END IF;
 
@@ -233,4 +315,3 @@ ALTER FUNCTION "jp2_commerce"."jp2_recover_password"(TEXT, TEXT, UUID) OWNER TO 
 -- the credential hash produced by the backend after the MFA code was consumed.
 REVOKE ALL ON FUNCTION "jp2_commerce"."jp2_recover_password"(TEXT, TEXT, UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "jp2_commerce"."jp2_recover_password"(TEXT, TEXT, UUID) TO jp2_runtime;
-

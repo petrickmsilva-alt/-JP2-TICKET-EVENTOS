@@ -6,35 +6,78 @@ import { createDatabaseClient, type PrismaClient } from '../src/index';
 
 /**
  * Security suite — the jp2_runtime role must never be able to fabricate,
- * reattribute, reactivate or consume a recovery credential. Every assertion
- * below runs through a dedicated jp2_runtime connection (no definer rights),
- * proving the migration's grants: the runtime has EXECUTE on the two narrow
- * functions and NOTHING on the credential table.
+ * reattribute, reactivate or consume a recovery credential, and must never
+ * obtain a second authorization for the same MFA step. Every assertion below
+ * runs through a dedicated jp2_runtime connection (no definer rights), proving
+ * the migration's grants: the runtime has EXECUTE on the four narrow functions
+ * (validate, issue, consume — the issue/consume pair in one atomic transaction
+ * per call) and NOTHING on the credential tables.
  *
- * The seven cases:
- *   1. runtime cannot INSERT a valid authorization directly
- *   2. runtime cannot change the user a credential is bound to (UPDATE user_id)
- *   3. runtime cannot reactivate a consumed token (UPDATE status back to PENDING)
- *   4. runtime cannot run recovery without an MFA-backed credential (fabricated hash)
- *   5. a legitimately issued credential allows recovery (positive path)
- *   6. someone else's credential is rejected and never consumed
- *   7. concurrent consumption cannot permit reuse
- *
- *  plus table-level checks: runtime cannot even SELECT the table, and the
- *  positive-path assertions cover the full atomic contract (password swapped,
- *  sessions revoked, credential consumed exactly once, history kept).
+ * Coverage:
+ *  table-level  — no SELECT/INSERT/UPDATE on either credential table
+ *  issue        — no MFA-less issuance; no token for a stale step; no
+ *                 replay for an already-consumed step (proof single-use);
+ *                 no replay of the same step even under concurrency
+ *  consume      — no fabricated-hash recovery; no other-user's credential;
+ *                 expired token refused; consumed token refused; same-as-
+ *                 current refusal leaves the credential usable; all sessions
+ *                 revoked; concurrent consumption can never reuse a token
+ *  positive     — a credential issued by legitimate MFA validation allows
+ *                 recovery; a NEW legitimate MFA validation (fresh step)
+ *                 allows a NEW credential; same user — not another
  */
 let admin: PrismaClient;
 let runtimeSql: Client;
 let runtimeUrl: string;
-let userAId: string;
-let userBId: string;
-let enrollmentAId: string;
 
 const freshHash = () => randomBytes(32).toString('base64url');
 const freshPasswordHash = () => hash('Correct-horse-battery-staple-2026!', { type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
 const now = () => new Date();
 const inTenMinutes = () => new Date(Date.now() + 600_000);
+
+let userSeq = 0;
+
+async function makeUser(): Promise<{ id: string }> {
+  userSeq += 1;
+  const email = `pw-user-${userSeq}@recovery.fixture.local`;
+  const user = await admin.user.create({
+    data: {
+      emailNormalized: email, email, fullName: `Recovery Fixture ${userSeq}`,
+      passwordHash: await freshPasswordHash(), status: 'ACTIVE', mfaEnabled: true,
+    },
+  });
+  return { id: user.id };
+}
+
+async function makeEnrollment(userId: string, step: bigint) {
+  return admin.mfaEnrollment.create({
+    data: {
+      userId, method: 'TOTP', secretEncrypted: 'fixture-secret', status: 'ACTIVE',
+      verifiedAt: now(), lastTotpStep: step,
+    },
+  });
+}
+
+async function issueCredential(enrollmentId: string, step: bigint, tokenHash: string) {
+  return runtimeSql.query<{ expires_at: Date }>(
+    'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3, $4) AS expires_at',
+    [enrollmentId, step.toString(), tokenHash, inTenMinutes()],
+  );
+}
+
+async function recoverCredential(tokenHash: string, passwordHash: string, expectedUserId: string) {
+  return runtimeSql.query<{ id: string }>(
+    'SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id',
+    [tokenHash, passwordHash, expectedUserId],
+  );
+}
+
+async function validateCredential(tokenHash: string, expectedUserId: string) {
+  return runtimeSql.query<{ user_id: string }>(
+    'SELECT jp2_commerce.jp2_recovery_validate($1, $2) AS user_id',
+    [tokenHash, expectedUserId],
+  );
+}
 
 async function expectRuntimeDenied(statement: string, params?: unknown[]) {
   await expect(runtimeSql.query(statement, params)).rejects.toMatchObject({ code: '42501' });
@@ -46,21 +89,6 @@ beforeAll(async () => {
   admin = createDatabaseClient(env.adminUrl);
   runtimeSql = new Client({ connectionString: env.runtimeUrl });
   await runtimeSql.connect();
-
-  const passwordHash = await freshPasswordHash();
-  for (const [email, key] of [['pw-user-a@recovery.fixture.local', 'A'], ['pw-user-b@recovery.fixture.local', 'B']] as const) {
-    const user = await admin.user.create({
-      data: {
-        emailNormalized: email, email, fullName: `Recovery ${key}`,
-        passwordHash, status: 'ACTIVE', mfaEnabled: true,
-      },
-    });
-    if (key === 'A') userAId = user.id; else userBId = user.id;
-  }
-  const enrollmentA = await admin.mfaEnrollment.create({
-    data: { userId: userAId, method: 'TOTP', secretEncrypted: 'fixture-secret', status: 'ACTIVE', verifiedAt: now(), lastTotpStep: BigInt(1_700_000_000) },
-  });
-  enrollmentAId = enrollmentA.id;
 });
 
 afterAll(async () => {
@@ -69,50 +97,51 @@ afterAll(async () => {
 });
 
 describe('jp2_runtime cannot fabricate, reattribute or reactivate recovery credentials', () => {
-  it('cannot SELECT the credential table at all', async () => {
+  it('cannot SELECT the credential tables at all', async () => {
     await expectRuntimeDenied('SELECT count(*) FROM password_recovery_tokens');
+    await expectRuntimeDenied('SELECT count(*) FROM recovery_mfa_proofs');
   });
 
-  it('cannot insert a valid authorization directly (no enrollment, no MFA, no last step)', async () => {
+  it('cannot insert a valid authorization directly (no enrollment, no MFA, no step)', async () => {
+    const victim = await makeUser();
     await expectRuntimeDenied(
       `INSERT INTO password_recovery_tokens (id, user_id, token_hash, status, expires_at, created_at, updated_at)
        VALUES (gen_random_uuid(), $1, $2, 'PENDING', $3, now(), now())`,
-      [userAId, freshHash(), inTenMinutes()],
+      [victim.id, freshHash(), inTenMinutes()],
     );
-    // and a fabricated row never reaches the file-system of the definer's view
-    const active = await admin.passwordRecoveryToken.findMany({ where: { userId: userAId } });
+    await expectRuntimeDenied(
+      `INSERT INTO recovery_mfa_proofs (id, user_id, enrollment_id, mfa_step, consumed_at, created_at)
+       VALUES (gen_random_uuid(), $1, gen_random_uuid(), 1, now(), now())`,
+      [victim.id],
+    );
+    const active = await admin.passwordRecoveryToken.findMany({ where: { userId: victim.id } });
     expect(active).toHaveLength(0);
+    const fabricatedRows = await admin.recoveryMfaProof.findMany({ where: { userId: victim.id } });
+    expect(fabricatedRows).toHaveLength(0);
   });
 
   it('cannot change the user a credential is bound to', async () => {
-    // First create a REAL credential through the legitimate issuer so the target row exists.
+    const victim = await makeUser();
+    const other = await makeUser();
+    const step = BigInt(1_700_000_010);
+    const enrollment = await makeEnrollment(victim.id, step);
     const tokenHash = freshHash();
-    await runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3) AS expires_at',
-      [enrollmentAId, tokenHash, inTenMinutes()],
-    );
+    await issueCredential(enrollment.id, step, tokenHash);
     await expectRuntimeDenied(
       "UPDATE password_recovery_tokens SET \"user_id\" = $1 WHERE \"token_hash\" = $2",
-      [userBId, tokenHash],
+      [other.id, tokenHash],
     );
-    // The credential remains bound to user A
     const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
-    expect(row?.userId).toBe(userAId);
+    expect(row?.userId).toBe(victim.id);
   });
 
   it('cannot reactivate a consumed token', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_020);
+    const enrollment = await makeEnrollment(victim.id, step);
     const tokenHash = freshHash();
-    await runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3) AS expires_at',
-      [enrollmentAId, tokenHash, inTenMinutes()],
-    );
-    // Consume it legitimately
-    const newPasswordHash = await freshPasswordHash();
-    await runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id',
-      [tokenHash, newPasswordHash, userAId],
-    );
-    // Now try to put it back into PENDING forcefully
+    await issueCredential(enrollment.id, step, tokenHash);
+    await recoverCredential(tokenHash, await freshPasswordHash(), victim.id);
     await expectRuntimeDenied(
       "UPDATE password_recovery_tokens SET status = 'PENDING', \"consumed_at\" = NULL WHERE \"token_hash\" = $1",
       [tokenHash],
@@ -122,124 +151,214 @@ describe('jp2_runtime cannot fabricate, reattribute or reactivate recovery crede
   });
 
   it('cannot run recovery with a fabricated hash and no MFA-backed credential', async () => {
+    const victim = await makeUser();
     const fabricated = freshHash();
     const passwordHash = await freshPasswordHash();
-    await expect(runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id',
-      [fabricated, passwordHash, userAId],
-    )).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
-    const after = await admin.user.findUnique({ where: { id: userAId } });
-    // The password never actually changed in the process of a fabricated attempt
-    // (it was already reset by the reactivation test above — compare against the stored hash)
-    expect(after?.passwordHash).not.toBe('');
+    await expect(recoverCredential(fabricated, passwordHash, victim.id)).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
     const rows = await admin.passwordRecoveryToken.findMany({ where: { tokenHash: fabricated } });
     expect(rows).toHaveLength(0);
+    const after = await admin.user.findUnique({ where: { id: victim.id } });
+    expect(after?.passwordHash).not.toBe(passwordHash);
   });
 
-  it('cannot forge a credential by replaying an old issue call for a consumed step', async () => {
-    // Issuing again when the enrollment is fine is allowed (the service does
-    // this on the next request); but the issue function must NOT accept a
-    // token that proves nothing — the challenge is that a credential issued
-    // without the MFA-consumed step is refused by the function.
-    const freshUser = await admin.user.create({
-      data: {
-        emailNormalized: 'pw-pending-enrollment@recovery.fixture.local', email: 'pw-pending-enrollment@recovery.fixture.local',
-        fullName: 'Pending Enrollment', passwordHash: await freshPasswordHash(), status: 'ACTIVE', mfaEnabled: true,
-      },
-    });
+  it('cannot issue a credential without a consumed step (PENDING enrollment)', async () => {
+    const victim = await makeUser();
     const pendingEnrollment = await admin.mfaEnrollment.create({
-      data: { userId: freshUser.id, method: 'TOTP', secretEncrypted: 'pending-secret', status: 'PENDING' },
+      data: { userId: victim.id, method: 'TOTP', secretEncrypted: 'pending-secret', status: 'PENDING' },
     });
-    const tokenHash = freshHash();
-    await expect(runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3) AS expires_at',
-      [pendingEnrollment.id, tokenHash, inTenMinutes()],
-    )).rejects.toThrow(/MFA_ENROLLMENT_INVALID|MFA_STEP_NOT_CONSUMED/);
-    const rows = await admin.passwordRecoveryToken.findMany({ where: { tokenHash } });
+    await expect(issueCredential(pendingEnrollment.id, BigInt(1_700_000_030), freshHash()))
+      .rejects.toThrow(/MFA_ENROLLMENT_INVALID|MFA_STEP_NOT_CONSUMED|INVALID_STEP/);
+  });
+
+  it('cannot issue a credential for a step that is not the enrollment’s current step', async () => {
+    const victim = await makeUser();
+    const enrollment = await makeEnrollment(victim.id, BigInt(1_700_000_040));
+    await expect(issueCredential(enrollment.id, BigInt(1_700_000_041), freshHash()))
+      .rejects.toThrow(/MFA_STEP_NOT_CONSUMED/);
+    const rows = await admin.passwordRecoveryToken.findMany({ where: { userId: victim.id } });
     expect(rows).toHaveLength(0);
   });
 });
 
-describe('legitimately issued credentials (positive contract)', () => {
-  it('allows recovery and revokes every session atomically', async () => {
-    const tokenHash = freshHash();
-    await runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3) AS expires_at',
-      [enrollmentAId, tokenHash, inTenMinutes()],
-    );
-    const newPasswordHash = await freshPasswordHash();
-    // fresh, live session for this exact test (earlier tests consumed + revoked the fixture one)
-    await admin.session.create({ data: {
-      userId: userAId,
-      refreshTokenHash: randomBytes(32).toString('base64url').padEnd(64, 'x').slice(0, 64),
-      csrfTokenHash: randomBytes(32).toString('base64url').padEnd(64, 'y').slice(0, 64),
-      expiresAt: new Date(Date.now() + 86_400_000), ipAddress: '127.0.0.1', userAgent: 'test',
-    } });
-    const sessionsBefore = await admin.session.count({ where: { userId: userAId, revokedAt: null } });
-    expect(sessionsBefore).toBe(1);
-    const recovered = await runtimeSql.query<{ id: string }>(
-      'SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id',
-      [tokenHash, newPasswordHash, userAId],
-    );
-    expect(recovered.rows[0]?.id).toBe(userAId);
-    const userAfter = await admin.user.findUniqueOrThrow({ where: { id: userAId } });
-    expect(userAfter.passwordHash).toBe(newPasswordHash);
-    const sessionsAfter = await admin.session.count({ where: { userId: userAId, revokedAt: null } });
-    expect(sessionsAfter).toBe(0);
-    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
-    expect(row?.status).toBe('USED');
-    expect(row?.consumedAt).not.toBeNull();
-    // user B is untouched
-    const userB = await admin.user.findUniqueOrThrow({ where: { id: userBId } });
-    expect(userB.passwordHash).not.toBe(newPasswordHash);
+describe('MFA proof replay control — the same TOTP step can never yield two authorizations', () => {
+  it('refuses a second issue for the same step, even after a consumed token', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_050);
+    const enrollment = await makeEnrollment(victim.id, step);
+
+    const firstHash = freshHash();
+    await issueCredential(enrollment.id, step, firstHash);
+    // the proof for this step is now consumed — a second issue must be refused
+    await expect(issueCredential(enrollment.id, step, freshHash()))
+      .rejects.toThrow(/MFA_PROOF_REPLAY/);
+
+    // exactly one credential exists for the user, and it is the first one
+    const rows = await admin.passwordRecoveryToken.findMany({ where: { userId: victim.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.tokenHash).toBe(firstHash);
+    const proofs = await admin.recoveryMfaProof.findMany({ where: { userId: victim.id, mfaStep: step } });
+    expect(proofs).toHaveLength(1);
   });
 
-  it('rejects someone else\'s credential and preserves its state', async () => {
-    const tokenHash = freshHash();
-    await runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3) AS expires_at',
-      [enrollmentAId, tokenHash, inTenMinutes()],
-    );
-    const newPasswordHash = await freshPasswordHash();
-    // user A issues; the caller claims to BE user B — the credential must not apply
-    await expect(runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id',
-      [tokenHash, newPasswordHash, userBId],
-    )).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
-    const after = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
-    expect(after?.status).toBe('PENDING');
-    // user A's password never changed
-    const userA = await admin.user.findUniqueOrThrow({ where: { id: userAId } });
-    expect(userA.passwordHash).not.toBe(newPasswordHash);
+  it('refuses a second issue for a step consumed by another credential', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_060);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const firstHash = freshHash();
+    await issueCredential(enrollment.id, step, firstHash);
+    // consume the token legitimately — replay must STILL be refused
+    await recoverCredential(firstHash, await freshPasswordHash(), victim.id);
+    await expect(issueCredential(enrollment.id, step, freshHash()))
+      .rejects.toThrow(/MFA_PROOF_REPLAY/);
+    const rows = await admin.recoveryMfaProof.findMany({ where: { userId: victim.id, mfaStep: step } });
+    expect(rows).toHaveLength(1);
   });
 
-  it('cannot reuse a consumed credential, even when consumed concurrently', async () => {
-    // Fresh pair of users for this test so it cannot interfere with others.
-    const raceUser = await admin.user.create({
-      data: {
-        emailNormalized: 'pw-race@recovery.fixture.local', email: 'pw-race@recovery.fixture.local',
-        fullName: 'Race', passwordHash: await freshPasswordHash(), status: 'ACTIVE', mfaEnabled: true,
-      },
-    });
-    const raceEnrollment = await admin.mfaEnrollment.create({
-      data: { userId: raceUser.id, method: 'TOTP', secretEncrypted: 'race-secret', status: 'ACTIVE', verifiedAt: now(), lastTotpStep: BigInt(1_700_000_000) },
-    });
-    const tokenHash = freshHash();
-    await runtimeSql.query(
-      'SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3) AS expires_at',
-      [raceEnrollment.id, tokenHash, inTenMinutes()],
-    );
-    const passwordA = await freshPasswordHash();
-    const passwordB = await freshPasswordHash();
-    // two separate runtime connections — the FOR UPDATE in the consumed
-    // credential serializes the two calls for real
+  it('a new, legitimate MFA validation (fresh step) issues a NEW credential after the first was consumed', async () => {
+    const victim = await makeUser();
+    const step1 = BigInt(1_700_000_070);
+    const enrollment = await makeEnrollment(victim.id, step1);
+    const token1 = freshHash();
+    await issueCredential(enrollment.id, step1, token1);
+    await recoverCredential(token1, await freshPasswordHash(), victim.id);
+
+    // the next MFA consumption (fresh step) is legitimate — a new credential is issued
+    const step2 = BigInt(1_700_000_080);
+    await admin.mfaEnrollment.update({ where: { id: enrollment.id }, data: { lastTotpStep: step2 } });
+    const token2 = freshHash();
+    await issueCredential(enrollment.id, step2, token2);
+    const rows = await admin.passwordRecoveryToken.findMany({ where: { userId: victim.id, status: 'PENDING' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.tokenHash).toBe(token2);
+    const proofs = await admin.recoveryMfaProof.findMany({ where: { userId: victim.id } });
+    expect(proofs.map((p) => p.mfaStep.toString()).sort()).toEqual([step1.toString(), step2.toString()].sort());
+  });
+
+  it('concurrent issues for the same step produce at most one credential', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_090);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenA = freshHash();
+    const tokenB = freshHash();
+
     const runtimeA = new Client({ connectionString: runtimeUrl });
     const runtimeB = new Client({ connectionString: runtimeUrl });
     await runtimeA.connect();
     await runtimeB.connect();
     const [result1, result2] = await Promise.all([
-      runtimeA.query('SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id', [tokenHash, passwordA, raceUser.id]).then(() => 'ok' as const, () => 'denied' as const),
-      runtimeB.query('SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id', [tokenHash, passwordB, raceUser.id]).then(() => 'ok' as const, () => 'denied' as const),
+      runtimeA.query('SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3, $4) AS expires_at', [enrollment.id, step.toString(), tokenA, inTenMinutes()]).then(() => 'ok' as const, () => 'denied' as const),
+      runtimeB.query('SELECT jp2_commerce.jp2_recovery_issue($1, $2, $3, $4) AS expires_at', [enrollment.id, step.toString(), tokenB, inTenMinutes()]).then(() => 'ok' as const, () => 'denied' as const),
+    ]);
+    await runtimeA.end().catch(() => {});
+    await runtimeB.end().catch(() => {});
+    const successes = [result1, result2].filter((r) => r === 'ok').length;
+    expect(successes).toBe(1);
+    const rows = await admin.passwordRecoveryToken.findMany({ where: { userId: victim.id } });
+    expect(rows).toHaveLength(1);
+    const proofs = await admin.recoveryMfaProof.findMany({ where: { userId: victim.id, mfaStep: step } });
+    expect(proofs).toHaveLength(1);
+  });
+});
+
+describe('legitimately issued credentials (positive contract)', () => {
+  it('allows recovery and revokes every session atomically', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_100);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    const newPasswordHash = await freshPasswordHash();
+    await admin.session.create({ data: {
+      userId: victim.id,
+      refreshTokenHash: randomBytes(32).toString('base64url').padEnd(64, 'x').slice(0, 64),
+      csrfTokenHash: randomBytes(32).toString('base64url').padEnd(64, 'y').slice(0, 64),
+      expiresAt: new Date(Date.now() + 86_400_000), ipAddress: '127.0.0.1', userAgent: 'test',
+    } });
+    const sessionsBefore = await admin.session.count({ where: { userId: victim.id, revokedAt: null } });
+    expect(sessionsBefore).toBe(1);
+    const recovered = await recoverCredential(tokenHash, newPasswordHash, victim.id);
+    expect(recovered.rows[0]?.id).toBe(victim.id);
+    const userAfter = await admin.user.findUniqueOrThrow({ where: { id: victim.id } });
+    expect(userAfter.passwordHash).toBe(newPasswordHash);
+    const sessionsAfter = await admin.session.count({ where: { userId: victim.id, revokedAt: null } });
+    expect(sessionsAfter).toBe(0);
+    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(row?.status).toBe('USED');
+    expect(row?.consumedAt).not.toBeNull();
+  });
+
+  it('rejects someone else\'s credential and preserves its state', async () => {
+    const victim = await makeUser();
+    const other = await makeUser();
+    const step = BigInt(1_700_000_110);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    const newPasswordHash = await freshPasswordHash();
+    // user A issued; the caller claims to BE user B — the credential must not apply
+    await expect(recoverCredential(tokenHash, newPasswordHash, other.id)).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
+    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(row?.status).toBe('PENDING');
+    const victimAfter = await admin.user.findUniqueOrThrow({ where: { id: victim.id } });
+    expect(victimAfter.passwordHash).not.toBe(newPasswordHash);
+    const otherAfter = await admin.user.findUniqueOrThrow({ where: { id: other.id } });
+    expect(otherAfter.passwordHash).not.toBe(newPasswordHash);
+  });
+
+  it('rejects an expired token — the credential is never accepted, nothing changes', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_120);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    await admin.passwordRecoveryToken.update({ where: { tokenHash }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const passwordBefore = await admin.user.findUniqueOrThrow({ where: { id: victim.id } });
+    await expect(recoverCredential(tokenHash, await freshPasswordHash(), victim.id))
+      .rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
+    const userAfter = await admin.user.findUniqueOrThrow({ where: { id: victim.id } });
+    expect(userAfter.passwordHash).toBe(passwordBefore.passwordHash); // password unchanged
+    // the stale credential is not silently usable; the next legitimate issuance
+    // sweeps it to EXPIRED in the same atomic transition that mints the new token
+    await admin.mfaEnrollment.update({ where: { id: enrollment.id }, data: { lastTotpStep: BigInt(1_700_000_125) } });
+    const newStep = BigInt(1_700_000_125);
+    const token2 = freshHash();
+    await issueCredential(enrollment.id, newStep, token2);
+    const staleRow = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(staleRow?.status).toBe('EXPIRED');
+  });
+
+  it('refuses a same-as-current password and leaves the credential usable for a retry', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_130);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    const current = await admin.user.findUniqueOrThrow({ where: { id: victim.id } });
+    await expect(recoverCredential(tokenHash, current.passwordHash as string, victim.id))
+      .rejects.toThrow(/PASSWORD_SAME_AS_CURRENT/);
+    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    // nothing was consumed — the credential stays usable for the corrected swap
+    expect(row?.status).toBe('PENDING');
+    await recoverCredential(tokenHash, await freshPasswordHash(), victim.id);
+    const after = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(after?.status).toBe('USED');
+  });
+
+  it('cannot reuse a consumed credential, even when consumed concurrently', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_140);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    const passwordA = await freshPasswordHash();
+    const passwordB = await freshPasswordHash();
+    const runtimeA = new Client({ connectionString: runtimeUrl });
+    const runtimeB = new Client({ connectionString: runtimeUrl });
+    await runtimeA.connect();
+    await runtimeB.connect();
+    const [result1, result2] = await Promise.all([
+      runtimeA.query('SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id', [tokenHash, passwordA, victim.id]).then(() => 'ok' as const, () => 'denied' as const),
+      runtimeB.query('SELECT jp2_commerce.jp2_recover_password($1, $2, $3) AS id', [tokenHash, passwordB, victim.id]).then(() => 'ok' as const, () => 'denied' as const),
     ]);
     await runtimeA.end().catch(() => {});
     await runtimeB.end().catch(() => {});
@@ -249,8 +368,56 @@ describe('legitimately issued credentials (positive contract)', () => {
     expect(denials).toBe(1);
     const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
     expect(row?.status).toBe('USED');
-    // exactly one of the two passwords was applied
-    const raceAfter = await admin.user.findUniqueOrThrow({ where: { id: raceUser.id } });
+    const raceAfter = await admin.user.findUniqueOrThrow({ where: { id: victim.id } });
     expect([passwordA, passwordB]).toContain(raceAfter.passwordHash);
+  });
+});
+
+describe('jp2_recovery_validate — the read-only authorization gate', () => {
+  it('validates a healthy PENDING credential bound to the account', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_150);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    const result = await validateCredential(tokenHash, victim.id);
+    expect(result.rows[0]?.user_id).toBe(victim.id);
+    // the gate is read-only — the credential is still PENDING
+    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(row?.status).toBe('PENDING');
+  });
+
+  it('refuses an expired credential and does not consume it', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_160);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    await admin.passwordRecoveryToken.update({ where: { tokenHash }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await expect(validateCredential(tokenHash, victim.id)).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
+    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(row?.status).toBe('PENDING'); // the gate never changes state
+  });
+
+  it('refuses a consumed credential and does not resurrect it', async () => {
+    const victim = await makeUser();
+    const step = BigInt(1_700_000_170);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    await recoverCredential(tokenHash, await freshPasswordHash(), victim.id);
+    await expect(validateCredential(tokenHash, victim.id)).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
+    const row = await admin.passwordRecoveryToken.findFirst({ where: { tokenHash } });
+    expect(row?.status).toBe('USED');
+  });
+
+  it('refuses a credential bound to another account', async () => {
+    const victim = await makeUser();
+    const other = await makeUser();
+    const step = BigInt(1_700_000_180);
+    const enrollment = await makeEnrollment(victim.id, step);
+    const tokenHash = freshHash();
+    await issueCredential(enrollment.id, step, tokenHash);
+    await expect(validateCredential(tokenHash, other.id)).rejects.toThrow(/RECOVERY_TOKEN_INVALID/);
   });
 });

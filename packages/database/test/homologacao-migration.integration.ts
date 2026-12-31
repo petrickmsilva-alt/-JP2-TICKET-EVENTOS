@@ -50,7 +50,9 @@ beforeAll(async () => {
   // has only the official history up to 20261231000100, with all four pending.
   await client.query('DROP TABLE team_invites');
   await client.query('DROP FUNCTION jp2_commerce.jp2_recover_password(text, text, uuid)');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_recovery_issue(uuid, text, timestamp with time zone)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_recovery_validate(text, uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_recovery_issue(uuid, bigint, text, timestamp with time zone)');
+  await client.query('DROP TABLE recovery_mfa_proofs');
   await client.query('DROP TABLE password_recovery_tokens');
   await client.query('ALTER TABLE users DROP CONSTRAINT users_status_check');
   await client.query("ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (\"status\" IN ('PENDING_VERIFICATION', 'ACTIVE', 'BLOCKED'))");

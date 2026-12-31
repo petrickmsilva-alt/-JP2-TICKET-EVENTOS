@@ -67,6 +67,7 @@ model User {
   teamInvitesSent TeamInvite[] @relation("TeamInviteInviter")
   teamInvitesAccepted TeamInvite[] @relation("TeamInviteAcceptedBy")
   passwordRecoveryTokens PasswordRecoveryToken[]
+  recoveryMfaProofs    RecoveryMfaProof[]
 
   @@map("users")
 }
@@ -156,6 +157,7 @@ model MfaEnrollment {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   user            User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  recoveryMfaProofs RecoveryMfaProof[]
 
   @@index([userId, status])
   @@map("mfa_enrollments")
@@ -1344,4 +1346,20 @@ model PasswordRecoveryToken {
 
   @@index([userId, status])
   @@map("password_recovery_tokens")
+}
+
+model RecoveryMfaProof {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  enrollmentId  String    @map("enrollment_id") @db.Uuid
+  mfaStep       BigInt    @map("mfa_step") @db.BigInt
+  consumedAt    DateTime  @default(now()) @map("consumed_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mfaEnrollment MfaEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  // At most one proof per (user, TOTP step) — the same step can never authorize
+  // two authorizations. The index is declared raw in the migration.
+
+  @@map("recovery_mfa_proofs")
 }

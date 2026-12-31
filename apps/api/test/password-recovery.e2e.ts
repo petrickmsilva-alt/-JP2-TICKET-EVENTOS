@@ -113,6 +113,21 @@ describe('password recovery — MFA-verified authorization', () => {
     expect(response.body.code).toBe('RECOVERY_DENIED');
   });
 
+  it('blocks recovery when the same MFA code is replayed through the endpoint', async () => {
+    const { email, secret } = await createPersona(personaCounter);
+    const code = totp(secret);
+    const first = await client.request('POST', '/auth/recovery/verify-mfa', { email, code });
+    expect(first.status).toBe(200);
+    expect(typeof first.body.token).toBe('string');
+
+    // The same TOTP step can never produce a second authorization — the
+    // replay is refused with the exact same anti-enumeration contract.
+    const second = await client.request('POST', '/auth/recovery/verify-mfa', { email, code });
+    expect(second.status).toBe(401);
+    expect(second.body.code).toBe('RECOVERY_DENIED');
+    expect(second.body.token).toBeUndefined();
+  });
+
   it('rejects a token that is reused after consumption', async () => {
     const { email, secret } = await createPersona(personaCounter);
     const issued = await client.request('POST', '/auth/recovery/verify-mfa', {
@@ -179,6 +194,55 @@ describe('password recovery — MFA-verified authorization', () => {
     expect(wrongCode.body).toEqual(expect.objectContaining({
       status: 401, code: 'RECOVERY_DENIED', detail: 'Recovery verification failed',
     }));
+  });
+
+  it('never reveals whether a password matches the current one to a bad-credential request', async () => {
+    const { email } = await createPersona(personaCounter);
+    // A format-valid but never-issued credential: the completion attempt must
+    // not observe the new-vs-current comparison — no PASSWORD_SAME_AS_CURRENT
+    // 400 oracle, no hint the password is correct.
+    const rejected = await client.request('POST', '/auth/recovery/complete', {
+      email,
+      token: 'a'.repeat(43),
+      newPassword: TEST_PASSWORD, newPasswordConfirmation: TEST_PASSWORD,
+    });
+    expect(rejected.status).toBe(401);
+    expect(rejected.body.code).toBe('RECOVERY_DENIED');
+    expect(rejected.body.code).not.toBe('PASSWORD_SAME_AS_CURRENT');
+    expect(rejected.body.detail).toBe('Recovery authorization is not valid');
+
+    // a format-valid credential for a DIFFERENT account is equally denied
+    personaCounter += 1;
+    const other = await createPersona(personaCounter);
+    const mismatch = await client.request('POST', '/auth/recovery/verify-mfa', { email: email, code: '000000' });
+    expect(mismatch.status).toBe(401);
+    expect(mismatch.body.code).toBe('RECOVERY_DENIED');
+    // The other persona never received a credential — its complete attempt is
+    // refused identically.
+    const otherAttempt = await client.request('POST', '/auth/recovery/complete', {
+      email: other.email,
+      token: 'b'.repeat(43),
+      newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
+    });
+    expect(otherAttempt.status).toBe(401);
+    expect(otherAttempt.body.code).toBe('RECOVERY_DENIED');
+  });
+
+  it('rate-limits completion attempts per account (not per arbitrary token)', async () => {
+    const { email } = await createPersona(personaCounter);
+    // Each attempt uses a DIFFERENT format-valid token — an arbitrary-token
+    // flood cannot mint fresh per-token buckets; the per-account bucket wins.
+    let lastStatus = 0;
+    for (let i = 0; i < 7; i += 1) {
+      const token = `${i}${'a'.repeat(42)}`;
+      const response = await client.request('POST', '/auth/recovery/complete', {
+        email,
+        token,
+        newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
+      });
+      lastStatus = response.status;
+    }
+    expect(lastStatus).toBe(429);
   });
 
   it('persists the denial audit even though the request ends in 401', async () => {

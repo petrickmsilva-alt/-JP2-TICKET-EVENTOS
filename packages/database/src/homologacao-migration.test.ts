@@ -4,6 +4,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadSchemaInventory } from './schema-inventory';
 import {
+  assertFunctionSecurityChecks,
   knownPendingMigrations,
   evaluateMigrationState,
   migrationFileChecksum,
@@ -60,10 +61,12 @@ function knownOnlyInventory() {
     'jp2_commerce.jp2_team_member_restore',
     'jp2_commerce.jp2_team_member_revoke',
     'jp2_commerce.jp2_team_member_change_profile',
+    'jp2_commerce.jp2_recovery_issue',
+    'jp2_commerce.jp2_recovery_validate',
     'jp2_commerce.jp2_recover_password',
   ];
   const migrationNames = [...inventory.migrationNames].filter((name) => !unvalidated.includes(name));
-  const tables = [...inventory.tables].filter((table) => table !== 'password_recovery_tokens');
+  const tables = [...inventory.tables].filter((table) => table !== 'password_recovery_tokens' && table !== 'recovery_mfa_proofs');
   const routines = new Map(inventory.routines);
   for (const name of unknownRoutines) routines.delete(name);
   return { ...inventory, migrationNames, tables, routines };
@@ -311,5 +314,97 @@ describe('mission 3 — migration compatibility flow', () => {
       const result = evaluateMigrationState({ objects, historyRows: rows, inventory });
       expect(result.kind).toBe('rejected');
     });
+  });
+});
+
+
+describe('function-security-checks — the hardened validators refuse weak functions', () => {
+  const goodIssuance = `
+    CREATE FUNCTION "jp2_commerce"."jp2_recovery_issue"(
+      p_enrollment_id UUID, p_step BIGINT, p_token_hash TEXT, p_expires_at TIMESTAMPTZ
+    ) RETURNS TIMESTAMPTZ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $jp2$
+    DECLARE v_user_id UUID; v_last_totp_step BIGINT;
+    BEGIN
+      IF v_last_totp_step IS NULL OR v_last_totp_step <> p_step THEN
+        RAISE EXCEPTION 'MFA_STEP_NOT_CONSUMED';
+      END IF;
+      PERFORM pg_advisory_xact_lock(hashtextextended(v_user_id::text || ':mfa_proof:' || p_step::text, 0));
+      IF EXISTS (SELECT 1 FROM public.recovery_mfa_proofs WHERE "user_id" = v_user_id AND "mfa_step" = p_step) THEN
+        RAISE EXCEPTION 'MFA_PROOF_REPLAY';
+      END IF;
+      INSERT INTO public.recovery_mfa_proofs (id, user_id, enrollment_id, mfa_step, consumed_at, created_at)
+      VALUES (gen_random_uuid(), v_user_id, p_enrollment_id, p_step, now(), now());
+      RETURN p_expires_at;
+    END;
+    $jp2$;
+  `;
+
+  it('accepts a function that really consumes a single-use proof', () => {
+    expect(() => assertFunctionSecurityChecks({ requiresMfaProofConsumption: true }, goodIssuance, 'jp2_commerce.jp2_recovery_issue')).not.toThrow();
+  });
+
+  it('rejects a function that declares p_step but never validates or consumes the step', () => {
+    const weak = `
+      CREATE FUNCTION "jp2_commerce"."jp2_recovery_issue"(p_enrollment_id UUID, p_step BIGINT, p_token_hash TEXT, p_expires_at TIMESTAMPTZ) RETURNS TIMESTAMPTZ AS $jp2$
+        SELECT p_expires_at;
+      $jp2$ LANGUAGE plpgsql;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresMfaProofConsumption: true }, weak, 'jp2_commerce.jp2_recovery_issue'))
+      .toThrow(/single-use proof/);
+  });
+
+  it('rejects a function that references the proof table but skips the replay refusal', () => {
+    const weak = `
+      IF v_last_totp_step IS NULL OR v_last_totp_step <> p_step THEN
+        RAISE EXCEPTION 'MFA_STEP_NOT_CONSUMED';
+      END IF;
+      PERFORM pg_advisory_xact_lock(hashtextextended(v_user_id::text || ':mfa_proof:' || p_step::text, 0));
+      INSERT INTO public.recovery_mfa_proofs (id, user_id, enrollment_id, mfa_step, consumed_at, created_at)
+      VALUES (gen_random_uuid(), v_user_id, p_enrollment_id, p_step, now(), now());
+    `;
+    // no MFA_PROOF_REPLAY replay refusal at all — the single-use guarantee is broken
+    expect(() => assertFunctionSecurityChecks({ requiresMfaProofConsumption: true }, weak, 'jp2_commerce.jp2_recovery_issue')).toThrow(/single-use proof/);
+  });
+
+  it('accepts a function that compares the credential user to the expected identity', () => {
+    const good = `
+      IF v_user_id IS DISTINCT FROM p_expected_user_id THEN
+        RAISE EXCEPTION 'RECOVERY_TOKEN_INVALID';
+      END IF;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresExpectedUserId: true }, good, 'jp2_commerce.jp2_recover_password')).not.toThrow();
+  });
+
+  it('rejects a function that declares p_expected_user_id but never compares the binding', () => {
+    const weak = `
+      CREATE FUNCTION "jp2_commerce"."jp2_recover_password"(p_token_hash TEXT, p_password_hash TEXT, p_expected_user_id UUID) RETURNS UUID AS $jp2$
+        RETURN p_expected_user_id;
+      $jp2$ LANGUAGE plpgsql;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresExpectedUserId: true }, weak, 'jp2_commerce.jp2_recover_password'))
+      .toThrow(/expected identity/);
+  });
+
+  it('rejects a function whose only expected-user use is a comment', () => {
+    const weak = `
+      -- this function checks p_expected_user_id for safety
+      RETURN p_expected_user_id;
+    `;
+    expect(() => assertFunctionSecurityChecks({ requiresExpectedUserId: true }, weak, 'jp2_commerce.jp2_recover_password')).toThrow(/expected identity/);
+  });
+
+  it('rejects a function with the proof table but no step binding', () => {
+    const weak = `
+      IF v_last_totp_step IS NULL OR v_last_totp_step > p_step THEN
+        RAISE EXCEPTION 'MFA_STEP_NOT_CONSUMED';
+      END IF;
+      PERFORM pg_advisory_xact_lock(hashtextextended(v_user_id::text, 0));
+      IF EXISTS (SELECT 1 FROM public.recovery_mfa_proofs WHERE mfa_step = p_step) THEN
+        RAISE EXCEPTION 'MFA_PROOF_REPLAY';
+      END IF;
+      INSERT INTO public.recovery_mfa_proofs (id, user_id, enrollment_id, mfa_step) VALUES (gen_random_uuid(), v_user_id, p_enrollment_id, p_step);
+    `;
+    // only the step check is wrong ('>' instead of '<>'), the rest is right — must be rejected
+    expect(() => assertFunctionSecurityChecks({ requiresMfaProofConsumption: true }, weak, 'jp2_commerce.jp2_recovery_issue')).toThrow(/single-use proof/);
   });
 });
