@@ -49,11 +49,13 @@ beforeAll(async () => {
   // (table + function) are dropped for the same reason: the simulated state
   // has only the official history up to 20261231000100, with all four pending.
   await client.query('DROP TABLE team_invites');
-  await client.query('DROP FUNCTION jp2_commerce.jp2_recover_password(text, text)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_recover_password(text, text, uuid)');
+  await client.query('DROP FUNCTION jp2_commerce.jp2_recovery_issue(uuid, text, timestamp with time zone)');
   await client.query('DROP TABLE password_recovery_tokens');
   await client.query('ALTER TABLE users DROP CONSTRAINT users_status_check');
   await client.query("ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (\"status\" IN ('PENDING_VERIFICATION', 'ACTIVE', 'BLOCKED'))");
   await client.query('REVOKE UPDATE (status) ON users FROM jp2_commerce_definer');
+  await client.query('REVOKE UPDATE (password_hash, must_change_password) ON users FROM jp2_commerce_definer');
   await client.query('REVOKE UPDATE (revoked_at, revoked_by) ON user_roles FROM jp2_commerce_definer');
   // Fresh DB already carries the full official migration chain; the new
   // migration's artifacts are dropped to reconstruct the pre-state (the old
@@ -452,6 +454,9 @@ describe('mission 3 — already-current state must be verified, never assumed', 
       await expect(runControlledMigration({ adminUrl: db.adminUrl })).rejects.toThrow(/must_change_password/);
     } finally {
       await client.query('ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT false');
+      // Re-creating the column drops its column-level grants — restore the
+      // narrow definer grant the recovery migration must keep present.
+      await client.query('GRANT UPDATE ("password_hash", "must_change_password") ON users TO jp2_commerce_definer');
     }
   });
 

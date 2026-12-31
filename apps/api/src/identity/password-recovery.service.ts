@@ -24,12 +24,24 @@ export interface RecoveryToken {
 
 const RECOVERY_TOKEN_TTL_SECONDS = 600; // 10 minutes — short-lived by design
 
+type VerifyResult =
+  | { denied: true; userId: string | null }
+  | { denied: false; token: string; expiresAt: Date };
+
 /**
  * Password recovery — server-side authorization grounded in the ORIGINAL MFA
  * enrollment of the account. Nothing in this file is readable by or
  * identical to any other flow: the MFA code is the credential, the
  * single-use recovery token is its authorization and only the SECURITY
- * DEFINER function may apply the password change and revoke the sessions.
+ * DEFINER function may apply the password change, revoke the sessions and
+ * consume the credential.
+ *
+ * The recovery credential table is deliberately ABSENT from the runtime
+ * role's privileges — jp2_runtime cannot read, insert or update it at all.
+ * The only path to a PENDING row is jp2_recovery_issue (called in the same
+ * transaction that consumed an MFA step), the only path to a password change
+ * is jp2_recover_password. The runtime role can only call these functions;
+ * it cannot fabricate authorizations.
  *
  * Enumeration policy: the response for an unknown email is byte-identical
  * to the response for a known email whose MFA code does not verify (same
@@ -62,7 +74,7 @@ export class PasswordRecoveryService {
     await this.rateLimit.consume(`recovery:ip:${metadata.ip}`, 30, 15 * 60);
     await this.rateLimit.consume(`recovery:email:${input.email}`, 5, 15 * 60);
 
-    return this.database.withAnonymous(async (tx) => {
+    const result = await this.database.withAnonymous(async (tx): Promise<VerifyResult> => {
       const user = await tx.user.findUnique({
         where: { emailNormalized: input.email },
         include: {
@@ -72,7 +84,8 @@ export class PasswordRecoveryService {
       // Known + ACTIVE + original MFA (verified, not pending, not already used)
       const enrollment = user?.status === 'ACTIVE' ? user.mfaEnrollments[0] : undefined;
       if (!user || !enrollment || !enrollment.verifiedAt || !user.passwordHash) {
-        this.deny('Recovery verification failed');
+        // Unknown / non-ACTIVE: anti-enumeration — no audit, no record of what happened.
+        return { denied: true, userId: null };
       }
 
       // Set the RLS actor before any audit write inside the anonymous tx.
@@ -81,57 +94,61 @@ export class PasswordRecoveryService {
       const step = matchTotp(this.crypto.decrypt(enrollment.secretEncrypted), input.code);
       const consumed = step !== null && await this.consumeTotpStep(tx, enrollment.id, 'ACTIVE', step);
       if (step === null || !consumed) {
-        await this.recordDenial(tx, user.id, metadata, 'identity.recovery.mfa_denied');
-        this.deny('Recovery verification failed');
+        // The MFA step is never rolled back into the table — the denial is
+        // persisted by recordDenial, below, in a separate transaction.
+        return { denied: true, userId: user.id };
       }
 
-      // Stale credentials for the same user are superseded, never silently
-      // kept beside a fresh one (the partial index only allows one PENDING row).
-      await tx.passwordRecoveryToken.updateMany({
-        where: { userId: user.id, status: 'PENDING' },
-        data: { status: 'EXPIRED' },
-      });
       const token = randomBytes(32).toString('base64url');
       const expiresAt = new Date(Date.now() + RECOVERY_TOKEN_TTL_SECONDS * 1000);
-      await tx.passwordRecoveryToken.create({
-        data: { userId: user.id, tokenHash: hashToken(token), status: 'PENDING', expiresAt },
-      });
+      // Atomic issuance: at most one PENDING credential per user, stale rows
+      // EXPIRED in the same transaction. The user is derived from the
+      // enrollment inside the function.
+      await tx.$queryRaw`
+        SELECT "jp2_commerce"."jp2_recovery_issue"(${enrollment.id}, ${hashToken(token)}, ${expiresAt}) AS expires_at
+      `;
       await this.audit.record(tx, { id: user.id } as Principal, {
         action: 'identity.recovery.mfa_verified', entityType: 'user', entityId: user.id,
         after: { tokenExpiresAt: expiresAt.toISOString() }, correlationId: metadata.correlationId,
       }).catch(() => {});
-      return { token, expiresAt };
+      return { denied: false, token, expiresAt };
     });
+
+    if (result.denied) {
+      // The denial audit must persist even though the request ends in 401.
+      // It is written in a fresh transaction, so it survives regardless of the
+      // exception that follows. It is only written for known, ACTIVE accounts —
+      // unknown / non-ACTIVE accounts are never audited (anti-enumeration).
+      if (result.userId) {
+        await this.recordDenialOutside(result.userId, metadata);
+      }
+      this.deny('Recovery verification failed');
+    }
+
+    return { token: result.token, expiresAt: result.expiresAt };
   }
 
   /**
    * Consume the recovery token: validate the new credentials, apply the
    * password change and revoke every session — atomically, inside the
-   * SECURITY DEFINER function, the only writer of users.password_hash. The
-   * credential is invalidated (marked USED) in the same transaction.
+   * SECURITY DEFINER function, the only writer of users.password_hash.
    */
   async complete(input: PasswordRecoveryCompleteInput, metadata: RequestMetadata): Promise<{ recoveryCompleted: true }> {
     await this.rateLimit.consume(`recovery:ip:${metadata.ip}`, 30, 15 * 60);
     const tokenHash = hashToken(input.token);
     await this.rateLimit.consume(`recovery:token:${tokenHash}`, 5, 15 * 60);
 
-    return this.database.withAnonymous(async (tx) => {
-      const row = await tx.passwordRecoveryToken.findFirst({
-        where: { tokenHash, status: 'PENDING', expiresAt: { gt: new Date() } },
-        select: { id: true, userId: true },
-      });
-      if (!row) {
-        // Nothing distinguishable here (missing / used / expired) — generic 401.
-        await tx.passwordRecoveryToken.updateMany({
-          where: { tokenHash, status: 'PENDING' },
-          data: { status: 'EXPIRED' },
-        }).catch(() => {});
-        this.deny('Recovery authorization is not valid');
-      }
+    const passwordHash = await hash(input.newPassword, {
+      type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
+    });
 
+    return this.database.withAnonymous(async (tx) => {
+      // The email identifies the account for the same-as-current check; the
+      // token — never the email — is what authorizes the change itself. The
+      // email-to-user lookup is read-only (users SELECT is a runtime grant).
       const user = await tx.user.findUnique({
-        where: { id: row.userId },
-        select: { id: true, passwordHash: true, status: true, mfaEnabled: true },
+        where: { emailNormalized: input.email },
+        select: { id: true, passwordHash: true, status: true },
       });
       if (!user || user.status !== 'ACTIVE' || !user.passwordHash) {
         this.deny('Recovery authorization is not valid');
@@ -141,7 +158,8 @@ export class PasswordRecoveryService {
       await tx.$queryRaw`SELECT set_config('app.user_id', ${user.id}, true)`;
 
       // The new password must satisfy the same policy as every other change
-      // and must not be the very password being replaced.
+      // and must not be the very password being replaced — with the real
+      // Argon2id verification, not a string comparison.
       const sameAsCurrent = await verify(user.passwordHash, input.newPassword).catch(() => false);
       if (sameAsCurrent) {
         throw new ApiException(
@@ -150,19 +168,37 @@ export class PasswordRecoveryService {
           'Choose a password different from the current one',
         );
       }
-      const passwordHash = await hash(input.newPassword, {
-        type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1,
-      });
 
+      let returnedUserId: string;
       try {
-        await tx.$queryRaw`SELECT "jp2_commerce"."jp2_recover_password"(${tokenHash}, ${passwordHash}) AS id`;
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "jp2_commerce"."jp2_recover_password"(${tokenHash}, ${passwordHash}, ${user.id}) AS id
+        `;
+        returnedUserId = rows[0]?.id ?? '';
       } catch (error) {
         // The function is the final authority on token status/expiry. Any
         // failure leaves the credential history intact and the caller sees
-        // the same generic denial.
+        // the same generic denial — except the corrigible password-policy
+        // failure, which the caller keeps actionable (see complete()).
+        if (extractFunctionError(error) === 'PASSWORD_SAME_AS_CURRENT') {
+          throw new ApiException(
+            HttpStatus.BAD_REQUEST,
+            'PASSWORD_SAME_AS_CURRENT',
+            'Choose a password different from the current one',
+          );
+        }
         this.logger.warn(JSON.stringify({
           event: 'auth.recovery.complete_failed', correlationId: metadata.correlationId,
           errorName: error instanceof Error ? error.name : 'UnknownError',
+        }));
+        this.deny('Recovery authorization is not valid');
+      }
+
+      // The function must apply the change to the very user this request is
+      // authorized for — a mismatch is a broken authorization, not a success.
+      if (returnedUserId !== user.id) {
+        this.logger.warn(JSON.stringify({
+          event: 'auth.recovery.complete_mismatch', correlationId: metadata.correlationId,
         }));
         this.deny('Recovery authorization is not valid');
       }
@@ -191,11 +227,20 @@ export class PasswordRecoveryService {
     return result.count === 1;
   }
 
-  /** Denial audit for a known, ACTIVE account — never for an unknown one. */
-  private async recordDenial(tx: Prisma.TransactionClient, userId: string, metadata: RequestMetadata, action: string): Promise<void> {
+  /**
+   * Denial audit for a known, ACTIVE account — written in a transaction that
+   * commits independently of the denial, so the security fact is permanent
+   * even though the request ends in 401. Never called for unknown /
+   * non-ACTIVE accounts (anti-enumeration).
+   */
+  private async recordDenialOutside(userId: string, metadata: RequestMetadata): Promise<void> {
     try {
-      await this.audit.record(tx, { id: userId } as Principal, {
-        action, entityType: 'user', entityId: userId, correlationId: metadata.correlationId,
+      await this.database.withAnonymous(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.user_id', ${userId}, true)`;
+        await this.audit.record(tx, { id: userId } as Principal, {
+          action: 'identity.recovery.mfa_denied', entityType: 'user', entityId: userId,
+          correlationId: metadata.correlationId,
+        });
       });
     } catch {
       // Audit failure must never mask a legitimate recovery denial.
@@ -205,4 +250,18 @@ export class PasswordRecoveryService {
   private deny(message: string): never {
     throw new ApiException(HttpStatus.UNAUTHORIZED, 'RECOVERY_DENIED', message);
   }
+}
+
+/** Extract the SECURITY DEFINER function's error contract from a raw pg error. */
+function extractFunctionError(error: unknown): string | null {
+  const text = extractText(error).toUpperCase();
+  if (/PASSWORD_SAME_AS_CURRENT/.test(text)) return 'PASSWORD_SAME_AS_CURRENT';
+  if (/RECOVERY_TOKEN_INVALID|INVALID_TOKEN_HASH|INVALID_EXPIRY|EXPIRY_TOO_LONG/.test(text)) return 'RECOVERY_TOKEN_INVALID';
+  if (/MFA_ENROLLMENT_INVALID|MFA_STEP_NOT_CONSUMED|USER_NOT_ACTIVE/.test(text)) return 'MFA_ENROLLMENT_INVALID';
+  return null;
+}
+
+function extractText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
 }

@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import type { SessionResponse } from '@jp2/contracts';
-import { apiFetch } from '../lib/api';
+import { ApiError, apiFetch } from '../lib/api';
 import { adminErrorMessage } from '../lib/admin-errors';
 import { PasswordField } from './password-field';
 
@@ -58,15 +58,27 @@ export function PasswordRecovery({
     try {
       await apiFetch<{ recoveryCompleted: boolean }>('/auth/recovery/complete', {
         method: 'POST',
-        body: { token: token ?? '', newPassword, newPasswordConfirmation: confirmPassword },
+        body: { email, token: token ?? '', newPassword, newPasswordConfirmation: confirmPassword },
       });
       // The account never enters the dashboard here: every previous session
       // was revoked and the admin logs in again normally with the new password.
       setToken(null); setCode(''); setNewPassword(''); setConfirmPassword('');
       setStep('mfa');
       onBack();
-    } catch (reason) { setError(adminErrorMessage(reason)); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      const code = reason instanceof ApiError ? reason.problem.code : undefined;
+      if (code === 'PASSWORD_SAME_AS_CURRENT') {
+        // Corrigível: a senha que está sendo digitada é a configurada. A etapa
+        // de nova senha fica aberta para corrigir a senha sem repetir a MFA.
+        setError(adminErrorMessage(reason));
+      } else {
+        // Token expirado, consumido ou inválido: descarta o credential e volta
+        // à etapa de verificação MFA para solicitar uma nova autorização.
+        setToken(null); setCode(''); setNewPassword(''); setConfirmPassword('');
+        setStep('mfa');
+        setError(adminErrorMessage(reason));
+      }
+    } finally { setBusy(false); }
   }
 
   if (step === 'mfa') {

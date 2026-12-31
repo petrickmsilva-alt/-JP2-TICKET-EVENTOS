@@ -53,6 +53,7 @@ export const passwordRecoveryVerifySchema = z.object({
 }).strict();
 
 export const passwordRecoveryCompleteSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   token: z.string().min(1).max(127),
   newPassword: z.string().min(12).max(128),
   newPasswordConfirmation: z.string().min(12).max(128),

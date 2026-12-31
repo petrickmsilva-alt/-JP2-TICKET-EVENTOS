@@ -106,6 +106,7 @@ describe('password recovery — MFA-verified authorization', () => {
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
     const response = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(response.status).toBe(401);
@@ -119,6 +120,7 @@ describe('password recovery — MFA-verified authorization', () => {
     });
     expect(issued.status).toBe(200);
     const first = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(first.status).toBe(200);
@@ -126,6 +128,7 @@ describe('password recovery — MFA-verified authorization', () => {
 
     // the credential is single-use — a second attempt with the same token fails
     const second = await client.request('POST', '/auth/recovery/complete', {
+      email,
       token: issued.body.token,
       newPassword: 'Another-fresh-password-2026!', newPasswordConfirmation: 'Another-fresh-password-2026!',
     });
@@ -153,10 +156,51 @@ describe('password recovery — MFA-verified authorization', () => {
     const wrongCode = await client.request('POST', '/auth/recovery/verify-mfa', {
       email, code: '000000',
     });
-    expect(ghost.status).toBe(401);
-    expect(wrongCode.status).toBe(401);
+    // Both responses must carry the exact contract fields and be identical.
+    for (const response of [ghost, wrongCode]) {
+      expect(response.status).toBe(401);
+      // Field-presence assertions: fail loudly if the fields are missing.
+      expect(response.body).toHaveProperty('code');
+      expect(response.body).toHaveProperty('detail');
+      expect(typeof response.body.code).toBe('string');
+      expect(typeof response.body.detail).toBe('string');
+      expect(response.body.code.length).toBeGreaterThan(0);
+      expect(response.body.detail.length).toBeGreaterThan(0);
+    }
     expect(ghost.body.code).toBe(wrongCode.body.code);
-    expect(ghost.body.message).toBe(wrongCode.body.message);
+    expect(ghost.body.detail).toBe(wrongCode.body.detail);
+    expect(ghost.body.code).toBe('RECOVERY_DENIED');
+    expect(ghost.body.detail).toBe('Recovery verification failed');
+    // A missing-account response and a wrong-MFA response are byte-identical
+    // in the parts that carry meaning — same status, same code, same detail.
+    expect(ghost.body).toEqual(expect.objectContaining({
+      status: 401, code: 'RECOVERY_DENIED', detail: 'Recovery verification failed',
+    }));
+    expect(wrongCode.body).toEqual(expect.objectContaining({
+      status: 401, code: 'RECOVERY_DENIED', detail: 'Recovery verification failed',
+    }));
+  });
+
+  it('persists the denial audit even though the request ends in 401', async () => {
+    const { id: personaId, email } = await createPersona(personaCounter);
+    const before = await admin.auditLog.count({
+      where: { action: 'identity.recovery.mfa_denied', entityId: personaId },
+    });
+    const response = await client.request('POST', '/auth/recovery/verify-mfa', {
+      email, code: '000000',
+    });
+    expect(response.status).toBe(401);
+    const after = await admin.auditLog.findMany({
+      where: { action: 'identity.recovery.mfa_denied', entityId: personaId },
+      orderBy: { createdAt: 'desc' }, take: 1,
+    });
+    expect(after.length).toBeGreaterThan(before);
+    expect(after[0]!.entityType).toBe('user');
+    // the denial is permanent — write happened after the request completed
+    const after2 = await admin.auditLog.count({
+      where: { action: 'identity.recovery.mfa_denied', entityId: personaId },
+    });
+    expect(after2).toBeGreaterThan(before);
   });
 
   it('rejects a new password that violates the existing policy', async () => {
@@ -166,6 +210,7 @@ describe('password recovery — MFA-verified authorization', () => {
     });
     expect(issued.status).toBe(200);
     const response = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: 'short', newPasswordConfirmation: 'short',
     });
     expect(response.status).toBe(422);
@@ -178,12 +223,14 @@ describe('password recovery — MFA-verified authorization', () => {
     });
     expect(issued.status).toBe(200);
     const response = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: TEST_PASSWORD, newPasswordConfirmation: TEST_PASSWORD,
     });
     expect(response.status).toBe(400);
     expect(response.body.code).toBe('PASSWORD_SAME_AS_CURRENT');
     // the credential is still usable — a retry with a different password is possible
     const retry = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(retry.status).toBe(200);
@@ -203,6 +250,7 @@ describe('password recovery — MFA-verified authorization', () => {
     });
     expect(issued.status).toBe(200);
     const updated = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(updated.status).toBe(200);
@@ -224,6 +272,7 @@ describe('password recovery — MFA-verified authorization', () => {
       email, code: totp(secret),
     });
     const response = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(response.status).toBe(200);
@@ -241,6 +290,7 @@ describe('password recovery — MFA-verified authorization', () => {
       email, code: totp(secret),
     });
     const updated = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(updated.status).toBe(200);
@@ -257,6 +307,7 @@ describe('password recovery — MFA-verified authorization', () => {
       email, code: totp(secret),
     });
     const updated = await client.request('POST', '/auth/recovery/complete', {
+      email: email,
       token: issued.body.token, newPassword: NEW_PASSWORD, newPasswordConfirmation: NEW_PASSWORD,
     });
     expect(updated.status).toBe(200);

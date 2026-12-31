@@ -965,11 +965,29 @@
 .mp-password-field input,
 .mp-login-card .mp-password-field input { width: 100%; border: 1px solid var(--mp-line-strong); border-radius: 10px; background: #fff; color: var(--mp-ink); padding: 11px 40px 11px 12px; font: inherit; }
 .mp-password-field input:focus { outline: 3px solid #78bba2; outline-offset: 2px; }
-.mp-password-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: auto; height: 28px; border: 0; background: transparent; color: var(--mp-muted); cursor: pointer; padding: 0 4px; border-radius: 5px; transition: color 0.12s ease; }
-.mp-password-toggle:hover { color: var(--mp-ink); }
-.mp-password-toggle:focus-visible { outline: 2px solid #78bba2; outline-offset: 2px; }
-.mp-password-toggle-icon { display: grid; place-items: center; width: 18px; height: 18px; }
-.mp-password-toggle-icon svg { width: 18px; height: 18px; }
+/* Hold the icon pair's box tight to the input: the global .mp button rule
+   must never paint the toggle as a filled button (accent background, radius,
+   shadow, lift). The scoped selectors below win on specificity over the
+   generic .mp button rules, and the hover/active rules re-assert every
+   transform- and background-related property explicitly so the icon stays
+   perfectly still. */
+.mp button.mp-password-toggle,
+.mp button.mp-password-toggle:hover:not(:disabled),
+.mp button.mp-password-toggle:active:not(:disabled) {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  display: grid; place-items: center; width: auto; height: 28px;
+  border: 0; padding: 0 4px; border-radius: 6px;
+  background: transparent; color: var(--mp-muted);
+  font-size: 1rem; font-weight: 400; letter-spacing: normal;
+  line-height: 1; box-shadow: none; cursor: pointer;
+  transition: color 0.12s ease;
+}
+.mp button.mp-password-toggle:hover:not(:disabled) { color: var(--mp-ink); }
+.mp button.mp-password-toggle:active:not(:disabled) { color: var(--mp-ink); }
+.mp button.mp-password-toggle:focus-visible { outline: 2px solid #78bba2; outline-offset: 2px; box-shadow: none; }
+.mp button.mp-password-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+.mp .mp-password-toggle-icon { display: grid; place-items: center; width: 18px; height: 18px; }
+.mp .mp-password-toggle-icon svg { width: 18px; height: 18px; }
 
 /* ---- Login (admin) polish ---- */
 .mp-login-card { background: var(--mp-surface); border: 1px solid var(--mp-line); border-radius: var(--mp-radius); padding: clamp(20px, 3.5vw, 28px); display: grid; gap: 14px; box-shadow: var(--mp-shadow-sm); }

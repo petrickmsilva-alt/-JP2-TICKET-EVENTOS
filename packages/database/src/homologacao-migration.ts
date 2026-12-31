@@ -70,6 +70,8 @@ export interface FunctionChecks {
   requiresInviteConsumption?: boolean;
   /** Definition must validate the supplied invite secret against the stored hash (never the stored hash itself). */
   requiresInviteSecretValidation?: boolean;
+  /** Definition must refuse to apply the change to an account other than the one it was issued for. */
+  requiresExpectedUserId?: boolean;
   /** Definition must validate the opaque session credential against the sessions table (refresh_token_hash comparison). */
   requiresSessionValidation?: boolean;
   /** Verification: EXECUTE must NOT be granted to jp2_runtime (module-private helper). */
@@ -144,32 +146,46 @@ export const knownPendingMigrations: Record<string, KnownPendingMigration> = {
     ],
   },
   // Password recovery (Mission — RECUPERAÇÃO DA SENHA MASTER): the single-use,
-  // short-lived credential table and the narrow SECURITY DEFINER function that
-  // swaps the password hash, revokes every session and consumes the credential
-  // inside one transaction. The function deliberately never derives identity
-  // from the RLS context — the authorization is the MFA-verified credential
-  // itself (the team-invite pattern): it validates the stored credential hash,
-  // the Argon2id hash shape, the user's ACTIVE status and the credential's
-  // PENDING status/expiry inside the function, re-deriving nothing from the
-  // request. No identity-context check is declared on purpose.
+  // short-lived credential table and the narrow SECURITY DEFINER pair that
+  // create and consume the credential. Neither the runtime role nor any
+  // caller is allowed to touch the token table directly: the issue path
+  // re-validates the MFA-verified enrollment (ACTIVE, verified, step consumed),
+  // the user's ACTIVE status, the hash shape and the expiry bounds inside the
+  // function, and derives the user from the enrollment — never from caller
+  // input. The consume path re-validates the hash, the token's PENDING status
+  // and expiry and the user's ACTIVE status inside the same atomic transaction
+  // that swaps the password, revokes every session and marks the credential
+  // USED. No identity-context check is declared on purpose.
   '20261231000100_password_recovery_tokens': {
     effects: [
       { kind: 'table', table: 'password_recovery_tokens' },
       {
         kind: 'function',
         schema: 'jp2_commerce',
+        owner: 'jp2_commerce_definer',
+        name: 'jp2_recovery_issue',
+        identity: 'p_enrollment_id uuid, p_token_hash text, p_expires_at timestamp with time zone',
+      },
+      {
+        kind: 'function',
+        schema: 'jp2_commerce',
+        owner: 'jp2_commerce_definer',
         name: 'jp2_recover_password',
-        identity: 'p_token_hash text, p_password_hash text',
-        checks: { requiresArgon2id: true, requiresRevokedAt: true },
+        identity: 'p_token_hash text, p_password_hash text, p_expected_user_id uuid',
+        checks: { requiresArgon2id: true, requiresRevokedAt: true, requiresExpectedUserId: true },
       },
       {
         kind: 'grants',
         grants: [
-          // Runtime reads and creates the credential rows (the backend never
-          // reads the credential it did not create), but the credential is
-          // never writable by openers of the token: the mutation happens only
-          // inside the SECURITY DEFINER function.
-          { table: 'password_recovery_tokens', role: 'jp2_runtime', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+          // Runtime never touches the credential table — only the narrow
+          // definer-owned SECURITY DEFINER functions — the definer holds the
+          // privileges the functions need to run.
+          { table: 'password_recovery_tokens', role: 'jp2_commerce_definer', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+          // The definer needs the narrow column-level capability on users that
+          // jp2_change_password relies on: password-hash updates inside the
+          // SECURITY DEFINER context. updated_at is intentionally not listed —
+          // it is inherited by role membership.
+          { table: 'users', columns: ['password_hash', 'must_change_password'], role: 'jp2_commerce_definer', privileges: ['UPDATE'] },
         ],
       },
     ],
@@ -1058,6 +1074,9 @@ async function verifyFunctionPresent(
     [effect.schema, effect.name],
   );
   const grant = grants.rows[0];
+  if (checks.requiresExpectedUserId === true && !text.includes('p_expected_user_id')) {
+    throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must refuse any credential that is not bound to the caller (p_expected_user_id)`);
+  }
   if (checks.requiresNoRuntimeGrant === true) {
     if (grant?.runtime_execute === true) {
       throw new Error(`Pending migration ${migrationName}: routine ${effect.schema}.${effect.name} must not grant EXECUTE to jp2_runtime`);

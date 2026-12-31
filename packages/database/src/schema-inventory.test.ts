@@ -44,7 +44,7 @@ describe('schema-inventory parsing', () => {
       'jp2_current_organizer_ids', 'jp2_current_user_id', 'jp2_guard_event_transition',
       'jp2_guard_organizer_transition', 'jp2_is_internal', 'jp2_prevent_modification',
       'jp2_set_updated_at', 'jp2_validate_user_role',
-      'jp2_commerce.jp2_recover_password',
+      'jp2_commerce.jp2_recover_password', 'jp2_commerce.jp2_recovery_issue',
     ].sort());
     // pg_get_function_identity_arguments normalization: types lowercased, defaults dropped.
     expect(inventory.routines.get('jp2_validate_user_role')).toBe('');
@@ -56,7 +56,8 @@ describe('schema-inventory parsing', () => {
       + 'p_real_sales_configured boolean, p_coupon_code text',
     );
     expect(inventory.routines.get('jp2_commerce.jp2_change_password')).toBe('p_user_id uuid, p_password_hash text');
-    expect(inventory.routines.get('jp2_commerce.jp2_recover_password')).toBe('p_token_hash text, p_password_hash text');
+    expect(inventory.routines.get('jp2_commerce.jp2_recover_password')).toBe('p_token_hash text, p_password_hash text, p_expected_user_id uuid');
+    expect(inventory.routines.get('jp2_commerce.jp2_recovery_issue')).toBe('p_enrollment_id uuid, p_token_hash text, p_expires_at timestamp with time zone');
     expect([...inventory.routines.keys()].sort()).toContain('jp2_commerce.jp2_change_password');
     expect(inventory.routines.get('jp2_commerce.jp2_require_session')).toBe('p_session_token text');
     expect(inventory.routines.get('jp2_commerce.jp2_register_team_member')).toBe('p_invite_id uuid, p_invite_secret text, p_full_name text, p_password_hash text');
